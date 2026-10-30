@@ -48,8 +48,18 @@ static LONG CALLBACK vectored_handler(EXCEPTION_POINTERS *ep) {
 // CPU wrote, runtime/nvn/vulkan/exec.c). Without it (refused): no tracking, the renderer reads guest memory in place.
 static bool g_write_watch;
 
+// Under Wine / Proton (Linux, Steam Deck) write tracking is done with page protection and a fault per page written,
+// over the whole guest window: a Steam Deck ran at 1 fps with it. There it's off, as it is on Linux and macOS
+// builds (the renderer reads guest memory in place). LARECOMP_NO_WRITE_WATCH=1 turns it off on Windows too.
+static bool under_wine(void) {
+    HMODULE nt = GetModuleHandleA("ntdll.dll");
+    return nt && GetProcAddress(nt, "wine_get_version");
+}
+
 bool plat_reserve_guest(uint64_t lo, uint64_t hi) {
-    void *p = VirtualAlloc((void *)(uintptr_t)lo, hi - lo, MEM_RESERVE | MEM_WRITE_WATCH, PAGE_READWRITE);
+    bool wine = under_wine(), off = getenv("LARECOMP_NO_WRITE_WATCH") != NULL;
+    if (wine || off) fprintf(stderr, "[plat] %s: no write tracking\n", wine ? "running under Wine / Proton" : "LARECOMP_NO_WRITE_WATCH");
+    void *p = wine || off ? NULL : VirtualAlloc((void *)(uintptr_t)lo, hi - lo, MEM_RESERVE | MEM_WRITE_WATCH, PAGE_READWRITE);
     if (p == (void *)(uintptr_t)lo) g_write_watch = true;
     else p = VirtualAlloc((void *)(uintptr_t)lo, hi - lo, MEM_RESERVE, PAGE_READWRITE);
     if (p != (void *)(uintptr_t)lo) return false;
