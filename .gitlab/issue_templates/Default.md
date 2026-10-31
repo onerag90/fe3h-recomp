@@ -1,6 +1,8 @@
 <!--
+BUG REPORT (filled in for every new issue). For a question instead ("will it run on my PC?", "how do I..."), pick the
+"Question" template from the "Description" template list above this box.
+
 FE3H Recomp is a spare-time project, shared as-is: reports are read when there's time, and replies aren't guaranteed.
-Questions ("will it run on my PC?", "how do I...") are welcome too: use the "Question" template instead.
 
 Never attach or link game files, DLC, extracted or generated code, or game assets. Requests for the game are closed
 without reply. Screenshots and short clips are fine.
