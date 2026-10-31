@@ -4,6 +4,9 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
 ## Unreleased
 
+- **Faster on GPUs that read system memory slowly** (laptop GPUs, Steam Deck, PCIe 3.0 systems): the lighting data
+  the game's shaders read for every pixel now stays in video memory. Buffer textures are read from device-local copies,
+  and what the game's compute shaders write is mirrored on the GPU instead of being read back from system memory.
 - **Steam Deck / Proton:** page write tracking is on again (0.1.1 switched it off there). Without it the renderer's
   vertex cache is off and the Deck ran slower (about 15 fps instead of 22 in the monastery).
 - **Lighting on GPUs with only 64-lane compute (e.g. RX 580):** blocky, flickering lighting fixed. FE3H's light

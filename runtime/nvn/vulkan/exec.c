@@ -468,12 +468,13 @@ VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
     for (;;) {
         if (s->cur_pool == s->npools) {
             if (s->npools == 16) FATAL("descriptor pools exhausted\n");
-            VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 32768}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4096},
+            // (storage buffers: the heap, a dispatch's fast copy, and a buffer texture each - btex_span)
+            VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 32768}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16384},
                                             {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 32768},
                                             {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1024},
                                             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1024}};
             VkDescriptorPoolCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 8192,
-                                             .poolSizeCount = 5, .pPoolSizes = sizes};
+                                             .poolSizeCount = 6, .pPoolSizes = sizes};  // (6: the storage images too)
             VK_CHECK(vkCreateDescriptorPool(g_vk.dev, &ci, NULL, &s->pools[s->npools++]));
         }
         VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
@@ -2613,15 +2614,21 @@ static void gfast_prepare(VkCommandBuffer cb) {
     gfast_n = m;
 }
 
-// After a storing dispatch: its ranges back to the heap (before anything else reads them: draws, the CPU after the fence).
-static void gfast_finish(VkCommandBuffer cb) {
-    if (!gfast_n) return;
+static bool gm_after_dispatch(VkCommandBuffer cb, const VkBufferCopy *cp, int n);
+
+// After a storing dispatch: its ranges back to the heap (before anything else reads them: draws, the CPU after the fence),
+// and into their device-local mirrors (gm_after_dispatch). true: every range is mirrored - the dispatch's writes are
+// accounted for, and its storage buffers needn't be marked GPU-written (uncached) for the vertex cache.
+static bool gfast_finish(VkCommandBuffer cb) {
+    if (!gfast_n) return false;
     VkBufferCopy back[GMAP_MAX];
     for (int i = 0; i < gfast_n; i++) back[i] = (VkBufferCopy){gfast_cp[i].dstOffset, gfast_cp[i].srcOffset, gfast_cp[i].size};
     vk_full_barrier(cb);
     vkCmdCopyBuffer(cb, gfast_buf, gmem_buf, (uint32_t)gfast_n, back);
     vk_full_barrier(cb);
+    bool mirrored = gm_after_dispatch(cb, gfast_cp, gfast_n);
     gfast_n = 0;
+    return mirrored;
 }
 
 // ---- vertex / index cache
@@ -2638,6 +2645,17 @@ static void gfast_finish(VkCommandBuffer cb) {
 #define VC_MAX_RANGE (64ull << 20)    // larger bound ranges: read in place
 #define VC_BUDGET (768ull << 20)      // device-local bytes kept; the least recently used go first
 typedef struct { uint64_t lo, hi, used_seq; uint32_t gen, epoch; VkBuffer buf; VmaAllocation mem; bool gpu; } VcEnt;
+// Mirrors (gm_*, below): device-local copies of what compute dispatches write through their fast copy (gfast), kept
+// current GPU-side after each such dispatch, so draws and dispatches reading that data later (the light lists the
+// fragment shaders read per pixel as buffer textures) don't read it from the heap across PCIe.
+#define GM_MAX 32
+#define GM_BUDGET (256ull << 20)
+typedef struct { uint64_t lo, hi, used_seq; uint32_t gen; VkBuffer buf; VmaAllocation mem; } GmEnt;
+static GmEnt gm_tab[GM_MAX];
+static bool gm_pend[GM_MAX];   // read by the pending submission (vc_flush brings CPU writes in)
+static uint64_t gm_bytes;
+static uint8_t *vc_page_mg;    // per heap page: written by the GPU through a mirrored dispatch
+static uint8_t *vc_mb_mg;      // per MB of heap: has such pages (a quick test)
 static VcEnt vc_tab[VC_TAB];
 static uint32_t vc_pend[VC_TAB];  // entries the pending submission draws from (vc_flush brings them up to date)
 static int vc_npend;
@@ -2683,6 +2701,8 @@ static bool pt_init(void) {
     if (!pt_state) { LOG("[vk] no page write tracking (%d, page %llu)\n", n, (unsigned long long)pg); return false; }
     vc_page_gen = calloc(HEAP_MAX / VC_PAGE, sizeof *vc_page_gen);
     vc_page_gpu = calloc(HEAP_MAX / VC_PAGE, 1);
+    vc_page_mg = calloc(HEAP_MAX / VC_PAGE, 1);
+    vc_mb_mg = calloc(HEAP_MAX >> 20, 1);
     vc_page_gen[0] = ++vc_gen;  // (the probe took page 0's tracking)
     return true;
 }
@@ -2703,15 +2723,18 @@ int vk_pages_changed(uint64_t addr, uint64_t size, uint32_t since, uint32_t *now
     *now = g;
     int changed = 0;
     for (uint64_t p = lo / VC_PAGE; p < hi / VC_PAGE; p++) {
-        if (vc_page_gpu[p]) return -1;
+        if (vc_page_gpu[p] || vc_page_mg[p]) return -1;
         if (vc_page_gen[p] > since) changed = 1;
     }
     return changed;
 }
 
+static void gm_drop_overlapping(uint64_t lo, uint64_t hi);
+
 // Heap pages [lo, hi) (offsets) written by the GPU: never cached from now on.
 static void vc_mark_gpu(uint64_t lo, uint64_t hi) {
     if (!pt_init()) return;
+    gm_drop_overlapping(lo, hi);  // (a write the mirrors don't see: they'd go stale)
     for (uint64_t p = lo / VC_PAGE; p < (hi + VC_PAGE - 1) / VC_PAGE && p < HEAP_MAX / VC_PAGE; p++) vc_page_gpu[p] = 1;
     vc_epoch++;
 }
@@ -2724,7 +2747,7 @@ static void vc_mark_sbufs(int stage) {
     }
 }
 
-static bool vcache_lookup(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
+static bool vc_enabled(void) {
     if (vc_on < 0) {
         const char *e = getenv("LARECOMP_VK_VCACHE");
         vc_on = !e || atoi(e) != 0;
@@ -2733,10 +2756,36 @@ static bool vcache_lookup(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceS
             vc_on = 0;
         }
     }
-    if (!vc_on || !gmem_buf || size > VC_MAX_RANGE) return false;
+    return vc_on;
+}
+
+static bool vcache_lookup(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
+    if (!vc_enabled() || !gmem_buf || size > VC_MAX_RANGE) return false;
     uint64_t lo = (addr - HEAP_BASE) & ~(VC_PAGE - 1), hi = (addr - HEAP_BASE + size + VC_PAGE - 1) & ~(VC_PAGE - 1);
     if (hi > gmem_size) return false;
     uint64_t pend = vk_pending_seq();
+    {   // data a mirrored dispatch wrote: its mirror, else the heap (a plain cache entry wouldn't see the GPU's writes)
+        bool mg = false;
+        for (uint64_t mb = lo >> 20; mb <= (hi - 1) >> 20 && !mg; mb++) {  // (only the MBs that have any)
+            if (!vc_mb_mg[mb]) continue;
+            uint64_t p0 = (mb << 20) > lo ? (mb << 20) : lo, p1 = ((mb + 1) << 20) < hi ? ((mb + 1) << 20) : hi;
+            for (uint64_t p = p0 / VC_PAGE; p < p1 / VC_PAGE && !mg; p++) mg = vc_page_mg[p];
+        }
+        if (mg) {
+            for (int i = 0; i < GM_MAX; i++) {
+                GmEnt *m = &gm_tab[i];
+                if (!m->buf || lo < m->lo || hi > m->hi) continue;
+                m->used_seq = pend;
+                gm_pend[i] = true;
+                prof_vc_hits++;
+                *buf = m->buf;
+                *off = addr - HEAP_BASE - m->lo;
+                return true;
+            }
+            prof_vc_bypass++;
+            return false;
+        }
+    }
     uint64_t h = (lo * 0x9E3779B97F4A7C15ull) ^ (hi * 0xC2B2AE3D27D4EB4Full);
     uint32_t slot = (uint32_t)(h ^ (h >> 32)) & (VC_TAB - 1), free_slot = ~0u, old_slot = ~0u;
     VcEnt *e = NULL;
@@ -2761,7 +2810,8 @@ static bool vcache_lookup(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceS
         }
         e = &vc_tab[free_slot];
         VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = hi - lo,
-                                 .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+                                 .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                          VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};  // (buffer textures too: btex_span)
         VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
         if (vmaCreateBuffer(g_vk.vma, &bi, &ai, &e->buf, &e->mem, NULL) != VK_SUCCESS) { memset(e, 0, sizeof *e); return false; }
         e->lo = lo; e->hi = hi;
@@ -2769,7 +2819,7 @@ static bool vcache_lookup(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceS
     }
     if (e->epoch != vc_epoch) {  // (pages turned GPU-written since: is this range one of them?)
         e->gpu = false;
-        for (uint64_t p = lo / VC_PAGE; p < hi / VC_PAGE && !e->gpu; p++) e->gpu = vc_page_gpu[p];
+        for (uint64_t p = lo / VC_PAGE; p < hi / VC_PAGE && !e->gpu; p++) e->gpu = vc_page_gpu[p] || vc_page_mg[p];
         e->epoch = vc_epoch;
     }
     if (e->gpu) { prof_vc_bypass++; return false; }
@@ -2792,7 +2842,9 @@ static int vc_pend_cmp(const void *a, const void *b) {
 // submission draws from - one write tracking query per run of nearby ranges (a query costs about as much as scanning
 // ~64 pages: ranges closer than that share one) - and their copies into the cache, ahead of the draws.
 void vc_flush(void) {
-    if (!vc_npend) return;
+    bool gm_any = false;
+    for (int i = 0; i < GM_MAX && !gm_any; i++) gm_any = gm_pend[i];
+    if (!vc_npend && !gm_any) return;
     qsort(vc_pend, (size_t)vc_npend, sizeof vc_pend[0], vc_pend_cmp);
     uint32_t g = ++vc_gen;
     static uint64_t pages[4096];
@@ -2810,8 +2862,36 @@ void vc_flush(void) {
         if (n > 0) prof_vc_scan_pages += (uint64_t)n;
         i = j;
     }
+    for (int i = 0; i < GM_MAX; i++) {  // mirrors read by this submission: the pages the CPU wrote since
+        if (!gm_pend[i] || !gm_tab[i].buf) continue;
+        uint64_t pg = VC_PAGE;
+        int n = plat_written_pages(HEAP_BASE + gm_tab[i].lo, gm_tab[i].hi - gm_tab[i].lo, pages, 4096, &pg);
+        prof_vc_queries++;
+        if (n < 0 || n >= 4096) for (uint64_t p = gm_tab[i].lo / VC_PAGE; p < gm_tab[i].hi / VC_PAGE; p++) vc_page_gen[p] = g;
+        else for (int k = 0; k < n; k++) vc_page_gen[(pages[k] - HEAP_BASE) / VC_PAGE] = g;
+    }
     prof_vc_scan_ns += SDL_GetTicksNS() - t0;
     VkCommandBuffer cb = vk_upload_cmd();
+    for (int i = 0; i < GM_MAX; i++) {  // (in the upload commands: before this submission's dispatches update the mirror)
+        if (!gm_pend[i]) continue;
+        gm_pend[i] = false;
+        GmEnt *m = &gm_tab[i];
+        if (!m->buf) continue;
+        VkBufferCopy cp[64];
+        int nc = 0;
+        for (uint64_t p = m->lo / VC_PAGE; p < m->hi / VC_PAGE; p++) {
+            if (vc_page_gen[p] <= m->gen) continue;
+            uint64_t o = p * VC_PAGE;
+            if (nc && cp[nc - 1].srcOffset + cp[nc - 1].size == o) { cp[nc - 1].size += VC_PAGE; continue; }
+            if (nc == 64) { nc = 1; cp[0] = (VkBufferCopy){m->lo, 0, m->hi - m->lo}; break; }
+            cp[nc++] = (VkBufferCopy){o, o - m->lo, VC_PAGE};
+        }
+        if (nc) {
+            vkCmdCopyBuffer(cb, gmem_buf, m->buf, (uint32_t)nc, cp);
+            for (int k = 0; k < nc; k++) prof_vc_copied += cp[k].size;
+        }
+        m->gen = g;
+    }
     for (int i = 0; i < vc_npend; i++) {
         VcEnt *e = &vc_tab[vc_pend[i]];
         VkBufferCopy cp[64];
@@ -2830,6 +2910,99 @@ void vc_flush(void) {
         e->gen = g;
     }
     vc_npend = 0;
+}
+
+// ---- mirrors of what compute dispatches write (gfast_finish)
+// A storing dispatch's ranges (its bound storage buffers, page-rounded) each get a device-local buffer, made from the
+// heap the first time and then updated GPU-side after every dispatch that writes them (from the fast copy, the same
+// data the heap gets), so reading them never waits on PCIe. Their pages are then marked mirrored (vc_page_mg) instead of
+// GPU-written: vcache_lookup serves reads inside a mirror from it and anything else on those pages from the heap. CPU
+// writes come in at submission like the vertex cache's (vc_flush); a GPU write a mirror doesn't see (vc_mark_gpu: a
+// storing draw, a dispatch whose ranges didn't fit) drops the mirrors over it. Needs page write tracking.
+// LARECOMP_VK_GPU_MIRROR=0: off (the old behaviour: those pages read in place).
+static void gm_free(int i) {
+    GmEnt *m = &gm_tab[i];
+    if (!m->buf) return;
+    if (vc_ndead == VC_DEAD) { vk_wait_seq(vk_pending_seq() - 1); vc_free_dead(false); }
+    if (vc_ndead < VC_DEAD) {  // (freed once the submissions that may read it are done)
+        vc_dead[vc_ndead].b = m->buf; vc_dead[vc_ndead].m = m->mem; vc_dead[vc_ndead++].seq = vk_pending_seq();
+    } else {
+        vk_wait_seq(vk_pending_seq() - 1);
+        vmaDestroyBuffer(g_vk.vma, m->buf, m->mem);
+    }
+    gm_bytes -= m->hi - m->lo;
+    memset(m, 0, sizeof *m);
+    gm_pend[i] = false;
+}
+
+static void gm_drop_overlapping(uint64_t lo, uint64_t hi) {
+    for (int i = 0; i < GM_MAX; i++)
+        if (gm_tab[i].buf && gm_tab[i].lo < hi && lo < gm_tab[i].hi) gm_free(i);
+}
+
+static bool gm_after_dispatch(VkCommandBuffer cb, const VkBufferCopy *cp, int n) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("LARECOMP_VK_GPU_MIRROR"); on = !e || atoi(e) != 0; }
+    if (!on || !vc_enabled() || !gmem_buf) return false;  // (the vertex cache's setting, and write tracking)
+    uint64_t pend = vk_pending_seq();
+    bool all = true, newly[GM_MAX] = {false};
+    int idx[GMAP_MAX];
+    for (int r = 0; r < n; r++) {  // each range's own mirror (page-rounded), made if needed
+        uint64_t lo = cp[r].srcOffset & ~(VC_PAGE - 1), hi = (cp[r].srcOffset + cp[r].size + VC_PAGE - 1) & ~(VC_PAGE - 1);
+        if (hi > gmem_size) hi = gmem_size;
+        idx[r] = -1;
+        bool unmanaged = false;  // (pages something else on the GPU writes too: never mirrored - it'd be dropped every frame)
+        for (uint64_t p = lo / VC_PAGE; p < hi / VC_PAGE && !unmanaged; p++) unmanaged = vc_page_gpu[p];
+        if (unmanaged) { all = false; continue; }
+        for (int i = 0; i < GM_MAX; i++)
+            if (gm_tab[i].buf && gm_tab[i].lo == lo && gm_tab[i].hi == hi) { idx[r] = i; break; }
+        if (idx[r] >= 0) { gm_tab[idx[r]].used_seq = pend; continue; }  // (kept through this call's evictions)
+        int slot = -1;
+        for (int i = 0; i < GM_MAX && slot < 0; i++) if (!gm_tab[i].buf) slot = i;
+        while (slot < 0 || gm_bytes + (hi - lo) > GM_BUDGET) {  // full: the least recently read mirror goes
+            int lru = -1;
+            for (int i = 0; i < GM_MAX; i++)
+                if (gm_tab[i].buf && gm_tab[i].used_seq < pend && (lru < 0 || gm_tab[i].used_seq < gm_tab[lru].used_seq)) lru = i;
+            if (lru < 0) break;
+            gm_free(lru);
+            if (slot < 0) slot = lru;
+        }
+        if (slot < 0 || gm_bytes + (hi - lo) > GM_BUDGET) { all = false; continue; }
+        GmEnt *m = &gm_tab[slot];
+        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = hi - lo,
+                                 .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                                          VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        if (vmaCreateBuffer(g_vk.vma, &bi, &ai, &m->buf, &m->mem, NULL) != VK_SUCCESS) { memset(m, 0, sizeof *m); all = false; continue; }
+        m->lo = lo; m->hi = hi; m->gen = vc_gen; m->used_seq = pend;
+        gm_bytes += hi - lo;
+        // (whole, from the heap the dispatch has just been copied back to: the barrier in gfast_finish is before this)
+        vkCmdCopyBuffer(cb, gmem_buf, m->buf, 1, &(VkBufferCopy){lo, 0, hi - lo});
+        idx[r] = slot;
+        newly[slot] = true;
+        static int nlog;
+        if (nlog++ < 8) LOG("[vk] gpu mirror: %llx+%llx KB (%llu MB in mirrors)\n", (unsigned long long)(HEAP_BASE + lo),
+                            (unsigned long long)((hi - lo) >> 10), (unsigned long long)(gm_bytes >> 20));
+    }
+    for (int r = 0; r < n; r++) {  // every mirror over the written ranges takes the new data, GPU-side
+        uint64_t a = cp[r].srcOffset, e = a + cp[r].size;
+        for (int i = 0; i < GM_MAX; i++) {
+            GmEnt *m = &gm_tab[i];
+            if (!m->buf || m->hi <= a || e <= m->lo || newly[i]) continue;  // (a new one has it already: made after the copy-back)
+            uint64_t s0 = a > m->lo ? a : m->lo, s1 = e < m->hi ? e : m->hi;
+            vkCmdCopyBuffer(cb, gfast_buf, m->buf, 1, &(VkBufferCopy){cp[r].dstOffset + (s0 - a), s0 - m->lo, s1 - s0});
+        }
+    }
+    vk_full_barrier(cb);
+    if (!all) return false;
+    bool fresh = false;
+    for (int r = 0; r < n; r++) {  // their pages: mirrored
+        uint64_t lo = cp[r].srcOffset / VC_PAGE, hi = (cp[r].srcOffset + cp[r].size + VC_PAGE - 1) / VC_PAGE;
+        for (uint64_t p = lo; p < hi && p < HEAP_MAX / VC_PAGE; p++)
+            if (!vc_page_mg[p]) { vc_page_mg[p] = 1; vc_mb_mg[p * VC_PAGE >> 20] = 1; fresh = true; }
+    }
+    if (fresh) vc_epoch++;  // (plain cache entries over these pages check again: they're read from mirrors now)
+    return true;
 }
 
 // Vertex / index data from the imported guest heap (renderer.m bind_guest reads g_guest_buffer the same way): the
@@ -2869,6 +3042,13 @@ void vk_exec_reset(void) {
     for (int i = 0; i < VC_TAB; i++)  // (the vertex cache: copies of the old pages)
         if (vc_tab[i].buf) vmaDestroyBuffer(g_vk.vma, vc_tab[i].buf, vc_tab[i].mem);
     memset(vc_tab, 0, sizeof vc_tab);
+    for (int i = 0; i < GM_MAX; i++)  // (the mirrors: of the old heap)
+        if (gm_tab[i].buf) vmaDestroyBuffer(g_vk.vma, gm_tab[i].buf, gm_tab[i].mem);
+    memset(gm_tab, 0, sizeof gm_tab);
+    memset(gm_pend, 0, sizeof gm_pend);
+    gm_bytes = 0;
+    if (vc_page_mg) memset(vc_page_mg, 0, HEAP_MAX / VC_PAGE);
+    if (vc_mb_mg) memset(vc_mb_mg, 0, HEAP_MAX >> 20);
     vc_npend = 0;
     vc_free_dead(true);
     vc_bytes = 0;
@@ -2958,6 +3138,42 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
     *out = (VkDescriptorImageInfo){smp, view, VK_IMAGE_LAYOUT_GENERAL};
 }
 
+// A buffer texture's texels for its own storage buffer binding (ShaderInfo.buf_bind_mask): a device-local copy -
+// the vertex cache's copy of CPU-written data, or the mirror of what a compute dispatch wrote (vcache_lookup) - else
+// the heap in place. *off: the texels' byte offset in what's bound (0xFFFFFFFF: none). LARECOMP_VK_BTEX_CACHE=0: the heap.
+static VkDescriptorBufferInfo btex_span(int stage, ShaderInfo *si, int t, uint32_t *off) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("LARECOMP_VK_BTEX_CACHE"); on = !e || atoi(e) != 0; }
+    VkDescriptorBufferInfo heap = gmem_info();  // (imports the heap on first use)
+    *off = 0xFFFFFFFFu;
+    NvnTexture *bt = t < si->ntex ? shader_texture_object(stage, &si->tex[t]) : NULL;
+    if (!bt || bt->target != 10 || !gmem_buf) return heap;
+    const FormatInfo *fi = nvn_format_info(bt->format);
+    uint64_t bytes = (uint64_t)bt->width * (fi && fi->bpb ? fi->bpb : 4);
+    if (!bytes || bt->addr < HEAP_BASE || bt->addr + bytes > HEAP_BASE + gmem_size) return heap;
+    VkBuffer buf;
+    VkDeviceSize o;
+    bool cached = on && vcache_lookup(bt->addr, bytes, &buf, &o) && o < 0xFFFFFFFFull;
+    static struct { uint64_t addr; bool cached; } seen[16];
+    static int nseen;
+    for (int i = 0; i <= nseen && i < 16; i++) {  // (each buffer texture's first binding, and when that changes)
+        if (i < nseen && (seen[i].addr != bt->addr || seen[i].cached != cached)) continue;
+        if (i == nseen) {
+            nseen++;
+            seen[i].addr = bt->addr, seen[i].cached = cached;
+            LOG("[vk] buffer texture %llx (%llu KB, stage %d): %s\n", (unsigned long long)bt->addr, (unsigned long long)(bytes >> 10),
+                stage, cached ? "device-local copy" : "read from the heap");
+        }
+        break;
+    }
+    if (cached) {
+        *off = (uint32_t)o;
+        return (VkDescriptorBufferInfo){buf, 0, VK_WHOLE_SIZE};
+    }
+    *off = (uint32_t)(bt->addr - HEAP_BASE);
+    return heap;
+}
+
 // Writes the descriptor set of one stage. gx..gz: compute group counts (driver constants).
 // pre_ii: texture descriptors already resolved by the caller (draw: fragment textures, needed earlier for the
 // viewport decision), or NULL.
@@ -2972,6 +3188,8 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
     int n = 0;
     int sg = stage == 1 ? 1 : 0;
     float rs[66][4] = {{1, 1, 0, 0}};  // ([65]: mirror mode, renderer.m)
+    uint32_t btex_off[32];  // buffer textures with a binding of their own (si->buf_bind_mask): byte offset there
+    for (int t = 0; t < 32; t++) btex_off[t] = 0xFFFFFFFFu;
     if (rscale_row0) memcpy(rs[0], rscale_row0, 16);
     rs[65][0] = g_mirror_w;
     for (int i = 0; i < p->nbinds; i++) {
@@ -2997,6 +3215,13 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
             w[n].pImageInfo = &ii[n];
         } else if (b->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && b->binding < 17) {
             bi[n] = cbuf_info(stage, si, (int)b->binding, gx, gy, gz);
+            w[n].pBufferInfo = &bi[n];
+        } else if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && b->binding >= BTEX_BINDING_BASE &&
+                   b->binding < BTEX_BINDING_BASE + BTEX_MAX) {
+            int k = (int)b->binding - BTEX_BINDING_BASE, t = 0;  // (the k-th slot of buf_bind_mask)
+            for (uint32_t m = si->buf_bind_mask; m; m &= m - 1, k--)
+                if (!k) { t = __builtin_ctz(m); break; }
+            bi[n] = btex_span(stage, si, t, &btex_off[t]);
             w[n].pBufferInfo = &bi[n];
         } else if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
             bi[n] = b->binding == GFAST_BUFFER_INDEX ? gfast_info() : gmem_info();
@@ -3078,6 +3303,7 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
                         nbl++;
                     }
                 }
+                if (si->buf_bind_mask >> t & 1) off = btex_off[t];  // (its own binding: the offset in that buffer)
                 memcpy(&rs[1 + t][2], &off, 4);
                 memcpy(&rs[1 + t][3], &cnt, 4);
             }
@@ -3365,8 +3591,8 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, cp->p.layout, 0, 1, &ds, 0, NULL);
     vkCmdDispatch(cb, gx, gy, gz);
     if (images) vk_full_barrier(cb);  // (its image stores, before they're sampled)
-    if (cp->si->uses_gmem_map && cp->si->uses_gmem_store) gfast_finish(cb);
-    if (cp->si->uses_gmem_store) vc_mark_sbufs(5);
+    bool mirrored = cp->si->uses_gmem_map && cp->si->uses_gmem_store && gfast_finish(cb);
+    if (cp->si->uses_gmem_store && !mirrored) vc_mark_sbufs(5);
     stat_dispatches++;
 }
 
