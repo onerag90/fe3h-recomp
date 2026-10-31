@@ -71,7 +71,9 @@ static void recompute_pad(void) {
 
 // ------------------------------------------------------------------ mouse camera
 // The mouse's movement becomes the right stick (FE3H's camera), per the Controls tab's setting: while the right
-// button is held (default), or always (the cursor hidden and held in the window; left / right click are A / B then).
+// button is held (default), or always (the cursor hidden and held in the window; right click is B then). Left click
+// is A whenever the mouse camera is on (the title screen's "press A" among others) - not the click that brings the
+// window to the front.
 // Motion is gathered on the main thread and turned into a stick tilt once per presented frame: full tilt at
 // MOUSE_FULL_PX pixels a frame at sensitivity 1, smoothed over a couple of frames, with a small step past the
 // game's dead zone so slow movements still turn it. The menu (or name entry) gets the cursor back at once.
@@ -98,11 +100,16 @@ void input_mouse_sync(SDL_Window *w) {
         mouse_rel = want;
         mouse_acc_x = mouse_acc_y = 0;
     }
-    if (captured || !focus || g_settings.mouse_cam != MOUSE_CAM_ALWAYS) mouse_buttons = 0;
+    if (captured || !focus || g_settings.mouse_cam == MOUSE_CAM_OFF) mouse_buttons = 0;
 }
+
+static uint64_t focus_gained_ms;  // (main thread)
 
 static void mouse_event(const SDL_Event *e) {
     switch (e->type) {
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        focus_gained_ms = SDL_GetTicks();
+        break;
     case SDL_EVENT_MOUSE_MOTION:
         if (!mouse_turning()) break;
         atomic_fetch_add(&mouse_acc_x, (int32_t)lroundf(e->motion.xrel * 16));
@@ -111,8 +118,11 @@ static void mouse_event(const SDL_Event *e) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
         bool down = e->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         if (e->button.button == SDL_BUTTON_RIGHT) mouse_rmb = down;
-        if (g_settings.mouse_cam == MOUSE_CAM_ALWAYS && (e->button.button == SDL_BUTTON_LEFT || e->button.button == SDL_BUTTON_RIGHT)) {
-            uint64_t bit = 1ull << (e->button.button == SDL_BUTTON_LEFT ? BTN_A : BTN_B);
+        bool left = e->button.button == SDL_BUTTON_LEFT;
+        bool as_button = g_settings.mouse_cam != MOUSE_CAM_OFF && (left || (e->button.button == SDL_BUTTON_RIGHT &&
+                                                                           g_settings.mouse_cam == MOUSE_CAM_ALWAYS));
+        if (as_button && !(down && SDL_GetTicks() - focus_gained_ms < 300)) {  // (the click that focused the window: not A)
+            uint64_t bit = 1ull << (left ? BTN_A : BTN_B);
             if (down) atomic_fetch_or(&mouse_buttons, bit);
             else atomic_fetch_and(&mouse_buttons, ~bit);
         }
@@ -237,6 +247,7 @@ void input_handle_event(const SDL_Event *e) {
         recompute_pad();
         break;
     case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP:
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
         mouse_event(e);
         break;
     }

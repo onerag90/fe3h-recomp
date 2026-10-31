@@ -616,8 +616,8 @@ static void tab_about(void) {
     static const char *mcam[] = {"Off", "Hold right button", "Always"};
     opt_choice("Mouse camera", &g_settings.mouse_cam, mcam, 3, MOUSE_CAM_HOLD,
                "Turn the camera with the mouse. Hold right button: while the right mouse button is held. Always: the "
-               "cursor is hidden and the mouse always turns the camera; left click is A (confirm), right click is B "
-               "(back). The menu (F1 / Esc) gets the cursor back.");
+               "cursor is hidden and the mouse always turns the camera, and right click is B (back). Left click is A "
+               "(confirm) unless this is Off. The menu (F1 / Esc) gets the cursor back.");
     opt_slider("Mouse sensitivity", &g_settings.mouse_sens, 0.25f, 4.0f, 0.25f, 1.0f, "%gx", "How fast the mouse turns the camera.");
     opt_toggle("Invert mouse up / down", &g_settings.mouse_invert, false, "Moving the mouse up tilts the camera the other way.");
     opt_end();
