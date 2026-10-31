@@ -607,7 +607,11 @@ static void tab_game(void) {
 }
 
 static void tab_about(void) {
-    opt_begin("##mouse", ImGui::GetFontSize() / 34);
+    // (option rows fill the height they're given: the mouse rows get just theirs, the key list follows below)
+    float fs = ImGui::GetFontSize(), sc = fs / 34;
+    ImGui::BeginChild("##mousebox", ImVec2(0, fs * 7.2f + 30 * sc), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_NavFlattened | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    opt_begin("##mouse", sc);
     opt_section("Mouse");
     static const char *mcam[] = {"Off", "Hold right button", "Always"};
     opt_choice("Mouse camera", &g_settings.mouse_cam, mcam, 3, MOUSE_CAM_HOLD,
@@ -617,6 +621,7 @@ static void tab_about(void) {
     opt_slider("Mouse sensitivity", &g_settings.mouse_sens, 0.25f, 4.0f, 0.25f, 1.0f, "%gx", "How fast the mouse turns the camera.");
     opt_toggle("Invert mouse up / down", &g_settings.mouse_invert, false, "Moving the mouse up tilts the camera the other way.");
     opt_end();
+    ImGui::EndChild();
     header("Controls");
     controls_bindings_draw(ImGui::GetFontSize() / 34);
     ImGui::Spacing();

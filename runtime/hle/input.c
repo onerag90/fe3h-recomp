@@ -75,7 +75,7 @@ static void recompute_pad(void) {
 // Motion is gathered on the main thread and turned into a stick tilt once per presented frame: full tilt at
 // MOUSE_FULL_PX pixels a frame at sensitivity 1, smoothed over a couple of frames, with a small step past the
 // game's dead zone so slow movements still turn it. The menu (or name entry) gets the cursor back at once.
-#define MOUSE_FULL_PX 20.0f
+#define MOUSE_FULL_PX 5.0f  // (20 was too slow even at 4x)
 static _Atomic int32_t mouse_acc_x, mouse_acc_y;  // pixels x 16, since the last frame's conversion
 static _Atomic uint64_t mouse_buttons;            // A / B from the mouse buttons (always mode)
 static _Atomic int32_t mouse_rx, mouse_ry;
