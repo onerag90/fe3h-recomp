@@ -45,16 +45,57 @@ static LONG CALLBACK vectored_handler(EXCEPTION_POINTERS *ep) {
 }
 
 // The window keeps write tracking (MEM_WRITE_WATCH: the Vulkan renderer's vertex / index cache re-copies only pages the
-// CPU wrote, runtime/nvn/vulkan/exec.c). Without it (refused): no tracking, the renderer reads guest memory in place.
+// CPU wrote, runtime/nvn/vulkan/exec.c). Without it (refused, or too slow): no tracking, the renderer reads guest memory
+// in place.
 static bool g_write_watch;
+static char g_ww_note[160];
+
+// What tracking costs here, per written page and query. On Windows the OS keeps it nearly free. Wine / Proton builds
+// differ wildly: one Steam Deck ran ~22 fps with tracking against ~15 without (the GPU reading vertices from host
+// memory), another (Proton-CachyOS) 3 fps on the title screen with it and 60 without - each first write to a page
+// after a query trapped into Wine. So it is measured rather than guessed from the Wine version: a scratch region
+// with tracking, 512 of its pages written, then queried and reset, a few rounds. Microseconds per written page.
+static double write_watch_cost(void) {
+    enum { PAGES = 8192, TOUCH = 512, ROUNDS = 4 };
+    SIZE_T sz = (SIZE_T)PAGES * 4096;
+    char *m = VirtualAlloc(NULL, sz, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE);
+    if (!m) return -1;
+    static PVOID got[TOUCH * 2];
+    ULONG_PTR n;
+    DWORD gran;
+    for (int i = 0; i < PAGES; i++) m[(SIZE_T)i * 4096] = 1;  // (commit every page first: that isn't the cost asked)
+    ResetWriteWatch(m, sz);
+    uint64_t t0 = plat_now_ns();
+    for (int r = 0; r < ROUNDS; r++) {
+        for (int i = 0; i < TOUCH; i++) m[(SIZE_T)i * (PAGES / TOUCH) * 4096 + (SIZE_T)r * 8] = (char)r;
+        n = TOUCH * 2;
+        GetWriteWatch(WRITE_WATCH_FLAG_RESET, m, sz, got, &n, &gran);
+    }
+    double us = (double)(plat_now_ns() - t0) / 1000.0 / (ROUNDS * TOUCH);
+    VirtualFree(m, 0, MEM_RELEASE);
+    return us;
+}
+
+// Above this many microseconds per written page, tracking costs more than it saves (Windows: well under 1).
+#define WRITE_WATCH_SLOW_US 4.0
 
 // LARECOMP_NO_WRITE_WATCH=1: no write tracking (the renderer then reads guest memory in place, without its vertex
-// cache). It used to be off under Wine / Proton too, suspected of a Steam Deck's 1 fps - that was its 4K desktop
-// window; without tracking the Deck went from ~22 fps to ~15 in the monastery (the GPU reading vertices from host
-// memory), so Wine keeps it like Windows.
+// cache). LARECOMP_WRITE_WATCH=1: tracking however slow the measurement says it is.
 bool plat_reserve_guest(uint64_t lo, uint64_t hi) {
-    bool off = getenv("LARECOMP_NO_WRITE_WATCH") != NULL;
-    // (no log line here: this runs before the log file is open. The renderer logs "[vk] no page write tracking".)
+    bool off = getenv("LARECOMP_NO_WRITE_WATCH") != NULL, force = getenv("LARECOMP_WRITE_WATCH") != NULL;
+    // (no log line here: this runs before the log file is open - plat_write_tracking_note, logged by the renderer)
+    if (off) {
+        snprintf(g_ww_note, sizeof g_ww_note, "off (LARECOMP_NO_WRITE_WATCH)");
+    } else {
+        double us = write_watch_cost();
+        if (us < 0) snprintf(g_ww_note, sizeof g_ww_note, "not available");
+        else if (us > WRITE_WATCH_SLOW_US && !force) {
+            off = true;
+            snprintf(g_ww_note, sizeof g_ww_note, "%.1f us per written page, too slow: off (LARECOMP_WRITE_WATCH=1 keeps it)", us);
+        } else {
+            snprintf(g_ww_note, sizeof g_ww_note, "%.2f us per written page%s", us, us > WRITE_WATCH_SLOW_US ? " (kept: LARECOMP_WRITE_WATCH)" : "");
+        }
+    }
     void *p = off ? NULL : VirtualAlloc((void *)(uintptr_t)lo, hi - lo, MEM_RESERVE | MEM_WRITE_WATCH, PAGE_READWRITE);
     if (p == (void *)(uintptr_t)lo) g_write_watch = true;
     else p = VirtualAlloc((void *)(uintptr_t)lo, hi - lo, MEM_RESERVE, PAGE_READWRITE);
@@ -64,6 +105,8 @@ bool plat_reserve_guest(uint64_t lo, uint64_t hi) {
     AddVectoredExceptionHandler(1, vectored_handler);
     return true;
 }
+
+const char *plat_write_tracking_note(void) { return g_ww_note[0] ? g_ww_note : NULL; }
 
 int plat_written_pages(uint64_t addr, uint64_t size, uint64_t *pages, int max, uint64_t *page) {
     if (!g_write_watch || addr < g_lo || addr + size > g_hi || max <= 0) return -1;
