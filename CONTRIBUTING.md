@@ -17,5 +17,6 @@ Screenshots and short clips of the game in bug reports are fine.
 
 ## Reporting a problem
 
-Use the bug report form: it asks for your hardware, what happened, and `fe3hrecomp.log` from the program's folder
-(the session that just ended; attach it before playing again). Questions go in Discussions.
+Open an issue at https://gitlab.com/onerag90/fe3h-recomp/-/issues and pick the "Bug report" template: it asks for
+your hardware, what happened, and `fe3hrecomp.log` from the program's folder (the session that just ended; attach it
+before playing again). Questions use the "Question" template.
