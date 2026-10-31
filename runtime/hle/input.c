@@ -104,12 +104,24 @@ void input_mouse_sync(SDL_Window *w) {
 }
 
 static uint64_t focus_gained_ms;  // (main thread)
+// The wheel steps the d-pad (menus, lists, the battle cursor): each notch a short press of Up / Down, queued so a
+// fast spin isn't lost (fill_state plays them out, a press and a gap of WHEEL_FRAMES presented frames each)
+#define WHEEL_FRAMES 3
+static _Atomic int32_t wheel_steps;  // + up, - down
 
 static void mouse_event(const SDL_Event *e) {
     switch (e->type) {
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
         focus_gained_ms = SDL_GetTicks();
         break;
+    case SDL_EVENT_MOUSE_WHEEL: {
+        if (g_settings.mouse_cam == MOUSE_CAM_OFF) break;
+        static float acc;  // (precise touchpads send fractions of a notch)
+        acc += e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e->wheel.y : e->wheel.y;
+        while (acc >= 1) { acc -= 1; if (wheel_steps < 8) atomic_fetch_add(&wheel_steps, 1); }
+        while (acc <= -1) { acc += 1; if (wheel_steps > -8) atomic_fetch_sub(&wheel_steps, 1); }
+        break;
+    }
     case SDL_EVENT_MOUSE_MOTION:
         if (!mouse_turning()) break;
         atomic_fetch_add(&mouse_acc_x, (int32_t)lroundf(e->motion.xrel * 16));
@@ -129,6 +141,21 @@ static void mouse_event(const SDL_Event *e) {
         break;
     }
     }
+}
+
+// The d-pad press the wheel queue holds now (game thread, fill_state)
+static uint64_t wheel_buttons(void) {
+    extern uint64_t renderer_present_count(void);
+    static uint64_t until, gap_until, bit;
+    uint64_t f = renderer_present_count();
+    if (f < until) return bit;
+    if (f < gap_until) return 0;
+    int32_t w = wheel_steps;
+    if (!w) return 0;
+    atomic_fetch_add(&wheel_steps, w > 0 ? -1 : 1);
+    bit = 1ull << (w > 0 ? BTN_UP : BTN_DOWN);
+    until = f + WHEEL_FRAMES, gap_until = until + WHEEL_FRAMES;
+    return bit;
 }
 
 // Once per presented frame (game thread, fill_state): the motion since the last frame as a stick tilt
@@ -158,6 +185,7 @@ void input_reset(void) {
     recompute_keyboard();
     mouse_buttons = 0;
     mouse_acc_x = mouse_acc_y = 0;
+    wheel_steps = 0;
 }
 
 volatile int g_debug_frame_request;  // F9: dump the next frame's passes (build/pass_*.png) + draw log
@@ -247,7 +275,7 @@ void input_handle_event(const SDL_Event *e) {
         recompute_pad();
         break;
     case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP:
-    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+    case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_MOUSE_WHEEL:
         mouse_event(e);
         break;
     }
@@ -492,7 +520,7 @@ static void fill_state(Cpu *c) {
         LOG("[input] watching controller object %llx\n", c->x[1] - 8);
     }
     bool menu = menu_input_captured();  // the overlay menu / name entry has the controls (typing there isn't for the game)
-    uint64_t b = menu ? script_buttons : key_buttons | pad_buttons | mouse_buttons | script_buttons;
+    uint64_t b = menu ? script_buttons : key_buttons | pad_buttons | mouse_buttons | wheel_buttons() | script_buttons;
     mouse_to_stick();
     {   // injected Plus: held for ~10 presented frames (the game polls several times per frame)
         extern uint64_t renderer_present_count(void);
