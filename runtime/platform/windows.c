@@ -186,11 +186,14 @@ void plat_fatal_notice(void) {
             char *end = strchr(line, '\n');
             if (end) *end = 0;
             snprintf(text, sizeof text, RT_APP_NAME " stopped because of an error:\n\n%.600s", line);
-            if (strstr(line, "Vulkan") || strstr(line, "VK_") || strstr(line, "vk")) {
-                size_t l = strlen(text);
+            // (the driver hint only when no Vulkan 1.3 GPU or device could be had: any FATAL naming a vk call used to
+            // get it - an Intel Arc owner with a current driver was told to install one)
+            size_t l = strlen(text);
+            if (strstr(line, "vkCreateInstance") || strstr(line, "no Vulkan 1.3 device") || strstr(line, "vkCreateDevice"))
                 snprintf(text + l, sizeof text - l, "\n\n" RT_APP_NAME " needs a graphics driver with Vulkan 1.3: install the "
                          "latest driver for your GPU (NVIDIA, AMD or Intel).");
-            }
+            else snprintf(text + l, sizeof text - l, "\n\nThis is probably a bug in " RT_APP_NAME ". If you report it, please "
+                          "attach the log file below.");
         }
     }
     size_t l = strlen(text);
