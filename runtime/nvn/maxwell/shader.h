@@ -102,6 +102,9 @@ extern uint64_t maxwell_gmem_base, maxwell_gmem_size;
 // varyings (a flat input read back with floatBitsToUint); small ones are denormal bit patterns, which a GPU that
 // flushes denormals (AMD) turns into 0. Set by the backend when the device supports it.
 extern bool maxwell_glsl_denorm_preserve;
+// (GLSL) compute subgroups are 64 lanes (no 32-lane size control: GCN, e.g. an RX 580): each half of a subgroup
+// plays one 32-lane warp - lane ids, lane masks, votes and shuffles are per half (runtime/nvn/vulkan/device.c sets it)
+extern bool maxwell_glsl_warp64;
 // Debug: when translating the shader whose code starts at maxwell_dbg_code, output register
 // maxwell_dbg_reg as captured after the instruction at maxwell_dbg_pc (greyscale, all targets).
 extern const uint8_t *maxwell_dbg_code;

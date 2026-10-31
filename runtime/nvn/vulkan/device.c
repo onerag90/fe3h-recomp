@@ -186,8 +186,10 @@ static void create_device(void) {
         vkGetPhysicalDeviceProperties2(g_vk.phys, &pp);
         g_vk.cs_subgroup32 = q13.subgroupSizeControl && p13.minSubgroupSize <= 32 && p13.maxSubgroupSize >= 32 &&
                              (p13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) && !getenv("LARECOMP_NO_SUBGROUP32");
+        extern bool maxwell_glsl_warp64;  // (no 32-lane compute: each half of a 64-lane subgroup plays a warp)
+        maxwell_glsl_warp64 = !g_vk.cs_subgroup32 && p11.subgroupSize > 32 && !getenv("LARECOMP_NO_WARP64");
         LOG("[vk] subgroups: %u lanes (%u..%u)%s\n", p11.subgroupSize, p13.minSubgroupSize, p13.maxSubgroupSize,
-            g_vk.cs_subgroup32 ? ", compute at 32" : "");
+            g_vk.cs_subgroup32 ? ", compute at 32" : maxwell_glsl_warp64 ? ", compute as two 32-lane warps per subgroup" : "");
     }
     VkPhysicalDeviceVulkan13Features f13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
                                             .subgroupSizeControl = g_vk.cs_subgroup32,

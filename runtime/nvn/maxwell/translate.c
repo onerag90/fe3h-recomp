@@ -24,6 +24,7 @@
 
 uint64_t maxwell_gmem_base, maxwell_gmem_size;
 bool maxwell_glsl_denorm_preserve;
+bool maxwell_glsl_warp64;
 const uint8_t *maxwell_dbg_code;
 uint32_t maxwell_dbg_pc;
 int maxwell_dbg_reg;
@@ -1461,6 +1462,7 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         set_reg(c, d, u);
     } else if (OPM(0xf0c8000000000000ull, 0xfff8000000000000ull)) {  // S2R
         int sr = (int)bits(w, 20, 8);
+        bool w64 = c->glsl && c->stage == STAGE_COMPUTE && maxwell_glsl_warp64;  // (maxwell_glsl_warp64)
         switch (sr) {
         case 0x12: set_reg(c, d, "0xbf800000u"); break;  // y_direction: -1 (lower-left)
         case 0x21: set_reg(c, d, "tid.x"); break;
@@ -1469,13 +1471,14 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         case 0x25: set_reg(c, d, "ctaid.x"); break;
         case 0x26: set_reg(c, d, "ctaid.y"); break;
         case 0x27: set_reg(c, d, "ctaid.z"); break;
-        case 0x00: set_reg(c, d, c->glsl ? "gl_SubgroupInvocationID" : "0u"); break;  // LANEID
-        // lane masks (EQ LT LE GT GE): the warp's 32 lanes (compute runs 32-lane subgroups where the GPU allows)
-        case 0x38: if (c->glsl) { set_reg(c, d, "gl_SubgroupEqMask.x"); break; } goto unknown_sr;
-        case 0x39: if (c->glsl) { set_reg(c, d, "gl_SubgroupLtMask.x"); break; } goto unknown_sr;
-        case 0x3a: if (c->glsl) { set_reg(c, d, "gl_SubgroupLeMask.x"); break; } goto unknown_sr;
-        case 0x3b: if (c->glsl) { set_reg(c, d, "gl_SubgroupGtMask.x"); break; } goto unknown_sr;
-        case 0x3c: if (c->glsl) { set_reg(c, d, "gl_SubgroupGeMask.x"); break; } goto unknown_sr;
+        case 0x00: set_reg(c, d, !c->glsl ? "0u" : w64 ? "(gl_SubgroupInvocationID & 31u)" : "gl_SubgroupInvocationID"); break;  // LANEID
+        // lane masks (EQ LT LE GT GE): the warp's 32 lanes (compute runs 32-lane subgroups where the GPU allows; else
+        // each half of a 64-lane one is a warp)
+        case 0x38: if (c->glsl) { set_reg(c, d, w64 ? "W32M(gl_SubgroupEqMask)" : "gl_SubgroupEqMask.x"); break; } goto unknown_sr;
+        case 0x39: if (c->glsl) { set_reg(c, d, w64 ? "W32M(gl_SubgroupLtMask)" : "gl_SubgroupLtMask.x"); break; } goto unknown_sr;
+        case 0x3a: if (c->glsl) { set_reg(c, d, w64 ? "W32M(gl_SubgroupLeMask)" : "gl_SubgroupLeMask.x"); break; } goto unknown_sr;
+        case 0x3b: if (c->glsl) { set_reg(c, d, w64 ? "W32M(gl_SubgroupGtMask)" : "gl_SubgroupGtMask.x"); break; } goto unknown_sr;
+        case 0x3c: if (c->glsl) { set_reg(c, d, w64 ? "W32M(gl_SubgroupGeMask)" : "gl_SubgroupGeMask.x"); break; } goto unknown_sr;
         default:
         unknown_sr:
             sprintf(t, "0u /* sr %#x */", sr); set_reg(c, d, t);
@@ -1849,9 +1852,18 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         const char *src = P((int)bits(w, 39, 3), bits(w, 42, 1));
         static const char *const fn[] = {"subgroupAll", "subgroupAny", "subgroupAllEqual", "subgroupAll"};
         sp(&c->body, "    { bool vs_ = %s;\n", src);
+        bool w64v = c->glsl && c->stage == STAGE_COMPUTE && maxwell_glsl_warp64;
+        if (w64v) {  // (a 64-lane subgroup: this half's ballot, and the vote over the half's active lanes)
+            sp(&c->body, "      uint vb_ = W32M(subgroupBallot(vs_)), va_ = W32M(subgroupBallot(true));\n");
+            if (d != RZ) { c->reg_used[d] = 1; sp(&c->body, "      r%d = vb_;\n", d); }
+            static const char *const ex[] = {"vb_ == va_", "vb_ != 0u", "vb_ == 0u || vb_ == va_", "vb_ == va_"};
+            if (vp != PT) { c->pred_used[vp] = 1; sp(&c->body, "      p%d = %s;\n", vp, ex[mode]); }
+            sp(&c->body, "    }\n");
+        } else {
         if (d != RZ) { c->reg_used[d] = 1; sp(&c->body, "      r%d = subgroupBallot(vs_).x;\n", d); }
         if (vp != PT) { c->pred_used[vp] = 1; sp(&c->body, "      p%d = %s(vs_);\n", vp, fn[mode]); }
         sp(&c->body, "    }\n");
+        }
     } else if (OPM(0xef10000000000000ull, 0xfff8000000000000ull)) {  // SHFL
         int mode = (int)bits(w, 30, 2);
         char bb[32];
@@ -1859,6 +1871,16 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         int pd = (int)bits(w, 48, 3);
         if (c->stage == STAGE_VERTEX) {
             set_reg(c, d, R(a));  // no SIMD-group functions in vertex functions: lane-local value
+        } else if (c->glsl && c->stage == STAGE_COMPUTE && maxwell_glsl_warp64) {  // (within this lane's 32-lane half)
+            static const char *const src[] = {
+                "W32B | (uint(%s) & 31u)",
+                "((gl_SubgroupInvocationID & 31u) >= uint(%s) ? gl_SubgroupInvocationID - uint(%s) : gl_SubgroupInvocationID)",
+                "((gl_SubgroupInvocationID & 31u) + uint(%s) < 32u ? gl_SubgroupInvocationID + uint(%s) : gl_SubgroupInvocationID)",
+                "(gl_SubgroupInvocationID ^ (uint(%s) & 31u))"};
+            char idx[256];
+            snprintf(idx, sizeof idx, src[mode], bv, bv);
+            snprintf(t, sizeof t, "subgroupShuffle(%s, %s)", R(a), idx);
+            set_reg(c, d, t);
         } else if (c->glsl) {  // a quad xor (lane mask < 4) is the subgroup xor within the quad
             static const char *const fn[] = {"subgroupShuffle", "subgroupShuffleUp", "subgroupShuffleDown", "subgroupShuffleXor"};
             sprintf(t, "%s(%s, uint(%s))", fn[mode], R(a), bv);
@@ -2053,6 +2075,9 @@ static const char glsl_prelude[] =
     "#extension GL_EXT_texture_shadow_lod : require\n"
     "#extension GL_EXT_spirv_intrinsics : require\n"
     "#define cbr(cb, off) cb[min((off) >> 4, uint(cb.length() - 1))][((off) >> 2) & 3u]\n"
+    // (maxwell_glsl_warp64) a subgroup mask / ballot as the 32-lane warp of this lane's half, and that half's first lane
+    "#define W32M(m) (gl_SubgroupInvocationID < 32u ? (m).x : (m).y)\n"
+    "#define W32B (gl_SubgroupInvocationID & 32u)\n"
     "uint as_u(float x) { return floatBitsToUint(x); }\n"
     "uint as_u(uint x) { return x; }\n"
     "uint as_u(int x) { return uint(x); }\n"

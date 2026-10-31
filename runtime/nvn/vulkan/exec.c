@@ -1446,7 +1446,8 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     uint64_t h = 0xcbf29ce484222325ull;
     for (const char *p = TRANSLATOR_ID; *p; p++) { h ^= (uint8_t)*p; h *= 0x100000001B3ull; }
     // (and the translator's settings: denormals, the guest heap's place)
-    uint64_t g[4] = {(uint64_t)stage, maxwell_glsl_denorm_preserve, maxwell_gmem_base, maxwell_gmem_size};
+    uint64_t g[4] = {(uint64_t)stage | (uint64_t)maxwell_glsl_warp64 << 8, maxwell_glsl_denorm_preserve, maxwell_gmem_base,
+                     maxwell_gmem_size};
     for (size_t i = 0; i < sizeof g; i++) { h ^= ((const uint8_t *)g)[i]; h *= 0x100000001B3ull; }
     for (size_t i = 0; i < sizeof *key; i++) { h ^= ((const uint8_t *)key)[i]; h *= 0x100000001B3ull; }
     for (size_t i = 0; i < n; i++) { h ^= blob[i]; h *= 0x100000001B3ull; }
