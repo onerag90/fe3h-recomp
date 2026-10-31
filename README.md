@@ -134,7 +134,8 @@ that patch the same instruction (Exp x2 / x4 / x8, say) exclude each other: swit
 - **F1** (or Minus + Plus on a controller) opens the settings overlay. For a sharp image use Internal resolution
   "Match display" or higher, with SMAA.
 - **Keyboard and mouse:** WASD moves, E / Q confirm / back, F / R are X / Y, Z / C are L / R, 1 / 3 are ZL / ZR,
-  Tab / M are Plus / Minus, arrows the d-pad, I / J / K / L the camera. Left click is A, the wheel steps up / down through menus. Hold the right mouse button to turn
+  Tab / M are Plus / Minus, arrows the d-pad, I / J / K / L the camera. Left click is A, the wheel steps up / down through menus (Shift + wheel, or
+  tilting the wheel, steps left / right). Hold the right mouse button to turn
   the camera with the mouse, or set **Controls > Mouse camera** to Always (cursor hidden, right click = B). Every key
   can be changed in the Controls tab.
 - Saves are in `save/`, settings in `fe3hrecomp.ini` (an older `larecomp.ini` is renamed to it once).

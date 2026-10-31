@@ -104,10 +104,19 @@ void input_mouse_sync(SDL_Window *w) {
 }
 
 static uint64_t focus_gained_ms;  // (main thread)
-// The wheel steps the d-pad (menus, lists, the battle cursor): each notch a short press of Up / Down, queued so a
-// fast spin isn't lost (fill_state plays them out, a press and a gap of WHEEL_FRAMES presented frames each)
+// The wheel steps the d-pad (menus, lists, the battle cursor): each notch a short press of Up / Down - Left / Right
+// with Shift held, or from a wheel tilted sideways (or a touchpad's sideways scroll) - queued so a fast spin isn't
+// lost (fill_state plays them out, a press and a gap of WHEEL_FRAMES presented frames each)
 #define WHEEL_FRAMES 3
-static _Atomic int32_t wheel_steps;  // + up, - down
+#define WHEEL_QUEUE 16
+static uint8_t wheel_q[WHEEL_QUEUE];  // BTN_UP / DOWN / LEFT / RIGHT, a ring: main thread writes, game thread reads
+static _Atomic uint32_t wheel_head, wheel_tail;
+static void wheel_push(uint8_t btn) {
+    uint32_t h = wheel_head;
+    if (h - wheel_tail >= WHEEL_QUEUE) return;  // (full: a spin that long is plenty)
+    wheel_q[h % WHEEL_QUEUE] = btn;
+    wheel_head = h + 1;
+}
 
 static void mouse_event(const SDL_Event *e) {
     switch (e->type) {
@@ -116,10 +125,14 @@ static void mouse_event(const SDL_Event *e) {
         break;
     case SDL_EVENT_MOUSE_WHEEL: {
         if (g_settings.mouse_cam == MOUSE_CAM_OFF) break;
-        static float acc;  // (precise touchpads send fractions of a notch)
-        acc += e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e->wheel.y : e->wheel.y;
-        while (acc >= 1) { acc -= 1; if (wheel_steps < 8) atomic_fetch_add(&wheel_steps, 1); }
-        while (acc <= -1) { acc += 1; if (wheel_steps > -8) atomic_fetch_sub(&wheel_steps, 1); }
+        static float ay, ax;  // (precise touchpads send fractions of a notch)
+        float flip = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f, y = e->wheel.y * flip, x = e->wheel.x * flip;
+        if (SDL_GetModState() & SDL_KMOD_SHIFT) x += -y, y = 0;  // (Shift: the wheel goes sideways, down = right)
+        ay += y, ax += x;
+        while (ay >= 1) { ay -= 1; wheel_push(BTN_UP); }
+        while (ay <= -1) { ay += 1; wheel_push(BTN_DOWN); }
+        while (ax >= 1) { ax -= 1; wheel_push(BTN_RIGHT); }
+        while (ax <= -1) { ax += 1; wheel_push(BTN_LEFT); }
         break;
     }
     case SDL_EVENT_MOUSE_MOTION:
@@ -150,10 +163,10 @@ static uint64_t wheel_buttons(void) {
     uint64_t f = renderer_present_count();
     if (f < until) return bit;
     if (f < gap_until) return 0;
-    int32_t w = wheel_steps;
-    if (!w) return 0;
-    atomic_fetch_add(&wheel_steps, w > 0 ? -1 : 1);
-    bit = 1ull << (w > 0 ? BTN_UP : BTN_DOWN);
+    uint32_t t = wheel_tail;
+    if (t == wheel_head) return 0;
+    bit = 1ull << wheel_q[t % WHEEL_QUEUE];
+    wheel_tail = t + 1;
     until = f + WHEEL_FRAMES, gap_until = until + WHEEL_FRAMES;
     return bit;
 }
@@ -185,7 +198,7 @@ void input_reset(void) {
     recompute_keyboard();
     mouse_buttons = 0;
     mouse_acc_x = mouse_acc_y = 0;
-    wheel_steps = 0;
+    wheel_tail = wheel_head;
 }
 
 volatile int g_debug_frame_request;  // F9: dump the next frame's passes (build/pass_*.png) + draw log
