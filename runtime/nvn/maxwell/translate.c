@@ -603,7 +603,8 @@ static const char *alayer(Ctx *c, const char *r, int slot, char *buf) {
 
 // GLSL texture lookup on slot `slot` (its type is final here: a conflicting use fails in tex_slot).
 // co: coordinate expressions (1 for 1D, 2 for 2D, 3 for 3D / cube), layer: uint expression or NULL, dref: depth
-// reference or NULL, lod_kind 0 implicit / 1 level / 2 bias (lod), off: ivec2 texel offset or NULL.
+// reference or NULL, lod_kind 0 implicit / 1 level / 2 bias / 3 gradients (lod: "dPdx, dPdy"), off: ivec2 texel
+// offset or NULL.
 // GLSL offsets must be constants, so register offsets move the coordinates by offset / size of the level
 // (level 0 for implicit-LOD lookups). Non-fragment stages have no implicit LOD: level 0 (+ bias).
 static void glsl_sample(Ctx *c, char *out, int slot, const char *const *co, const char *layer, const char *dref,
@@ -613,7 +614,7 @@ static void glsl_sample(Ctx *c, char *out, int slot, const char *const *co, cons
     int type = t->type;
     bool cube = type == TEXTYPE_CUBE || type == TEXTYPE_CUBE_ARRAY;
     int n = (type == TEXTYPE_1D || type == TEXTYPE_1D_ARRAY) ? 1 : (type == TEXTYPE_2D || type == TEXTYPE_2D_ARRAY) ? 2 : 3;
-    if (c->stage != STAGE_FRAGMENT && lod_kind != 1) {
+    if (c->stage != STAGE_FRAGMENT && lod_kind != 1 && lod_kind != 3) {  // (explicit gradients work in any stage)
         if (lod_kind == 0) lod = "0.0f";
         lod_kind = 1;
     }
@@ -653,6 +654,7 @@ static void glsl_sample(Ctx *c, char *out, int slot, const char *const *co, cons
     if (extra) snprintf(ex, sizeof ex, ", %s", extra);
     if (lod_kind == 0) snprintf(e, sizeof e, "texture(t%d, %s%s)", slot, P, ex);
     else if (lod_kind == 1) snprintf(e, sizeof e, "textureLod(t%d, %s%s, %s)", slot, P, ex, lod);
+    else if (lod_kind == 3) snprintf(e, sizeof e, "textureGrad(t%d, %s%s, %s)", slot, P, ex, lod);
     else snprintf(e, sizeof e, "texture(t%d, %s%s, %s)", slot, P, ex, lod);
     if (t->shadow) sprintf(out, "vec4(%s)", e);
     else strcpy(out, e);
@@ -929,6 +931,51 @@ static void emit_tex(Ctx *c, uint64_t w, bool bindless) {
     write_tex_result(c, slot, call, mask, d, RZ, false, false);
 }
 
+// TXD: lookup with explicit derivatives. Coordinates from consecutive registers at gpr8, then (array or .AOFFI) one
+// more register: array layer in bits 0-15, texel offset x / y as signed 4-bit fields at bits 16 / 20. Derivatives at
+// gpr20, per coordinate a (d/dx, d/dy) pair: 1D x.dx, x.dy; 2D x.dx, x.dy, y.dx, y.dy. 1D and 2D (array) only.
+static void emit_txd(Ctx *c, uint64_t w, bool bindless) {
+    int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8), g = (int)bits(w, 20, 8), tt = (int)bits(w, 28, 3);
+    uint32_t mask = (uint32_t)bits(w, 31, 4), index = (uint32_t)bits(w, 36, 13);
+    bool aoffi = bits(w, 35, 1);
+    if (bindless) { fail(c, "bindless txd"); return; }
+    if (bits(w, 50, 1)) { fail(c, "txd lod clamp"); return; }
+    if (tt > 3) { fail(c, "txd target %d", tt); return; }
+    bool array = tt & 1;
+    int n = tt >= 2 ? 2 : 1;
+    int type = n == 1 ? (array ? TEXTYPE_1D_ARRAY : TEXTYPE_1D) : (array ? TEXTYPE_2D_ARRAY : TEXTYPE_2D);
+    int slot = tex_slot(c, index, type, false, array);
+    int last = a + n;  // (array layer / offsets)
+    for (int i = 0; i < n; i++) c->reg_used[a + i] = 1;
+    for (int i = 0; i < 2 * n; i++) c->reg_used[g + i] = 1;
+    if (array || aoffi) c->reg_used[last] = 1;
+    char co0[40], co1[40], grad[256], lay[128], offv[96];
+    sprintf(co0, "as_type<float>(r%d)", a);
+    sprintf(co1, "as_type<float>(r%d)", a + 1);
+    if (n == 1) sprintf(grad, "as_type<float>(r%d), as_type<float>(r%d)", g, g + 1);
+    else if (c->glsl)
+        sprintf(grad, "vec2(as_type<float>(r%d), as_type<float>(r%d)), vec2(as_type<float>(r%d), as_type<float>(r%d))",
+                g, g + 2, g + 1, g + 3);
+    else
+        sprintf(grad, "gradient2d(float2(as_type<float>(r%d), as_type<float>(r%d)), float2(as_type<float>(r%d), as_type<float>(r%d)))",
+                g, g + 2, g + 1, g + 3);
+    if (aoffi) sprintf(offv, "int2(int(r%d << 12) >> 28, int(r%d << 8) >> 28)", last, last);
+    if (c->glsl) {
+        const char *co[2] = {co0, co1};
+        char gcall[4096];
+        if (array) sprintf(lay, "min(r%d & 0xFFFFu, uint(tsize%d(0).z) - 1u)", last, slot);
+        glsl_sample(c, gcall, slot, co, array ? lay : NULL, NULL, 3, grad, aoffi ? offv : NULL);
+        write_tex_result(c, slot, gcall, mask, d, RZ, false, false);
+        return;
+    }
+    if (n == 1) { fail(c, "txd 1d (msl)"); return; }  // (Metal has no gradient lookups on 1D textures)
+    char call[1024], off[128] = "";
+    if (array) sprintf(lay, ", min(r%d & 0xFFFFu, t%d.get_array_size() - 1u)", last, slot); else lay[0] = 0;
+    if (aoffi) sprintf(off, ", %s", offv);
+    sprintf(call, "t%d.sample(s%d, float2(%s, %s)%s, %s%s)", slot, slot, co0, co1, lay, grad, off);
+    write_tex_result(c, slot, call, mask, d, RZ, false, false);
+}
+
 // ------------------------------------------------------------------ instruction translation
 // (test) LARECOMP_REPLACE_WORDS=<old hex>:<new hex>[,...]: translate instruction word <old> as <new> wherever it occurs,
 // e.g. to swap one instruction of a game shader for a MOV and see what that part of the shader does
@@ -1074,6 +1121,10 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         emit_texs(c, w, true);
     } else if (OPM(0xc038000000000000ull, 0xfc38000000000000ull)) {  // TEX
         emit_tex(c, w, false);
+    } else if (OPM(0xde38000000000000ull, 0xfffc000000000000ull)) {  // TXD
+        emit_txd(c, w, false);
+    } else if (OPM(0xde78000000000000ull, 0xfffc000000000000ull)) {  // TXD.B (bindless)
+        emit_txd(c, w, true);
     } else if (OPM(0xdeb8000000000000ull, 0xfff8000000000000ull)) {  // TEX.B (bindless)
         emit_tex(c, w, true);
     } else if (OPM(0xdf48000000000000ull, 0xfff8000000000000ull)) {  // TXQ

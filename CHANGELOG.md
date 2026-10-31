@@ -11,6 +11,8 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
   differs a lot between Proton builds: on one Deck it helped (about 22 fps against 15 without), on another
   (Proton-CachyOS) it held the title screen at 3 fps. When it's slow it is switched off, and the log says what it
   measured (`[vk] page write tracking: ...`).
+- **A battle effect that was missing everywhere is back:** its shader uses a texture lookup with explicit
+  derivatives (TXD), which the shader translator didn't know, so the effect was skipped every frame.
 - **Lighting on GPUs with only 64-lane compute (e.g. RX 580):** blocky, flickering lighting fixed. FE3H's light
   culling expects 32-lane groups; on these GPUs each half of a 64-lane group now plays one.
 
