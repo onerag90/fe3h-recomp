@@ -284,6 +284,24 @@ static void create_image(NvnTexture *t, TexBackend *b) {
     case 9: layers = t->depth ? t->depth : 6; break;
     default: break;
     }
+    {   // never larger than the GPU allows: a buffer texture (target 10) the game also binds as an image is a
+        // 1,052,640 x 1 "2D" image - AMD's drivers made it, Intel's refused it and the game stopped (the uploads clamp
+        // to the image's size)
+        const VkPhysicalDeviceLimits *lm = &g_vk.props.limits;
+        uint32_t mw = type == VK_IMAGE_TYPE_1D ? lm->maxImageDimension1D : type == VK_IMAGE_TYPE_3D ? lm->maxImageDimension3D
+                    : lm->maxImageDimension2D;
+        if (t->target == 8 || t->target == 9) mw = lm->maxImageDimensionCube;
+        uint32_t ow = tw, oh = th, od = depth, ol = layers;
+        if (mw && tw > mw) tw = mw;
+        if (mw && th > mw) th = mw;
+        if (type == VK_IMAGE_TYPE_3D && mw && depth > mw) depth = mw;
+        if (lm->maxImageArrayLayers && layers > lm->maxImageArrayLayers) layers = lm->maxImageArrayLayers;
+        if (tw != ow || th != oh || depth != od || layers != ol) {
+            static int nlog;
+            if (nlog++ < 10) LOG("[vk] texture %ux%ux%u (%u layers, target %u) over the GPU's limits: %ux%ux%u (%u)\n", ow, oh, od, ol,
+                                 t->target, tw, th, depth, layers);
+        }
+    }
     uint32_t levels = t->levels ? t->levels : 1;
     {   // never more levels than the size allows (scaled targets, odd guest values)
         uint32_t m = 1, sz = tw > th ? tw : th;
