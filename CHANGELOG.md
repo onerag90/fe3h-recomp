@@ -4,6 +4,8 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
 ## Unreleased
 
+- **Steam Deck / Proton:** page write tracking is on again (0.1.1 switched it off there). Without it the renderer's
+  vertex cache is off and the Deck ran slower (about 15 fps instead of 22 in the monastery).
 - **Lighting on GPUs with only 64-lane compute (e.g. RX 580):** blocky, flickering lighting fixed. FE3H's light
   culling expects 32-lane groups; on these GPUs each half of a 64-lane group now plays one.
 
