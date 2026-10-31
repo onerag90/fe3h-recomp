@@ -58,7 +58,7 @@ static bool under_wine(void) {
 
 bool plat_reserve_guest(uint64_t lo, uint64_t hi) {
     bool wine = under_wine(), off = getenv("LARECOMP_NO_WRITE_WATCH") != NULL;
-    if (wine || off) fprintf(stderr, "[plat] %s: no write tracking\n", wine ? "running under Wine / Proton" : "LARECOMP_NO_WRITE_WATCH");
+    // (no log line here: this runs before the log file is open. The renderer logs "[vk] no page write tracking".)
     void *p = wine || off ? NULL : VirtualAlloc((void *)(uintptr_t)lo, hi - lo, MEM_RESERVE | MEM_WRITE_WATCH, PAGE_READWRITE);
     if (p == (void *)(uintptr_t)lo) g_write_watch = true;
     else p = VirtualAlloc((void *)(uintptr_t)lo, hi - lo, MEM_RESERVE, PAGE_READWRITE);
