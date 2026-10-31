@@ -15,6 +15,7 @@ enum { AA_OFF = 0, AA_SMAA = 1 };
 // Draws whose shaders are still being built: skipped (OFF: pop-in), or waited for up to 4 ms a frame (BALANCED) or
 // up to 50 ms a frame (FULL): runtime/nvn/vulkan/exec.c wait_built
 enum { SHADER_WAIT_OFF = 0, SHADER_WAIT_BALANCED = 1, SHADER_WAIT_FULL = 2 };
+enum { MOUSE_CAM_OFF = 0, MOUSE_CAM_HOLD = 1, MOUSE_CAM_ALWAYS = 2 };  // mouse_cam (runtime/hle/input.c)
 enum { PROMPTS_AUTO = 0, PROMPTS_NINTENDO = 1, PROMPTS_XBOX = 2, PROMPTS_PLAYSTATION = 3 };
 enum { CHAOS_LETTERS_OFF = 0, CHAOS_LETTERS_EXPLORED = 1, CHAOS_LETTERS_MAP = 2 /* explored, all with the Map */ };
 // System language served to the game (runtime/services/am.c GetDesiredLanguage, services/hid_set.c GetLanguageCode):
@@ -36,6 +37,10 @@ typedef struct {
     bool movie_audio;
     bool show_fps;
     bool dpad_move;      // the d-pad (and arrow keys) move Link like the stick
+    int mouse_cam;       // MOUSE_CAM_*: the mouse turns the camera (the right stick): off, while the right button is
+                         // held, or always (cursor hidden; left / right click = A / B)
+    float mouse_sens;    // mouse camera speed, 1 = default
+    bool mouse_invert;   // mouse camera: up and down swapped
     bool move_360;       // analog movement in any direction (the game snaps the stick to 8): runtime/hle/qol.c
     bool blur_removal;   // no tilt-shift blur at the top / bottom of the screen
     bool hide_hero_icon; // no Hero Mode icon on the HUD

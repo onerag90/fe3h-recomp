@@ -754,9 +754,12 @@ int ui_run(void) {
             }
             extern bool input_user_blocked(const SDL_Event *e);
             if (input_user_blocked(&e)) continue;  // scripted test runs: the real keyboard / mouse / pads do nothing (as metal.m)
+            extern void input_mouse_sync(SDL_Window *w);
+            input_mouse_sync(window);  // (the menu opening takes the cursor back before it sees the event)
             if (menu_handle_event(&e)) continue;
             input_handle_event(&e);
         }
+        { extern void input_mouse_sync(SDL_Window *w); input_mouse_sync(window); }
         menu_apply_window_requests(window);
     }
 }

@@ -133,6 +133,10 @@ that patch the same instruction (Exp x2 / x4 / x8, say) exclude each other: swit
 
 - **F1** (or Minus + Plus on a controller) opens the settings overlay. For a sharp image use Internal resolution
   "Match display" or higher, with SMAA.
+- **Keyboard and mouse:** WASD moves, E / Q confirm / back, F / R are X / Y, Z / C are L / R, 1 / 3 are ZL / ZR,
+  Tab / M are Plus / Minus, arrows the d-pad, I / J / K / L the camera. Hold the right mouse button to turn the camera
+  with the mouse, or set **Controls > Mouse camera** to Always (cursor hidden, left / right click = A / B). Every key
+  can be changed in the Controls tab.
 - Saves are in `save/`, settings in `fe3hrecomp.ini` (an older `larecomp.ini` is renamed to it once).
 - `run.log` is the first place to look when something goes wrong. `LARECOMP_*` environment variables turn on extra
   logging for specific systems (audio, textures, shaders); they're documented where they're read in `runtime/`.

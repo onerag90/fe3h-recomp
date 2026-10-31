@@ -1,8 +1,8 @@
 // Controller input: SDL keyboard/gamepad -> nn::hid Npad state.
 //
-// Both go through the player's bindings (runtime/hle/bindings.c, defaults there: keyboard WASD left stick, arrows
-// d-pad, K/J/L/I = A/B/X/Y, Q/E = L/R, 1/3 = ZL/ZR, Enter / Backspace = Plus / Minus, numpad 8/4/5/6 right stick;
-// controller by position, Switch A = east).
+// Both go through the player's bindings (runtime/hle/bindings.c, the defaults there: keyboard WASD left stick,
+// E / Q = A / B ...; controller by position, Switch A = east). The mouse turns the camera (the right stick): see
+// "mouse camera" below.
 #include <SDL3/SDL.h>
 #include <ctype.h>
 #include <math.h>
@@ -69,10 +69,85 @@ static void recompute_pad(void) {
     pad_ry = -SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
 }
 
+// ------------------------------------------------------------------ mouse camera
+// The mouse's movement becomes the right stick (FE3H's camera), per the Controls tab's setting: while the right
+// button is held (default), or always (the cursor hidden and held in the window; left / right click are A / B then).
+// Motion is gathered on the main thread and turned into a stick tilt once per presented frame: full tilt at
+// MOUSE_FULL_PX pixels a frame at sensitivity 1, smoothed over a couple of frames, with a small step past the
+// game's dead zone so slow movements still turn it. The menu (or name entry) gets the cursor back at once.
+#define MOUSE_FULL_PX 20.0f
+static _Atomic int32_t mouse_acc_x, mouse_acc_y;  // pixels x 16, since the last frame's conversion
+static _Atomic uint64_t mouse_buttons;            // A / B from the mouse buttons (always mode)
+static _Atomic int32_t mouse_rx, mouse_ry;
+static bool mouse_rel, mouse_rmb;                  // (main thread) relative mode on; right button held
+
+static bool mouse_turning(void) {
+    return g_settings.mouse_cam == MOUSE_CAM_ALWAYS || (g_settings.mouse_cam == MOUSE_CAM_HOLD && mouse_rmb);
+}
+
+// Main thread, every event and loop pass (runtime/nvn/vulkan/device.c ui_run): relative mode (cursor hidden, motion
+// unbounded) exactly while the mouse turns the camera, the game has the input and the window has focus.
+void input_mouse_sync(SDL_Window *w) {
+    if (!w) return;
+    extern bool menu_input_captured(void);
+    bool captured = menu_input_captured(), focus = (SDL_GetWindowFlags(w) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    if (mouse_rmb && !(SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_RMASK)) mouse_rmb = false;  // (released over a menu)
+    bool want = mouse_turning() && !captured && focus;
+    if (want != mouse_rel) {
+        SDL_SetWindowRelativeMouseMode(w, want);
+        mouse_rel = want;
+        mouse_acc_x = mouse_acc_y = 0;
+    }
+    if (captured || !focus || g_settings.mouse_cam != MOUSE_CAM_ALWAYS) mouse_buttons = 0;
+}
+
+static void mouse_event(const SDL_Event *e) {
+    switch (e->type) {
+    case SDL_EVENT_MOUSE_MOTION:
+        if (!mouse_turning()) break;
+        atomic_fetch_add(&mouse_acc_x, (int32_t)lroundf(e->motion.xrel * 16));
+        atomic_fetch_add(&mouse_acc_y, (int32_t)lroundf(e->motion.yrel * 16));
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
+        bool down = e->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        if (e->button.button == SDL_BUTTON_RIGHT) mouse_rmb = down;
+        if (g_settings.mouse_cam == MOUSE_CAM_ALWAYS && (e->button.button == SDL_BUTTON_LEFT || e->button.button == SDL_BUTTON_RIGHT)) {
+            uint64_t bit = 1ull << (e->button.button == SDL_BUTTON_LEFT ? BTN_A : BTN_B);
+            if (down) atomic_fetch_or(&mouse_buttons, bit);
+            else atomic_fetch_and(&mouse_buttons, ~bit);
+        }
+        break;
+    }
+    }
+}
+
+// Once per presented frame (game thread, fill_state): the motion since the last frame as a stick tilt
+static void mouse_to_stick(void) {
+    extern uint64_t renderer_present_count(void);
+    static uint64_t last;
+    static float vx, vy;
+    uint64_t f = renderer_present_count();
+    if (f == last) return;
+    uint64_t n = f - last;
+    last = f;
+    if (n > 4) n = 4;
+    float dx = atomic_exchange(&mouse_acc_x, 0) / 16.0f / (float)n, dy = atomic_exchange(&mouse_acc_y, 0) / 16.0f / (float)n;
+    if (g_settings.mouse_cam == MOUSE_CAM_OFF) dx = dy = 0;
+    float k = (g_settings.mouse_sens > 0 ? g_settings.mouse_sens : 1) / MOUSE_FULL_PX;
+    float tx = dx * k, ty = (g_settings.mouse_invert ? dy : -dy) * k;  // (mouse up: stick up)
+    vx = vx * 0.4f + tx * 0.6f, vy = vy * 0.4f + ty * 0.6f;
+    float m = sqrtf(vx * vx + vy * vy);
+    float out = m < 0.02f ? 0 : 0.15f + 0.85f * (m > 1 ? 1 : m);  // (past the game's dead zone)
+    mouse_rx = m > 0 ? (int32_t)(vx / m * out * 32767) : 0;
+    mouse_ry = m > 0 ? (int32_t)(vy / m * out * 32767) : 0;
+}
+
 // Forget held keys (the menu took focus); the gamepad is re-read on its next event.
 void input_reset(void) {
     memset(keys_down, 0, sizeof keys_down);
     recompute_keyboard();
+    mouse_buttons = 0;
+    mouse_acc_x = mouse_acc_y = 0;
 }
 
 volatile int g_debug_frame_request;  // F9: dump the next frame's passes (build/pass_*.png) + draw log
@@ -160,6 +235,9 @@ void input_handle_event(const SDL_Event *e) {
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
         recompute_pad();
+        break;
+    case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP:
+        mouse_event(e);
         break;
     }
 }
@@ -367,7 +445,7 @@ void input_frame(uint64_t frame) {
 extern bool menu_input_captured(void);  // runtime/ui/menu.mm: overlay menu or name entry up (it has the keys / pad)
 
 // Buttons held right now (keyboard, gamepad, test script), independent of whether the game polls (movies).
-uint64_t input_buttons_now(void) { return (menu_input_captured() ? 0 : key_buttons | pad_buttons) | script_buttons; }
+uint64_t input_buttons_now(void) { return (menu_input_captured() ? 0 : key_buttons | pad_buttons | mouse_buttons) | script_buttons; }
 
 static int32_t clamp_axis(int32_t v) { return v > 32767 ? 32767 : v < -32767 ? -32767 : v; }
 
@@ -403,7 +481,8 @@ static void fill_state(Cpu *c) {
         LOG("[input] watching controller object %llx\n", c->x[1] - 8);
     }
     bool menu = menu_input_captured();  // the overlay menu / name entry has the controls (typing there isn't for the game)
-    uint64_t b = menu ? script_buttons : key_buttons | pad_buttons | script_buttons;
+    uint64_t b = menu ? script_buttons : key_buttons | pad_buttons | mouse_buttons | script_buttons;
+    mouse_to_stick();
     {   // injected Plus: held for ~10 presented frames (the game polls several times per frame)
         extern uint64_t renderer_present_count(void);
         static uint64_t until;
@@ -411,7 +490,8 @@ static void fill_state(Cpu *c) {
         if (renderer_present_count() < until) b |= 1ull << BTN_PLUS;
     }
     int32_t lx = clamp_axis((menu ? 0 : key_lx + pad_lx) + script_lx), ly = clamp_axis((menu ? 0 : key_ly + pad_ly) + script_ly);
-    int32_t rx = clamp_axis((menu ? 0 : key_rx + pad_rx) + script_rx), ry = clamp_axis((menu ? 0 : key_ry + pad_ry) + script_ry);
+    int32_t rx = clamp_axis((menu ? 0 : key_rx + pad_rx + mouse_rx) + script_rx);
+    int32_t ry = clamp_axis((menu ? 0 : key_ry + pad_ry + mouse_ry) + script_ry);
     extern bool mirror_input(void);  // mirror mode, the world on screen (runtime/hle/mirror.c): left and right swap
     bool mirrored = !menu && mirror_input();
     if (mirrored) {

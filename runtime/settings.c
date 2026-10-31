@@ -32,6 +32,8 @@ Settings g_settings = {
     .volume = 1.0f,
     .reverb = true,
     .shader_wait = SHADER_WAIT_BALANCED,
+    .mouse_cam = MOUSE_CAM_HOLD,
+    .mouse_sens = 1.0f,
     .movie_audio = true,
     .show_fps = false,
     .inv_keys = true,
@@ -130,6 +132,13 @@ void settings_load(void) {
                                                                     !strcmp(val, "full") ? SHADER_WAIT_FULL : SHADER_WAIT_BALANCED;
         else if (!strcmp(key, "inv_keys")) g_settings.inv_keys = atoi(val) != 0;
         else if (!strcmp(key, "dpad_move")) g_settings.dpad_move = atoi(val) != 0;
+        else if (!strcmp(key, "mouse_camera")) g_settings.mouse_cam = !strcmp(val, "off") ? MOUSE_CAM_OFF :
+                                                                    !strcmp(val, "always") ? MOUSE_CAM_ALWAYS : MOUSE_CAM_HOLD;
+        else if (!strcmp(key, "mouse_sensitivity")) {
+            float v = (float)atof(val);
+            g_settings.mouse_sens = v >= 0.25f && v <= 4.0f ? v : 1.0f;
+        }
+        else if (!strcmp(key, "mouse_invert")) g_settings.mouse_invert = atoi(val) != 0;
         else if (!strcmp(key, "move_360")) g_settings.move_360 = atoi(val) != 0;
         else if (!strcmp(key, "blur_removal")) g_settings.blur_removal = atoi(val) != 0;
         else if (!strcmp(key, "hide_hero_icon")) g_settings.hide_hero_icon = atoi(val) != 0;
@@ -190,6 +199,9 @@ void settings_save(void) {
     else fprintf(f, "resolution = match\n");
     fprintf(f, "inv_keys = %d\n", g_settings.inv_keys);
     fprintf(f, "dpad_move = %d\n", g_settings.dpad_move);
+    static const char *const mcams[] = {"off", "hold", "always"};
+    fprintf(f, "mouse_camera = %s\nmouse_sensitivity = %.2f\nmouse_invert = %d\n", mcams[g_settings.mouse_cam % 3],
+            g_settings.mouse_sens, g_settings.mouse_invert);
     fprintf(f, "move_360 = %d\nblur_removal = %d\nhide_hero_icon = %d\n", g_settings.move_360, g_settings.blur_removal,
             g_settings.hide_hero_icon);
     static const char *const prompts[] = {"auto", "nintendo", "xbox", "playstation"};
