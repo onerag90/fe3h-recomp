@@ -4,6 +4,24 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
 ## Unreleased
 
+## 0.1.3 (2026-11-01)
+
+Update by unzipping over your existing folder: no new game code setup needed. Shaders are translated again once after
+updating, so expect some pop-in the first time you see each area.
+
+### Fixes
+- **The Internal resolution setting works again.** Since before 0.1.0 it had no effect: every setting rendered at
+  1080p. FE3H marks its render targets as writable by compute shaders, and those were never scaled. They are again;
+  the rare one a compute shader really writes into stays at the game's size.
+- **Internal resolution now starts at 1x (1080p).** Settings files from earlier versions, which saved "Match display"
+  while it did nothing, start at 1x too, so nothing changes until you pick something else.
+- **Battles on slower GPUs:** most of a battle frame goes to one lighting pass whose cost grows with the pixel count.
+  On a laptop RTX 3050 Ti, 75% resolution took battles from the game's 30 fps mode to about 45 fps.
+
+### For testers
+- `LARECOMP_SCF=1` translates shaders as structured code (if / loops) instead of one jump table. Off by default: it
+  works, but didn't make the battle lighting faster.
+
 ## 0.1.2 (2026-11-01)
 
 Update by unzipping over your existing folder: no new game code setup needed. All shaders are translated again once

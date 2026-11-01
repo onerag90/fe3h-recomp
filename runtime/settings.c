@@ -29,6 +29,7 @@ static const char *settings_file(void) {
 Settings g_settings = {
     .aspect = ASPECT_UNLOCKED,
     .fullscreen = false,
+    .res_mode = 1,  // 1x: the Switch's 1080p (FE3H 0.1.3; "Match display" can cost a lot on 1440p / 4K screens)
     .volume = 1.0f,
     .reverb = true,
     .shader_wait = SHADER_WAIT_BALANCED,
@@ -104,7 +105,7 @@ void settings_load(void) {
     FILE *f = fopen(SETTINGS_FILE, "r");
     if (!f) { fe3h_settings(); return; }
     char line[256];
-    bool tip_key = false, aspect_key = false;
+    bool tip_key = false, aspect_key = false, res_v2 = false;
     while (fgets(line, sizeof line, f)) {
         char key[64];
         char val[128];
@@ -120,6 +121,7 @@ void settings_load(void) {
         else if (!strcmp(key, "reverb")) g_settings.reverb = atoi(val) != 0;
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
+        else if (!strcmp(key, "resolution_v2")) res_v2 = true;
         else if (!strcmp(key, "resolution")) {
             int n = atoi(val);
             g_settings.res_mode = !strcmp(val, "dynamic") ? RES_DYNAMIC : (!strcmp(val, "75%") || !strcmp(val, "67%")) ? RES_Q75 :
@@ -171,6 +173,9 @@ void settings_load(void) {
     fclose(f);
     if (!tip_key) g_settings.menu_tip_seen = true;  // (a settings file from before the note: not a first launch)
     if (!aspect_key) g_settings.aspect_asked = true;  // (likewise: the aspect ratio was chosen already)
+    // Before 0.1.3 the resolution setting had no effect (everything rendered at 1080p), and "match" was the saved default:
+    // such files start at 1x, the same image they had. Files written since mark that with resolution_v2.
+    if (!res_v2 && g_settings.res_mode == RES_MATCH) g_settings.res_mode = 1;
     fe3h_settings();
     if (g_settings.volume < 0) g_settings.volume = 0;
     if (g_settings.volume > 2) g_settings.volume = 2;
@@ -197,6 +202,7 @@ void settings_save(void) {
     else if (g_settings.res_mode == RES_Q50) fprintf(f, "resolution = 50%%\n");
     else if (g_settings.res_mode >= 1 && g_settings.res_mode <= 8) fprintf(f, "resolution = %dx\n", g_settings.res_mode);
     else fprintf(f, "resolution = match\n");
+    fprintf(f, "resolution_v2 = 1\n");
     fprintf(f, "inv_keys = %d\n", g_settings.inv_keys);
     fprintf(f, "dpad_move = %d\n", g_settings.dpad_move);
     static const char *const mcams[] = {"off", "hold", "always"};
