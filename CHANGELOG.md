@@ -4,17 +4,26 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
 ## Unreleased
 
-- **Faster on GPUs that read system memory slowly** (laptop GPUs, Steam Deck, PCIe 3.0 systems): the lighting data
-  the game's shaders read for every pixel now stays in video memory. Buffer textures are read from device-local copies,
-  and what the game's compute shaders write is mirrored on the GPU instead of being read back from system memory.
-- **Steam Deck / Proton:** page write tracking is now measured at startup instead of decided by platform. Its cost
-  differs a lot between Proton builds: on one Deck it helped (about 22 fps against 15 without), on another
-  (Proton-CachyOS) it held the title screen at 3 fps. When it's slow it is switched off, and the log says what it
-  measured (`[vk] page write tracking: ...`).
-- **A battle effect that was missing everywhere is back:** its shader uses a texture lookup with explicit
-  derivatives (TXD), which the shader translator didn't know, so the effect was skipped every frame.
+## 0.1.2 (2026-11-01)
+
+Update by unzipping over your existing folder: no new game code setup needed. All shaders are translated again once
+after updating, so expect some pop-in the first time you see each area.
+
+### Fixes
 - **Lighting on GPUs with only 64-lane compute (e.g. RX 580):** blocky, flickering lighting fixed. FE3H's light
   culling expects 32-lane groups; on these GPUs each half of a 64-lane group now plays one.
+- **A battle effect that was missing everywhere is back:** its shader uses a texture lookup with explicit
+  derivatives (TXD), which the shader translator didn't know, so the effect was skipped every frame.
+- **Steam Deck / Proton:** page write tracking is on again (0.1.1 switched it off under Wine, which made one Deck
+  slower: about 15 fps instead of 22 in the monastery). It is timed at startup and switched off where that test finds
+  it slow; the log says what it measured (`[vk] page write tracking: ...`).
+
+### Known issues
+- **Steam Deck with Proton-CachyOS:** the game can run at 1-3 fps even on the title screen. Add
+  `LARECOMP_NO_WRITE_WATCH=1 %command%` to the game's launch options in Steam. The startup test
+  doesn't catch this case yet.
+- **NVIDIA GPUs:** black squares can appear over characters, and a hard shadow line across walls and floors in the
+  monastery. Under investigation.
 
 ## 0.1.1 (2026-10-31)
 
