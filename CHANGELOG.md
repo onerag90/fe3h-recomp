@@ -4,6 +4,11 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
 ## Unreleased
 
+### Speed
+- **Structured shader code is on by default.** Shaders are translated as normal if / loop code instead of one jump
+  table, which keeps their branch stack out of slow memory: the battle lighting pass took about 1.8 ms instead of
+  3.05 ms on an RX 9070. `LARECOMP_SCF=0` goes back to the jump table if a shader looks wrong.
+
 ## 0.1.4 (2026-11-01)
 
 Update by unzipping over your existing folder: no new game code setup needed. Shaders are translated again once after

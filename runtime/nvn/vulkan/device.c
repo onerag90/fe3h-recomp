@@ -189,7 +189,9 @@ static void create_device(void) {
         extern bool maxwell_glsl_warp64;  // (no 32-lane compute: each half of a 64-lane subgroup plays a warp)
         maxwell_glsl_warp64 = !g_vk.cs_subgroup32 && p11.subgroupSize > 32 && !getenv("LARECOMP_NO_WARP64");
         const char *scf = getenv("LARECOMP_SCF"), *scf_only = getenv("LARECOMP_SCF_ONLY");  // (maxwell/scf.h)
-        maxwell_scf = (scf && atoi(scf)) || scf_only;
+        // On by default: structured code let the battle lighting shader run in ~1.8 ms instead of ~3.05 on an RX 9070
+        // (its jump-table form keeps a branch stack in a dynamically indexed array). LARECOMP_SCF=0: the jump table.
+        maxwell_scf = !(scf && !atoi(scf)) || scf_only;
         for (const char *q = scf_only; q && *q && maxwell_scf_nonly < 16;) {
             maxwell_scf_only[maxwell_scf_nonly++] = strtoull(q, (char **)&q, 16);
             while (*q == ',' || *q == ' ') q++;
