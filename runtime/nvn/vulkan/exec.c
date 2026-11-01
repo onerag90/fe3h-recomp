@@ -309,8 +309,10 @@ void vc_flush(void);
 bool g_gpuprof_frame;
 static VkQueryPool gp_qp;
 static int gp_n;
-static char gp_label[512][112];
-static uint32_t gp_draws[512];
+#define GP_MAX 4096
+static char gp_label[GP_MAX][112];
+static uint32_t gp_draws[GP_MAX];
+static int gp_per_draw = -1;  // LARECOMP_GPUPROF_DRAWS=1: a mark before every draw, and the time per fragment shader
 // LARECOMP_VK_DEVLOST_TRACE=1: the last 64 GPU operations, dumped on device loss (with LARECOMP_SYNC_SUBMIT=1 the
 // dump ends with the command list that faulted).
 static char dl_ring[64][128];
@@ -331,12 +333,12 @@ void vk_devlost_dump(void) {
     for (unsigned i = dl_n > 64 ? dl_n - 64 : 0; i < dl_n; i++) LOG("[vk]   %s\n", dl_ring[i & 63]);
 }
 static void gp_mark(VkCommandBuffer cb, const char *fmt, ...) {
-    if (!g_gpuprof_frame || gp_n >= 511) return;
+    if (!g_gpuprof_frame || gp_n >= GP_MAX - 1) return;
     if (!gp_qp) {
-        VkQueryPoolCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 512};
+        VkQueryPoolCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = GP_MAX};
         if (vkCreateQueryPool(g_vk.dev, &qi, NULL, &gp_qp) != VK_SUCCESS) { g_gpuprof_frame = false; return; }
     }
-    if (!gp_n) vkCmdResetQueryPool(cb, gp_qp, 0, 512);
+    if (!gp_n) vkCmdResetQueryPool(cb, gp_qp, 0, GP_MAX);
     vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gp_qp, (uint32_t)gp_n);
     va_list ap;
     va_start(ap, fmt);
@@ -349,15 +351,34 @@ void renderer_flush(void);
 void vk_gpuprof_report(void) {
     if (!gp_n) return;
     renderer_flush();
-    uint64_t t[512];
-    if (vkGetQueryPoolResults(g_vk.dev, gp_qp, 0, (uint32_t)gp_n, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS) {
+    static uint64_t t[GP_MAX];
+    if (vkGetQueryPoolResults(g_vk.dev, gp_qp, 0, (uint32_t)gp_n, sizeof(uint64_t) * (size_t)gp_n, t, 8,
+                              VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS) {
         double per = g_vk.props.limits.timestampPeriod / 1e6, total = (t[gp_n - 1] - t[0]) * per;
         LOG("[gpuprof] %d marks, %.2f ms first to last (rows: the work after each mark, until the next)\n", gp_n, total);
+        // (per-draw mode: the draws' rows are summed per fragment shader below; each pass row then holds only what comes
+        // before its first draw)
+        static struct { uint64_t fs; double ms; int n; } agg[256];
+        int nagg = 0;
         for (int i = 0; i + 1 < gp_n; i++) {
             double ms = (t[i + 1] - t[i]) * per;
+            unsigned long long fs;
+            if (gp_per_draw > 0 && sscanf(gp_label[i], "draw fs %llx", &fs) == 1) {
+                int k = 0;
+                while (k < nagg && agg[k].fs != fs) k++;
+                if (k == nagg && nagg < 256) { agg[nagg].fs = fs; agg[nagg].ms = 0; agg[nagg].n = 0; nagg++; }
+                if (k < nagg) { agg[k].ms += ms; agg[k].n++; }
+                continue;
+            }
             LOG("[gpuprof] %6.3f ms %5.1f%%  %s%s", ms, 100 * ms / (total > 0 ? total : 1), gp_label[i], gp_draws[i] ? "" : "\n");
             if (gp_draws[i]) LOG(", %u draws\n", gp_draws[i]);
         }
+        for (int a = 0; a < nagg; a++)  // (largest first)
+            for (int b = a + 1; b < nagg; b++)
+                if (agg[b].ms > agg[a].ms) { __typeof__(agg[0]) x = agg[a]; agg[a] = agg[b]; agg[b] = x; }
+        for (int a = 0; a < nagg && a < 20; a++)
+            LOG("[gpuprof] fs %016llx: %6.3f ms %5.1f%% over %d draws\n", (unsigned long long)agg[a].fs, agg[a].ms,
+                100 * agg[a].ms / (total > 0 ? total : 1), agg[a].n);
     }
     gp_n = 0;
 }
@@ -3952,12 +3973,14 @@ static void draw_(CmdRec *r, bool indexed) {
             VkDescriptorSet rset = stage_set(pr, pr->set_layout[1], 1, 1, pr->fi, rs0, rtint, 0, 0, 0, fii);
             vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pr->layout, 1, 1, &rset, 0, NULL);
         }
+        if (gp_per_draw < 0) gp_per_draw = getenv("LARECOMP_GPUPROF_DRAWS") ? 1 : 0;
+        if (gp_per_draw > 0 && g_gpuprof_frame) gp_mark(cb, "draw fs %016llx", (unsigned long long)g_cur_fs_hash);
         if (!use_index) vkCmdDraw(cb, count, run_n[ri], first, base_inst + run_at[ri]);
         else vkCmdDrawIndexed(cb, icount, run_n[ri], 0, base_vertex, base_inst + run_at[ri]);
     }
     stat_draws++;
     cum_draws++;
-    if (g_gpuprof_frame && gp_n) {
+    if (g_gpuprof_frame && gp_n && gp_per_draw <= 0) {
         if (!gp_draws[gp_n - 1]) {  // first draw of the row: its fragment shader hash
             size_t l = strlen(gp_label[gp_n - 1]);
             snprintf(gp_label[gp_n - 1] + l, sizeof gp_label[0] - l, ", first fs %016llx", (unsigned long long)g_cur_fs_hash);
