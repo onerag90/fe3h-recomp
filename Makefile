@@ -328,7 +328,19 @@ appimages:
 smoketest:
 	tools/linux/smoketest.sh
 
-.PHONY: dmg all gen gen-main gen-helper gen-objs runtime-objs deps deps-windows app dist rando-helper appimage appimages smoketest
+.PHONY: dmg all gen gen-main gen-helper gen-objs runtime-objs deps deps-windows app dist rando-helper appimage appimages smoketest test-scf
 
 build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h
 	clang -O1 -fobjc-arc -framework Metal -framework Foundation -o $@ tools/test_shaders.m runtime/nvn/maxwell/translate.c
+
+CC_HOST ?= gcc
+
+# Structured control flow for shaders (runtime/nvn/maxwell/scf.h): dominators, the simulator, and the structured programs
+# against their branch graphs on random graphs
+SCF_SRC := runtime/nvn/maxwell/scf_dom.c runtime/nvn/maxwell/scf_sim.c runtime/nvn/maxwell/scf_build.c
+test-scf:
+	@mkdir -p build
+	$(CC_HOST) -std=c11 -O1 -Wall -Wextra -Iruntime/nvn/maxwell -o build/test_scf_dom tools/test_scf_dom.c $(SCF_SRC)
+	$(CC_HOST) -std=c11 -O1 -Wall -Wextra -Iruntime/nvn/maxwell -o build/test_scf_sim tools/test_scf_sim.c $(SCF_SRC)
+	$(CC_HOST) -std=c11 -O1 -Wall -Wextra -Iruntime/nvn/maxwell -o build/test_scf_build tools/test_scf_build.c $(SCF_SRC)
+	build/test_scf_dom && build/test_scf_sim && build/test_scf_build 5000
