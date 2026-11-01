@@ -383,6 +383,8 @@ void vk_gpuprof_report(void) {
     gp_n = 0;
 }
 
+static void pt_check_submit(uint64_t ns);  // (write tracking: off at run time when it slows submission, below)
+
 // Submit the pending work (if any). wait/signal: binary semaphores for presentation (may be null).
 void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra) {
     (void)extra;
@@ -410,10 +412,13 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
     VkSubmitInfo2 si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = (uint32_t)n, .pCommandBufferInfos = cbs,
                         .signalSemaphoreInfoCount = signal ? 2 : 1, .pSignalSemaphoreInfos = sig,
                         .waitSemaphoreInfoCount = wait ? 1 : 0, .pWaitSemaphoreInfos = &wt};
+    uint64_t submit_ns;
     {
         PROF_T0();
         dl_note("submit %llu", (unsigned long long)submit_seq + 1);
+        uint64_t t0 = SDL_GetTicksNS();
         VkResult sr = vkQueueSubmit2(g_vk.queue, 1, &si, VK_NULL_HANDLE);
+        submit_ns = SDL_GetTicksNS() - t0;
         if (sr == VK_ERROR_DEVICE_LOST) vk_devlost_dump();
         VK_CHECK(sr);
         PROF_ADD(prof_submit);
@@ -421,6 +426,7 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
     pthread_mutex_lock(&seq_lock);
     submit_seq++;
     pthread_mutex_unlock(&seq_lock);
+    pt_check_submit(submit_ns);
     cur_sub = (cur_sub + 1) % SUBS;
     stat_flushes++;
     cum_submits++;
@@ -2774,11 +2780,42 @@ static bool pt_init(void) {
     return true;
 }
 
+// Write tracking can make submission itself slow: under Wine each query write-protects the pages again, and on Linux
+// that invalidates the GPU's import of the guest heap (gmem_import, a ~3 GB userptr buffer), which the kernel driver
+// re-validates at the next vkQueueSubmit2. A Steam Deck spent ~28 ms in each submission (~85% of its frame time) while
+// the startup measurement (platform/windows.c) found the page cost fine; another Deck ran faster with tracking. So
+// submission time is watched instead: averaged over 120 submissions, above 4 ms (Windows: well under 0.1 ms) tracking
+// stops for the rest of the run - no more queries; the vertex cache empties (draws read the heap in place) and texture
+// checks answer "unknown" (as without tracking). LARECOMP_WRITE_WATCH=1 keeps it.
+static bool pt_stopped;
+static void pt_check_submit(uint64_t ns) {
+    static uint64_t sum;
+    static int n, keep = -1;
+    if (pt_state != 1 || pt_stopped) return;
+    sum += ns;
+    if (++n < 120) return;
+    uint64_t avg = sum / (uint64_t)n;
+    sum = 0, n = 0;
+    if (avg <= 4000000ull) return;
+    if (keep < 0) keep = getenv("LARECOMP_WRITE_WATCH") != NULL;
+    if (keep) return;
+    pt_stopped = true;
+    vc_on = 0;
+    vk_wait_seq(submit_seq);  // (one stall: nothing in flight reads the cache copies freed here)
+    vc_free_dead(true);
+    for (int i = 0; i < VC_TAB; i++)
+        if (vc_tab[i].buf) vmaDestroyBuffer(g_vk.vma, vc_tab[i].buf, vc_tab[i].mem);
+    memset(vc_tab, 0, sizeof vc_tab);
+    vc_bytes = 0, vc_npend = 0;
+    LOG("[vk] page write tracking off: submissions took %.1f ms on average with it (LARECOMP_WRITE_WATCH=1 keeps it)\n",
+        avg / 1e6);
+}
+
 // Texture upload checks (textures.c): may guest memory [addr, addr + size) have changed since generation `since`?
 // 0: no CPU write since, 1: written, -1: unknown (no tracking, outside the heap, or pages the GPU writes).
 // *now: the generation to pass next time.
 int vk_pages_changed(uint64_t addr, uint64_t size, uint32_t since, uint32_t *now) {
-    if (!size || addr < HEAP_BASE || addr - HEAP_BASE + size > HEAP_MAX || !pt_init()) return -1;
+    if (!size || addr < HEAP_BASE || addr - HEAP_BASE + size > HEAP_MAX || !pt_init() || pt_stopped) return -1;
     uint64_t lo = (addr - HEAP_BASE) & ~(VC_PAGE - 1), hi = (addr - HEAP_BASE + size + VC_PAGE - 1) & ~(VC_PAGE - 1);
     static uint64_t pages[4096];
     uint64_t pg = VC_PAGE;
