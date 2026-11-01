@@ -190,6 +190,25 @@ static uint64_t npdm_program_id(const std::string &path) {
     return id;
 }
 
+// Files under dir, counting stops at limit. The full game's romfs/ holds about 3700; the 1.2.0 update's own romfs
+// (what extracting the update package alone gives) about 75, and the game crashes at start with only those.
+#define ROMFS_MIN_FILES 1000
+static int count_files(const std::string &dir, int limit) {
+    DIR *d = opendir(dir.c_str());
+    if (!d) return 0;
+    int n = 0;
+    while (struct dirent *e = readdir(d)) {
+        if (n >= limit) break;
+        if (e->d_name[0] == '.') continue;
+        std::string p = dir + "/" + e->d_name;
+        struct stat st;
+        if (stat(p.c_str(), &st) != 0) continue;
+        n += S_ISDIR(st.st_mode) ? count_files(p, limit - n) : 1;
+    }
+    closedir(d);
+    return n;
+}
+
 static std::string check_copied_files(const std::string &root) {
     if (!file_exists(root + "/exefs/main")) return "No game files";
     uint64_t id = npdm_program_id(root + "/exefs/main.npdm");
@@ -198,6 +217,18 @@ static std::string check_copied_files(const std::string &root) {
         return "Not Fire Emblem: Three Houses";
     }
     if (!file_exists(root + "/romfs/" ROMFS_MARKER) || !file_exists(root + "/romfs.bin")) return "Game data missing";
+    {  // (counted again only when romfs.bin changes: the settings page asks every frame)
+        static std::string c_root;
+        static long long c_mtime = -1, c_size = -1;
+        static bool c_full;
+        struct stat st;
+        stat((root + "/romfs.bin").c_str(), &st);
+        if (root != c_root || (long long)st.st_mtime != c_mtime || (long long)st.st_size != c_size) {
+            c_root = root, c_mtime = (long long)st.st_mtime, c_size = (long long)st.st_size;
+            c_full = count_files(root + "/romfs", ROMFS_MIN_FILES) >= ROMFS_MIN_FILES;
+        }
+        if (!c_full) return "Only the update's game data";
+    }
     return "";
 }
 
@@ -227,12 +258,12 @@ static void set_job(const std::string &s, bool failed = false, const std::string
     pthread_mutex_unlock(&g_lock);
 }
 
-// Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-6>, screenshots)
-enum { FAIL_NOT_FOUND = 1, FAIL_UNUSABLE, FAIL_COPY, FAIL_VERSION, FAIL_MISSING, FAIL_BUILD };
+// Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-7>, screenshots)
+enum { FAIL_NOT_FOUND = 1, FAIL_UNUSABLE, FAIL_COPY, FAIL_VERSION, FAIL_MISSING, FAIL_BUILD, FAIL_UPDATE_ONLY };
 static void set_failure(int k) {
     static const char *const head[] = {"", "No game files found in that folder", "Those files can't be used",
                                        "Setup didn't finish", "Not the right game", "Game files incomplete",
-                                       "The game code didn't build"};
+                                       "The game code didn't build", "Only the update's files"};
     static const char *const hint[] = {
         "",
         "Choose the folder that holds the game files.",
@@ -240,8 +271,10 @@ static void set_failure(int k) {
         "Make sure there's about 12 GB free and try again.",
         "Choose the files of Fire Emblem: Three Houses, version 1.2.0 (the game with its update applied).",
         "Some files are missing. Choose the folder again; if it happens again, copy your extracted game files again.",
-        "Make sure there's about 2 GB free and try again. If it keeps happening, report it on GitHub."};
-    if (k >= 1 && k <= 6) set_job(head[k], true, hint[k]);
+        "Make sure there's about 2 GB free and try again. If it keeps happening, report it on GitHub.",
+        "Those are the files of the 1.2.0 update alone. Extract the base game with the update applied (one romfs "
+        "folder holding both) and choose that folder."};
+    if (k >= 1 && k <= 7) set_job(head[k], true, hint[k]);
 }
 
 static bool is_dir(const std::string &p) {
@@ -359,6 +392,7 @@ static void *extract_thread(void *) {
     find_game(src, 0, exefs, romfs, unusable);
     if (exefs.empty() || romfs.empty()) { set_failure(unusable ? FAIL_UNUSABLE : FAIL_NOT_FOUND); goto done; }
     if (!build_id_ok(exefs + "/main")) { set_failure(FAIL_VERSION); goto done; }
+    if (count_files(romfs, ROMFS_MIN_FILES) < ROMFS_MIN_FILES) { set_failure(FAIL_UPDATE_ONLY); goto done; }
     {
         // (the picked folder can't be our own copy: setting up again deletes that first)
         char a[4096], b[4096];
@@ -412,7 +446,8 @@ check:
         if (why.empty() && g_copy_skipped && gamelib_tables())  // (rebuilt while one was in use: used from the next start)
             set_job("Game code rebuilt. Restart " RT_APP_NAME " to use it.");
         else if (why.empty()) set_job("Game files ready.");
-        else set_failure(why.find("version") != std::string::npos ? FAIL_VERSION : FAIL_MISSING);
+        else set_failure(why.find("version") != std::string::npos ? FAIL_VERSION
+                         : why.find("update") != std::string::npos ? FAIL_UPDATE_ONLY : FAIL_MISSING);
     }
 done:
     pthread_mutex_lock(&g_lock);

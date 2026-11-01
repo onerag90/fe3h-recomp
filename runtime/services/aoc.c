@@ -58,6 +58,16 @@ static void dlc_scan(void) {
         }
         Dlc *x = &dlcs[ndlc];
         snprintf(x->dir, sizeof x->dir, "%s/%s", root, nm);
+        // (offered to the game only with data: one it owns but can't mount aborts the game at start)
+        char chk[1100];
+        struct stat sb;
+        snprintf(chk, sizeof chk, "%s/romfs.bin", x->dir);
+        bool has = stat(chk, &sb) == 0;
+        snprintf(chk, sizeof chk, "%s/romfs", x->dir);
+        if (!has && stat(chk, &sb) != 0) {
+            LOG("[aoc] %s: no romfs folder, left out\n", x->dir);
+            continue;
+        }
         x->id = id;
         x->fd = -1;
         ndlc++;
