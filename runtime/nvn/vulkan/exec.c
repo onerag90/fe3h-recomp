@@ -1446,8 +1446,10 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     uint64_t h = 0xcbf29ce484222325ull;
     for (const char *p = TRANSLATOR_ID; *p; p++) { h ^= (uint8_t)*p; h *= 0x100000001B3ull; }
     // (and the translator's settings: denormals, the guest heap's place)
-    uint64_t g[4] = {(uint64_t)stage | (uint64_t)maxwell_glsl_warp64 << 8, maxwell_glsl_denorm_preserve, maxwell_gmem_base,
-                     maxwell_gmem_size};
+    uint64_t scf = maxwell_scf ? 1 : 0;  // (structured control flow: on, and which shaders)
+    for (int i = 0; i < maxwell_scf_nonly; i++) scf = (scf ^ maxwell_scf_only[i]) * 0x100000001B3ull;
+    uint64_t g[5] = {(uint64_t)stage | (uint64_t)maxwell_glsl_warp64 << 8, maxwell_glsl_denorm_preserve, maxwell_gmem_base,
+                     maxwell_gmem_size, scf};
     for (size_t i = 0; i < sizeof g; i++) { h ^= ((const uint8_t *)g)[i]; h *= 0x100000001B3ull; }
     for (size_t i = 0; i < sizeof *key; i++) { h ^= ((const uint8_t *)key)[i]; h *= 0x100000001B3ull; }
     for (size_t i = 0; i < n; i++) { h ^= blob[i]; h *= 0x100000001B3ull; }
@@ -1505,6 +1507,9 @@ static ShaderInfo *translate_cached(const uint8_t *blob, size_t max_size, int st
     pthread_mutex_lock(&translate_lock);
     si = maxwell_translate(blob, max_size, stage, key);
     pthread_mutex_unlock(&translate_lock);
+    if (si->scf_note[0])
+        LOG("[scf] %s %016llx: %s\n", stage == STAGE_COMPUTE ? "cs" : stage == STAGE_VERTEX ? "vs" : "fs",
+            (unsigned long long)si->scf_hash, si->scf_note);
     atomic_fetch_add(&xlat_ns, SDL_GetTicksNS() - t0);
     atomic_fetch_add(&xlat_misses, 1);
     if (h) xlat_store(h, si);

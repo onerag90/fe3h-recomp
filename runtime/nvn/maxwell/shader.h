@@ -88,6 +88,8 @@ typedef struct {
     uint32_t local_mem;     // bytes of local memory
     uint32_t num_insts;
     char error[256];        // set when translation fails
+    uint64_t scf_hash;      // (LARECOMP_SCF) the shader's hash as LARECOMP_SCF_ONLY takes it (fragment: as in the logs)
+    char scf_note[96];      // (LARECOMP_SCF) structured, or why not; empty when it wasn't tried
 } ShaderInfo;
 
 // Global memory (LDG/STG) is addressed through one buffer that wraps the guest heap.
@@ -105,6 +107,11 @@ extern bool maxwell_glsl_denorm_preserve;
 // (GLSL) compute subgroups are 64 lanes (no 32-lane size control: GCN, e.g. an RX 580): each half of a subgroup
 // plays one 32-lane warp - lane ids, lane masks, votes and shuffles are per half (runtime/nvn/vulkan/device.c sets it)
 extern bool maxwell_glsl_warp64;
+// (GLSL) structured control flow (scf.h) instead of the switch (pc) loop: LARECOMP_SCF=1 for every shader it handles,
+// LARECOMP_SCF_ONLY=<hash>[,...] only those (runtime/nvn/vulkan/device.c sets them)
+extern bool maxwell_scf;
+extern uint64_t maxwell_scf_only[16];
+extern int maxwell_scf_nonly;
 // Debug: when translating the shader whose code starts at maxwell_dbg_code, output register
 // maxwell_dbg_reg as captured after the instruction at maxwell_dbg_pc (greyscale, all targets).
 extern const uint8_t *maxwell_dbg_code;

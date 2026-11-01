@@ -20,11 +20,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "scf.h"
 #include "shader.h"
 
 uint64_t maxwell_gmem_base, maxwell_gmem_size;
 bool maxwell_glsl_denorm_preserve;
 bool maxwell_glsl_warp64;
+bool maxwell_scf;
+uint64_t maxwell_scf_only[16];
+int maxwell_scf_nonly;
 const uint8_t *maxwell_dbg_code;
 uint32_t maxwell_dbg_pc;
 int maxwell_dbg_reg;
@@ -2394,6 +2398,145 @@ static bool brx_table_labels(const uint8_t *code, size_t i, size_t end, const ui
     return n > 0;
 }
 
+// ------------------------------------------------------------------ structured control flow (scf.h)
+// The structured program printed as GLSL. Every LOOP is a `for (;;) { ... break; }` and every BLOCK a
+// `do { ... } while (false)`, so GLSL's break always leaves the innermost construct and continue restarts it when that is
+// a LOOP. A jump further out (BREAK / CONTINUE past the innermost construct, or EXIT from inside one) sets jmp_ and
+// breaks; after each construct a jump can pass, a dispatch either finishes it (it targets the construct now innermost)
+// or breaks on. EXIT ends at glsl_finish's own do { } while (false) around the body (the outputs follow it).
+typedef struct {
+    Ctx *c;
+    const ScfCfg *g;
+    const uint64_t *code;
+    const ScfNode *pool;
+    bool *pass;      // per node: a far jump leaves this construct (a dispatch follows it)
+    const ScfNode *stk[512];
+    int nstk;
+    bool jmp_used;
+} Emit;
+
+#define SCF_EXIT_CODE 0xFFFFFFFFu
+static uint32_t jcode(int id, bool cont) { return (uint32_t)id * 2u + 1u + (cont ? 1u : 0u); }
+
+// mark the constructs a far jump crosses
+static void scf_mark(Emit *e, const ScfNode *n) {
+    if (!n) return;
+    switch (n->kind) {
+    case SCF_N_SEQ: scf_mark(e, n->a); scf_mark(e, n->b); return;
+    case SCF_N_IF: scf_mark(e, n->a); scf_mark(e, n->b); return;
+    case SCF_N_LOOP: case SCF_N_BLOCK:
+        e->stk[e->nstk++] = n;
+        scf_mark(e, n->a);
+        e->nstk--;
+        return;
+    case SCF_N_BREAK: case SCF_N_CONTINUE: case SCF_N_EXIT: {
+        int cross = n->kind == SCF_N_EXIT ? e->nstk : n->depth;  // constructs left before reaching the target
+        if (cross > 0) {
+            e->jmp_used = true;
+            for (int i = 0; i < cross && i < e->nstk; i++) e->pass[e->stk[e->nstk - 1 - i] - e->pool] = true;
+        }
+        return;
+    }
+    default: return;
+    }
+}
+
+static void scf_emit(Emit *e, const ScfNode *n) {
+    Ctx *c = e->c;
+    if (!n || c->fail) return;
+    switch (n->kind) {
+    case SCF_N_SEQ: scf_emit(e, n->a); scf_emit(e, n->b); return;
+    case SCF_N_CODE: {
+        const ScfBlock *b = &e->g->b[n->block];
+        for (uint32_t i = b->first; i <= b->last && !c->fail; i++) {
+            if (i % 4 == 0 || scf_insn_is_flow(e->code[i])) continue;
+            emit_insn(c, e->code[i], i * 8);
+            c->info->num_insts++;
+        }
+        return;
+    }
+    case SCF_N_IF: {
+        const ScfBlock *b = &e->g->b[n->block];
+        sp(&c->body, "  if (%s) {\n", P(b->pred, b->pred_neg));
+        scf_emit(e, n->a);
+        if (n->b) { sp(&c->body, "  } else {\n"); scf_emit(e, n->b); }
+        sp(&c->body, "  }\n");
+        return;
+    }
+    case SCF_N_LOOP: case SCF_N_BLOCK: {
+        bool loop = n->kind == SCF_N_LOOP;
+        sp(&c->body, loop ? "  for (;;) {\n" : "  do {\n");
+        e->stk[e->nstk++] = n;
+        scf_emit(e, n->a);
+        e->nstk--;
+        sp(&c->body, loop ? "  break;\n  }\n" : "  } while (false);\n");
+        if (!e->pass[n - e->pool]) return;
+        // a jump left it: finish here or keep leaving
+        if (e->nstk == 0) { sp(&c->body, "  if (jmp_ != 0u) break;\n"); return; }
+        const ScfNode *p = e->stk[e->nstk - 1];
+        int id = (int)(p - e->pool);
+        sp(&c->body, "  if (jmp_ != 0u) {\n    if (jmp_ == %uu) { jmp_ = 0u; break; }\n", jcode(id, false));
+        if (p->kind == SCF_N_LOOP) sp(&c->body, "    if (jmp_ == %uu) { jmp_ = 0u; continue; }\n", jcode(id, true));
+        sp(&c->body, "    break;\n  }\n");
+        return;
+    }
+    case SCF_N_BREAK: case SCF_N_CONTINUE: {
+        bool cont = n->kind == SCF_N_CONTINUE;
+        if (n->depth == 0) { sp(&c->body, cont ? "  continue;\n" : "  break;\n"); return; }
+        const ScfNode *t = e->stk[e->nstk - 1 - n->depth];
+        sp(&c->body, "  jmp_ = %uu; break;\n", jcode((int)(t - e->pool), cont));
+        return;
+    }
+    case SCF_N_EXIT:
+        sp(&c->body, e->nstk ? "  jmp_ = %uu; break;\n" : "  break;\n", SCF_EXIT_CODE);
+        return;
+    }
+}
+
+static uint64_t scf_hash_of(const uint8_t *blob, size_t max_size, int stage) {
+    const uint8_t *p = stage == STAGE_COMPUTE ? blob : blob + 0x30;  // (exec.c hashes fragment shaders this way)
+    size_t n = stage == STAGE_COMPUTE && max_size < 0x200 ? max_size : 0x200;
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 0x100000001B3ull; }
+    return h;
+}
+
+// Translate the body as a structured program. False (with the reason in scf_note): nothing was emitted, the caller
+// goes on with the switch loop.
+static bool scf_translate(Ctx *c, const uint64_t *code, size_t end) {
+    ShaderInfo *info = c->info;
+    ScfCfg g;
+    char why[80];
+    if (!scf_build_cfg(code, end, &g, why, sizeof why)) {
+        snprintf(info->scf_note, sizeof info->scf_note, "switch loop kept: %s", why);
+        return false;
+    }
+    ScfDom d;
+    bool ok = scf_dominators(&g, &d);
+    ScfNode *pool = NULL, *root = ok ? scf_build(&g, &d, &pool) : NULL;
+    if (!root) {
+        snprintf(info->scf_note, sizeof info->scf_note, "switch loop kept: %s",
+                 ok && !d.reducible ? "irreducible branches" : "out of memory");
+    } else {
+        Emit e = {.c = c, .g = &g, .code = code, .pool = pool};
+        e.pass = calloc((size_t)(8 * g.n + 8), 1);
+        if (!e.pass) { root = NULL; snprintf(info->scf_note, sizeof info->scf_note, "switch loop kept: out of memory"); }
+        else {
+            scf_mark(&e, root);
+            if (e.jmp_used) sp(&c->body, "  uint jmp_ = 0u;\n");
+            scf_emit(&e, root);
+            free(e.pass);
+            int loops = 0;
+            for (int i = 0; i < g.n; i++) loops += d.loop_header[i];
+            snprintf(info->scf_note, sizeof info->scf_note, "structured (%d blocks, %d loops)", d.nreach, loops);
+        }
+    }
+    free(pool);
+    if (ok) scf_dom_free(&d);
+    free(g.b);
+    return root != NULL;
+}
+
 ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, const ShaderKey *key) {
     ShaderInfo *info = calloc(1, sizeof *info);
     info->stage = stage;
@@ -2463,6 +2606,18 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     bool dbg = maxwell_dbg_code && blob == maxwell_dbg_code && stage == STAGE_FRAGMENT;
     static int annotate = -1;
     if (annotate < 0) annotate = getenv("LARECOMP_SAVE_MSL") != NULL;
+    if (maxwell_scf && c->glsl && any_branch && !dbg) {  // structured control flow (scf.h)
+        info->scf_hash = scf_hash_of(blob, max_size, stage);
+        bool want = maxwell_scf_nonly == 0;
+        for (int k = 0; k < maxwell_scf_nonly; k++) want |= maxwell_scf_only[k] == info->scf_hash;
+        if (want && scf_translate(c, (const uint64_t *)code, end)) {
+            free(label);
+            if (c->fail) { free(c->body.buf); free(c); return info; }
+            return glsl_finish(c, false, dbg);
+        }
+        free(c->body.buf);  // (nothing emitted, but keep the switch loop's body clean)
+        c->body = (Str){0};
+    }
     c->branchy = any_branch;
     c->bar_split = any_branch && c->glsl && stage == STAGE_COMPUTE && !getenv("LARECOMP_NO_BAR_SPLIT");
     for (size_t i = 0; i < end && !c->fail; i++) {
