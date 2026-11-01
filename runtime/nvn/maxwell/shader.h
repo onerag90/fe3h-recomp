@@ -82,9 +82,6 @@ typedef struct {
                             // dispatch's storage buffers - when found, stores too (copied back after the dispatch).
                             // runtime/nvn/vulkan/exec.c
     bool uses_gmem_store;   // writes global memory (STG)
-    uint32_t buf_bind_mask; // (GLSL) buffer texture slots (< 32) read through a storage buffer of their own: the k-th
-                            // set bit at binding BTEX_BINDING_BASE + k (the renderer binds a device-local copy of the
-                            // texels there, or the heap); slots past BTEX_MAX read the heap binding (gmem_) as before
     bool uses_tint;        // fragment: reads the per-draw tint (buffer 19, float4[2]) applied to color target 0
     bool uses_rscale;       // reads the resolution-scale table (fragment/compute buffer 18): float4 [0] = render
                             // target scale, [1 + i] = allocation scale of texture i
@@ -98,9 +95,6 @@ typedef struct {
 // (GLSL compute, Vulkan) the fast copy of a dispatch's storage buffers: its address table and its data
 #define GMAP_BUFFER_INDEX 20
 #define GFAST_BUFFER_INDEX 21
-// (GLSL) buffer texture texels: one storage buffer per slot (ShaderInfo.buf_bind_mask)
-#define BTEX_BINDING_BASE 22
-#define BTEX_MAX 8
 #define GMAP_MAX 16  // ranges in the table (GMap { uvec4 gmap[GMAP_MAX + 1]; }: [i] = addr lo, addr hi, size, word offset;
                      // [GMAP_MAX].x = count)
 extern uint64_t maxwell_gmem_base, maxwell_gmem_size;

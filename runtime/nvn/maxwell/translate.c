@@ -680,20 +680,6 @@ static bool glsl_buffer_fetch(Ctx *c, int slot, const char *idx, char *call) {
     return true;
 }
 
-// (buffer textures with a binding of their own, ShaderInfo.buf_bind_mask) the texel's word count and its decoding
-static const char glsl_bdecode[] =
-    "uint bwords(uint f) { return (f >= 0x2Eu && f <= 0x30u) ? 4u : (f >= 0x22u && f <= 0x24u) ? 3u : ((f >= 0x16u && f <= 0x18u) || f == 0x29u) ? 2u : 1u; }\n"
-    "vec4 bdecode(uint f, uint words, uint w0, uint w1, uint w2, uint w3) {\n"
-    "  float one = ((f >= 0x0Bu && f <= 0x0Cu) || (f >= 0x17u && f <= 0x18u) || (f >= 0x23u && f <= 0x24u)) ? uintBitsToFloat(1u) : 1.0f;\n"
-    "  if (f == 0x25u) return unpackUnorm4x8(w0);\n"
-    "  if (f == 0x11u) return vec4(unpackHalf2x16(w0), 0.0f, 1.0f);\n"
-    "  if (f == 0x29u) return vec4(unpackHalf2x16(w0), unpackHalf2x16(w1));\n"
-    "  if (words == 1u) return vec4(uintBitsToFloat(w0), 0.0f, 0.0f, one);\n"
-    "  if (words == 2u) return vec4(uintBitsToFloat(w0), uintBitsToFloat(w1), 0.0f, one);\n"
-    "  if (words == 3u) return vec4(uintBitsToFloat(w0), uintBitsToFloat(w1), uintBitsToFloat(w2), one);\n"
-    "  return vec4(uintBitsToFloat(w0), uintBitsToFloat(w1), uintBitsToFloat(w2), uintBitsToFloat(w3));\n"
-    "}\n";
-
 static const char glsl_bfetch_at[] =
     "vec4 bfetch_at(vec4 r, int i) {\n"
     "  uint off = floatBitsToUint(r.z), cw = floatBitsToUint(r.w), n = cw & 0xFFFFFFu, f = cw >> 24;\n"
@@ -2256,32 +2242,9 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         }
     }
     if (c->buf_used) {
-        // Each buffer texture (up to BTEX_MAX) reads its own storage buffer: the renderer binds a device-local copy of
-        // its texels there when it can (exec.c btex_span), so the light lists FS and compute shaders read per pixel
-        // don't cross PCIe to the heap in host memory. rscale[slot + 1].z is then the byte offset in that buffer.
-        int k = 0;
-        bool old = false;
-        sp(&s, "%s", glsl_bdecode);
-        for (int i = 0; i < info->ntex && i < 64; i++) {
-            if (!(c->buf_used & (1ull << i))) continue;
-            if (i >= 32 || k >= BTEX_MAX) { old = true; continue; }
-            int b = BTEX_BINDING_BASE + k++;
-            info->buf_bind_mask |= 1u << i;
-            sp(&s, "layout(std430, set = %d, binding = %d) readonly buffer BT%d { uint w[]; } bt%d_;\n", set, b, i, i);
-            sp(&s, "vec4 bfetch%d(int i) {\n"
-                   "  vec4 r = rscale[%d]; uint off = floatBitsToUint(r.z), cw = floatBitsToUint(r.w), n = cw & 0xFFFFFFu, f = cw >> 24;\n"
-                   "  if (off == 0xFFFFFFFFu || uint(i) >= n) return vec4(0.0f);\n"
-                   "  uint words = bwords(f), b = (off >> 2) + uint(i) * words;\n"
-                   "  return bdecode(f, words, bt%d_.w[b], words > 1u ? bt%d_.w[b + 1u] : 0u, words > 2u ? bt%d_.w[b + 2u] : 0u,\n"
-                   "                 words > 3u ? bt%d_.w[b + 3u] : 0u);\n"
-                   "}\n", i, i + 1, i, i, i, i);
-        }
-        if (old) {
-            sp(&s, "%s", glsl_bfetch_at);
-            for (int i = 0; i < info->ntex && i < 64; i++)
-                if ((c->buf_used & (1ull << i)) && !(i < 32 && (info->buf_bind_mask >> i & 1)))
-                    sp(&s, "vec4 bfetch%d(int i) { return bfetch_at(rscale[%d], i); }\n", i, i + 1);
-        }
+        sp(&s, "%s", glsl_bfetch_at);
+        for (int i = 0; i < info->ntex && i < 64; i++)
+            if (c->buf_used & (1ull << i)) sp(&s, "vec4 bfetch%d(int i) { return bfetch_at(rscale[%d], i); }\n", i, i + 1);
     }
     if (stage == STAGE_VERTEX) {
         for (int i = 0; i < 32; i++) {
