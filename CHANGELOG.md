@@ -4,6 +4,39 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
 ## Unreleased
 
+## 0.1.4 (2026-11-01)
+
+Update by unzipping over your existing folder: no new game code setup needed. Shaders are translated again once after
+updating, so expect some pop-in the first time you see each area.
+
+### Fixes
+- **Faster battles:** the battle lighting shader spent most of its time converting half-precision numbers, which the
+  shader translator did with a slow branching routine. A branchless version gives the same results bit for bit; on an
+  RX 9070 the lighting pass went from about 5.6 ms to about 2.7 ms, roughly a quarter less GPU work per battle frame.
+  Every shader that uses half-precision math benefits.
+- **Steam Deck / Proton:** under Wine, page write tracking could make the renderer's submissions to the GPU very slow
+  (about 28 ms each on one Deck, 4-7 fps even with resolution lowered). The renderer now measures this while running
+  and switches tracking off when it slows things down; the log says so (`[vk] page write tracking off: ...`). The
+  `LARECOMP_NO_WRITE_WATCH=1` launch option should no longer be needed; `LARECOMP_WRITE_WATCH=1` keeps tracking on.
+- **Crash at start with the update's files only:** setting up from the 1.2.0 update on its own (without the base game)
+  passed the checks and then crashed when starting. Setup now says "Only the update's files" and explains what to
+  choose instead; an existing copy like that shows as not ready.
+- **Crash at start with an empty DLC folder:** a DLC folder without its romfs data was still offered to the game,
+  which then aborted. Such folders are now left out (and logged).
+
+### Known issues
+- **NVIDIA GPUs:** black squares can appear over characters, and a hard shadow line across walls and floors in the
+  monastery. Under investigation.
+
+### For testers
+- `LARECOMP_SHADER_STATS=<hash>|all` logs instruction counts per shader.
+- `LARECOMP_GLSL_OVERRIDE=<file>` builds a fragment shader from an edited copy of its translated GLSL (for timing
+  experiments).
+- `LARECOMP_GPUPROF_DRAWS=1` (with `LARECOMP_VK_PROF=1`) times every draw and lists the most expensive fragment
+  shaders.
+- `LARECOMP_SAVE_MSL=1` saves each translation variant of a shader in its own file.
+- Shader local memory is now sized from the shader header instead of a fixed 256 words.
+
 ## 0.1.3 (2026-11-01)
 
 Update by unzipping over your existing folder: no new game code setup needed. Shaders are translated again once after

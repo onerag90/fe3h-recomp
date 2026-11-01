@@ -66,8 +66,6 @@ The start screen shows your own picture if you put one in the game files folder 
   visible effect found so far.
 - NVIDIA GPUs: black squares can appear over characters, and a hard shadow line across walls and floors in the
   monastery. Under investigation.
-- Steam Deck with Proton-CachyOS: 1-3 fps even on the title screen. Add `LARECOMP_NO_WRITE_WATCH=1 %command%` to the
-  launch options in Steam.
 - Experience multiplier cheats can overflow the EXP bar on the results screen for some classes (archers); the game
   itself is fine.
 
