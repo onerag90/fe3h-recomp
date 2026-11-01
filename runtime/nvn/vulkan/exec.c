@@ -1521,12 +1521,61 @@ static ShaderInfo *translate_cached(const uint8_t *blob, size_t max_size, int st
     return si;
 }
 
+// (test) LARECOMP_GLSL_OVERRIDE=<file>: a fragment shader whose translation declares exactly the same bindings as <file>
+// (its "layout(" lines) is built from <file> instead: for timing parts of one shader with edited copies of its saved
+// GLSL (LARECOMP_SAVE_MSL; keep such files under build/, which git ignores).
+static char *layout_lines(const char *src) {
+    size_t n = 0, cap = strlen(src) + 1;
+    char *o = malloc(cap);
+    if (!o) return NULL;
+    for (const char *l = src; l && *l;) {
+        const char *e = strchr(l, '\n');
+        size_t len = e ? (size_t)(e - l) + 1 : strlen(l);
+        if (!strncmp(l, "layout(", 7)) { memcpy(o + n, l, len); n += len; }
+        l = e ? e + 1 : NULL;
+    }
+    o[n] = 0;
+    return o;
+}
+
+static const char *glsl_override(const char *src) {
+    static char *ov, *ov_layout;
+    static int state = -1;
+    if (state < 0) {
+        state = 0;
+        const char *path = getenv("LARECOMP_GLSL_OVERRIDE");
+        FILE *f = path ? fopen(path, "rb") : NULL;
+        if (path && !f) LOG("[override] %s: can't open\n", path);
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            long n = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            ov = malloc((size_t)n + 1);
+            if (ov && fread(ov, 1, (size_t)n, f) == (size_t)n) {
+                ov[n] = 0;
+                ov_layout = layout_lines(ov);
+                state = ov_layout ? 1 : 0;
+                LOG("[override] %s loaded (%ld bytes)\n", path, n);
+            }
+            fclose(f);
+        }
+    }
+    if (state != 1) return src;
+    char *l = layout_lines(src);
+    bool same = l && !strcmp(l, ov_layout);
+    free(l);
+    if (!same) return src;
+    static atomic_int nlog;
+    if (atomic_fetch_add(&nlog, 1) < 4) LOG("[override] a fragment shader built from the override file\n");
+    return ov;
+}
+
 static void compile_program(void *arg) {
     Prog *p = arg;
     size_t nv = 0, nf = 0;
     uint64_t t0 = SDL_GetTicksNS();
     uint32_t *sv = vk_glsl_to_spirv(p->vi->msl, STAGE_VERTEX, "vs", &nv);
-    uint32_t *sf = sv ? vk_glsl_to_spirv(p->fi->msl, STAGE_FRAGMENT, "fs", &nf) : NULL;
+    uint32_t *sf = sv ? vk_glsl_to_spirv(glsl_override(p->fi->msl), STAGE_FRAGMENT, "fs", &nf) : NULL;
     if (!sv || !sf) { free(sv); free(sf); set_state(&p->state, 2); return; }
     p->nbinds = vk_reflect(sv, nv, p->binds, MAX_BIND);
     p->nbinds += vk_reflect(sf, nf, p->binds + p->nbinds, MAX_BIND - p->nbinds);
