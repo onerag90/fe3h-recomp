@@ -1562,6 +1562,7 @@ static void translate_program(void *arg) {
     p->vs_uses_vid = strstr(p->vi->msl, "gl_VertexIndex") != NULL;
     save_glsl(p->vi->msl, p->code[0], "vs");
     save_glsl(p->fi->msl, p->code[1], "fs");
+    if (p->fi->scf_hash) save_glsl(p->fi->msl, p->fi->scf_hash, "fs_hash");  // (named by the hash the logs show)
     run_job(compile_program, p);
 }
 
