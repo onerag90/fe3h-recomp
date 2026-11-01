@@ -29,6 +29,9 @@ bool maxwell_glsl_warp64;
 bool maxwell_scf;
 uint64_t maxwell_scf_only[16];
 int maxwell_scf_nonly;
+bool maxwell_stats_all;
+uint64_t maxwell_stats_only[16];
+int maxwell_stats_nonly;
 const uint8_t *maxwell_dbg_code;
 uint32_t maxwell_dbg_pc;
 int maxwell_dbg_reg;
@@ -88,7 +91,14 @@ typedef struct {
     bool glsl;               // emit Vulkan GLSL: dialect-specific constructs here, the rest via glsl_rewrite()
     bool uses_gmem_store;    // STG present: the gmem buffer is not readonly
     uint32_t cbuf_need[18];  // highest constant vec4 index + 1 per cbuf (array size of the GLSL block)
+    // (LARECOMP_SHADER_STATS) what the emitted instructions do, in total and inside loops (see emit_counted)
+    bool stats_on;
+    const bool *st_loop;     // per instruction index: inside a backward-branch range
+    size_t st_nloop;
+    uint32_t st_insns[2], st_branches;                    // [0] all, [1] in loops
+    uint32_t st_cat[7][2];                                // ST_TEX..ST_CBUFDYN, [0] all, [1] in loops
 } Ctx;
+enum { ST_TEX, ST_BFETCH, ST_GMEM, ST_I64, ST_MINMAX, ST_PRED, ST_CBUFDYN };
 
 static uint64_t bits(uint64_t w, int lo, int n) { return (w >> lo) & ((n == 64) ? ~0ull : ((1ull << n) - 1)); }
 static int64_t sbits(uint64_t w, int lo, int n) {
@@ -2180,6 +2190,50 @@ static const char *glsl_sampler_type(const ShaderTexture *t) {
     return names[ty][t->shadow ? 1 : 0];
 }
 
+// ------------------------------------------------------------------ LARECOMP_SHADER_STATS
+static bool st_is_branch(uint64_t w) {  // BRA, BRX, SYNC, BRK, CONT
+    return (w & 0xfff0000000000020ull) == 0xe240000000000000ull || (w & 0xfff0000000000000ull) == 0xe250000000000000ull ||
+           (w & 0xfff8000000000000ull) == 0xf0f8000000000000ull || (w & 0xfff0000000000000ull) == 0xe340000000000000ull ||
+           (w & 0xfff0000000000000ull) == 0xe350000000000000ull;
+}
+
+static bool st_has(const char *s, const char *const *needles) {
+    for (; *needles; needles++) if (strstr(s, *needles)) return true;
+    return false;
+}
+
+// emit_insn, and (stats on) count what it appended: each instruction once per category, in total and, when its pc lies in
+// a loop (a backward BRA's range), in loops. The markers are the pre-glsl_rewrite text (ulong, saturate, cbr(...) as emitted).
+static void emit_counted(Ctx *c, uint64_t w, uint32_t pc) {
+    if (!c->stats_on) { emit_insn(c, w, pc); return; }
+    size_t before = c->body.len;
+    emit_insn(c, w, pc);
+    const char *s = c->body.buf ? c->body.buf + before : "";  // (NUL-terminated: the tail is what was appended)
+    static const char *const tex[] = {"texture(", "textureLod(", "textureGrad(", "texelFetch(", "textureGather(", NULL};
+    static const char *const buf[] = {"bfetch", NULL};
+    static const char *const gmem[] = {"gmem_", "gfast_", NULL};
+    static const char *const i64[] = {"ulong", "uint64_t", "int64_t", NULL};
+    static const char *const mm[] = {"fmin(", "fmax(", "saturate(", NULL};
+    static const char *const dyn[] = {"cbr(", NULL};
+    bool hit[7] = {st_has(s, tex), st_has(s, buf), st_has(s, gmem), st_has(s, i64), st_has(s, mm),
+                   strncmp(s, "  if (", 6) == 0, st_has(s, dyn)};
+    int lp = (pc / 8) < c->st_nloop && c->st_loop[pc / 8] ? 1 : 0;
+    c->st_insns[0]++; c->st_insns[1] += lp;
+    if (st_is_branch(w)) c->st_branches++;
+    for (int k = 0; k < 7; k++) if (hit[k]) { c->st_cat[k][0]++; c->st_cat[k][1] += lp; }
+}
+
+static void st_format(Ctx *c, const char *glsl) {
+    const uint32_t(*n)[2] = c->st_cat;
+    snprintf(c->info->stats, sizeof c->info->stats,
+             "%u insns (loops %u) | tex %u (loops %u) | buffer fetch %u (loops %u) | gmem %u (loops %u) | "
+             "64-bit math %u (loops %u) | nan-safe min/max %u (loops %u) | predicated %u (loops %u) | "
+             "cbuf dyn %u (loops %u) | branches %u | glsl %zu KB",
+             c->st_insns[0], c->st_insns[1], n[ST_TEX][0], n[ST_TEX][1], n[ST_BFETCH][0], n[ST_BFETCH][1], n[ST_GMEM][0],
+             n[ST_GMEM][1], n[ST_I64][0], n[ST_I64][1], n[ST_MINMAX][0], n[ST_MINMAX][1], n[ST_PRED][0], n[ST_PRED][1],
+             n[ST_CBUFDYN][0], n[ST_CBUFDYN][1], c->st_branches, strlen(glsl) / 1024);
+}
+
 // Declarations + entry point around the (rewritten) body; mirrors the MSL assembly in maxwell_translate.
 static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     ShaderInfo *info = c->info;
@@ -2340,6 +2394,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     }
     sp(&s, "}\n");
     info->msl = s.buf;
+    if (c->stats_on) st_format(c, info->msl);
     info->attr_mask = c->in_attr_mask;
     info->out_mask = stage == STAGE_FRAGMENT ? c->omap_target : c->out_attr_mask;
     free(c->body.buf);
@@ -2449,8 +2504,12 @@ static void scf_emit(Emit *e, const ScfNode *n) {
     case SCF_N_CODE: {
         const ScfBlock *b = &e->g->b[n->block];
         for (uint32_t i = b->first; i <= b->last && !c->fail; i++) {
-            if (i % 4 == 0 || scf_insn_is_flow(e->code[i])) continue;
-            emit_insn(c, e->code[i], i * 8);
+            if (i % 4 == 0) continue;
+            if (scf_insn_is_flow(e->code[i])) {  // (printed as if/for/break: no insn, but a branch for the stats)
+                if (c->stats_on && st_is_branch(e->code[i])) c->st_branches++;
+                continue;
+            }
+            emit_counted(c, e->code[i], i * 8);
             c->info->num_insts++;
         }
         return;
@@ -2606,17 +2665,43 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     bool dbg = maxwell_dbg_code && blob == maxwell_dbg_code && stage == STAGE_FRAGMENT;
     static int annotate = -1;
     if (annotate < 0) annotate = getenv("LARECOMP_SAVE_MSL") != NULL;
+    bool *st_loop = NULL;  // (LARECOMP_SHADER_STATS) per instruction: inside a backward BRA's range [target, pc]
+    if (c->glsl && (maxwell_stats_all || maxwell_stats_nonly)) {
+        info->scf_hash = scf_hash_of(blob, max_size, stage);
+        c->stats_on = maxwell_stats_all;
+        for (int k = 0; k < maxwell_stats_nonly; k++) c->stats_on |= maxwell_stats_only[k] == info->scf_hash;
+        if (c->stats_on) {
+            st_loop = calloc(end + 4, 1);
+            int *diff = calloc(end + 4, sizeof *diff);
+            if (st_loop && diff) {
+                for (size_t i = 0; i < end; i++) {
+                    uint64_t w = ((const uint64_t *)code)[i];
+                    if (i % 4 == 0 || (w & 0xfff0000000000020ull) != 0xe240000000000000ull) continue;
+                    uint32_t pc = (uint32_t)(i * 8), t = norm_target((int64_t)pc + 8 + sbits(w, 20, 24));
+                    if (t <= pc && t / 8 < end) { diff[t / 8]++; diff[i + 1]--; }
+                }
+                int depth = 0;
+                for (size_t i = 0; i < end; i++) { depth += diff[i]; st_loop[i] = depth > 0; }
+                c->st_loop = st_loop;
+                c->st_nloop = end;
+            }
+            free(diff);
+        }
+    }
     if (maxwell_scf && c->glsl && any_branch && !dbg) {  // structured control flow (scf.h)
         info->scf_hash = scf_hash_of(blob, max_size, stage);
         bool want = maxwell_scf_nonly == 0;
         for (int k = 0; k < maxwell_scf_nonly; k++) want |= maxwell_scf_only[k] == info->scf_hash;
         if (want && scf_translate(c, (const uint64_t *)code, end)) {
             free(label);
+            free(st_loop);
+            c->st_loop = NULL;
             if (c->fail) { free(c->body.buf); free(c); return info; }
             return glsl_finish(c, false, dbg);
         }
         free(c->body.buf);  // (nothing emitted, but keep the switch loop's body clean)
         c->body = (Str){0};
+        memset(c->st_insns, 0, sizeof c->st_insns); memset(c->st_cat, 0, sizeof c->st_cat); c->st_branches = 0;
     }
     c->branchy = any_branch;
     c->bar_split = any_branch && c->glsl && stage == STAGE_COMPUTE && !getenv("LARECOMP_NO_BAR_SPLIT");
@@ -2625,7 +2710,7 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
         uint32_t pc = (uint32_t)(i * 8);
         if (any_branch && label[i]) sp(&c->body, "  case %uu:\n", pc);
         if (annotate) sp(&c->body, "    // pc %x: %016llx\n", pc, (unsigned long long)((const uint64_t *)code)[i]);
-        emit_insn(c, ((const uint64_t *)code)[i], pc);
+        emit_counted(c, ((const uint64_t *)code)[i], pc);
         if (dbg && pc == maxwell_dbg_pc) {
             int rr = maxwell_dbg_reg % 1000, half = maxwell_dbg_reg / 1000;  // +1000: low f16, +2000: high f16
             c->reg_used[rr] = 1;
@@ -2635,6 +2720,8 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
         info->num_insts++;
     }
     free(label);
+    free(st_loop);
+    c->st_loop = NULL;
     if (c->fail) { free(c->body.buf); free(c); return info; }
     if (c->glsl) return glsl_finish(c, any_branch, dbg);
 

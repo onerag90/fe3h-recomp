@@ -90,6 +90,7 @@ typedef struct {
     char error[256];        // set when translation fails
     uint64_t scf_hash;      // (LARECOMP_SCF) the shader's hash as LARECOMP_SCF_ONLY takes it (fragment: as in the logs)
     char scf_note[96];      // (LARECOMP_SCF) structured, or why not; empty when it wasn't tried
+    char stats[256];        // (LARECOMP_SHADER_STATS) counts of what the translated code does; empty when not asked
 } ShaderInfo;
 
 // Global memory (LDG/STG) is addressed through one buffer that wraps the guest heap.
@@ -112,6 +113,10 @@ extern bool maxwell_glsl_warp64;
 extern bool maxwell_scf;
 extern uint64_t maxwell_scf_only[16];
 extern int maxwell_scf_nonly;
+// (GLSL) LARECOMP_SHADER_STATS=all|<hash>[,...]: count what those shaders' translated code does (ShaderInfo::stats)
+extern bool maxwell_stats_all;
+extern uint64_t maxwell_stats_only[16];
+extern int maxwell_stats_nonly;
 // Debug: when translating the shader whose code starts at maxwell_dbg_code, output register
 // maxwell_dbg_reg as captured after the instruction at maxwell_dbg_pc (greyscale, all targets).
 extern const uint8_t *maxwell_dbg_code;

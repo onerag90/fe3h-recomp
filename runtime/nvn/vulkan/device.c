@@ -194,6 +194,15 @@ static void create_device(void) {
             maxwell_scf_only[maxwell_scf_nonly++] = strtoull(q, (char **)&q, 16);
             while (*q == ',' || *q == ' ') q++;
         }
+        const char *stats = getenv("LARECOMP_SHADER_STATS");  // (maxwell/shader.h): "all" or <hash>[,<hash>...]
+        if (stats && !strcmp(stats, "all")) maxwell_stats_all = true;
+        for (const char *q = maxwell_stats_all ? NULL : stats; q && *q && maxwell_stats_nonly < 16;) {
+            const char *start = q;
+            uint64_t hv = strtoull(q, (char **)&q, 16);
+            if (q == start) break;  // (not a hash)
+            maxwell_stats_only[maxwell_stats_nonly++] = hv;
+            while (*q == ',' || *q == ' ') q++;
+        }
         if (maxwell_scf) LOG("[scf] structured control flow on (%s)\n", maxwell_scf_nonly ? "listed shaders" : "every shader");
         LOG("[vk] subgroups: %u lanes (%u..%u)%s\n", p11.subgroupSize, p13.minSubgroupSize, p13.maxSubgroupSize,
             g_vk.cs_subgroup32 ? ", compute at 32" : maxwell_glsl_warp64 ? ", compute as two 32-lane warps per subgroup" : "");
