@@ -97,6 +97,7 @@ typedef struct {
     size_t st_nloop;
     uint32_t st_insns[2], st_branches;                    // [0] all, [1] in loops
     uint32_t st_cat[7][2];                                // ST_TEX..ST_CBUFDYN, [0] all, [1] in loops
+    unsigned lmem_words;     // local memory array size (a power of two <= LMEM_WORDS): maxwell_translate
 } Ctx;
 enum { ST_TEX, ST_BFETCH, ST_GMEM, ST_I64, ST_MINMAX, ST_PRED, ST_CBUFDYN };
 
@@ -1758,7 +1759,7 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         int size = (int)bits(w, 48, 3);
         int32_t off = (int32_t)sbits(w, 20, 24);
         const char *mem = "lmem";
-        unsigned words = LMEM_WORDS;
+        unsigned words = c->lmem_words ? c->lmem_words : LMEM_WORDS;
         if (shared_mem) {
             if (!c->glsl || c->stage != STAGE_COMPUTE) { fail(c, "LDS/STS outside a GLSL compute shader at %#x", pc); return; }
             c->uses_shared = true;
@@ -2344,7 +2345,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     for (int i = 0; i < 7; i++)
         if (c->pred_used[i]) sp(&s, "  bool p%d = false;\n", i);
     if (c->uses_cc) sp(&s, "  uint cc = 0u; bool ccz = false, ccs = false;\n");
-    if (c->uses_local) sp(&s, "  uint lmem[%d]; for (int li_ = 0; li_ < %d; li_++) lmem[li_] = 0u;\n", LMEM_WORDS, LMEM_WORDS);
+    if (c->uses_local) sp(&s, "  uint lmem[%u]; for (int li_ = 0; li_ < %u; li_++) lmem[li_] = 0u;\n", c->lmem_words, c->lmem_words);
     if (dbg) sp(&s, maxwell_dbg_pc == 0xffffffffu ? "  float dbgv = 1.0f;\n" : "  float dbgv = -1.0f;\n");
     if (any_branch) {
         sp(&s, "  uint pc = 8u; uint ssy[16]; uint ssy_n = 0u; uint pbk[16]; uint pbk_n = 0u; uint pcnt[16]; uint pcnt_n = 0u;%s\n", c->uses_cal ? " uint cal[16]; uint cal_n = 0u;" : "");
@@ -2624,6 +2625,28 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
         if (w == 0 && i > 4) break;
         end = i + 1;
     }
+    // Local memory (LDL / STL): as large as the program header says the program uses (local memory low + high size,
+    // words 1 and 2 of the SPH), and at least what constant addresses reach - rounded up to a power of two (accesses
+    // wrap within it). A dynamically indexed array can't live in registers, so a larger one than needed sits in slow
+    // scratch memory, cleared for every invocation: the battle lighting shader used 4 words of the 256 it got, and
+    // clearing 1 KB per pixel was most of its cost. Compute programs have no SPH: LMEM_WORDS as before.
+    {
+        uint32_t sph_need = 0, need = 0;
+        bool dyn = false;  // (an address from a register: only the header can bound it)
+        if (stage != STAGE_COMPUTE) sph_need = (*(const uint32_t *)(sph + 4) & 0xFFFFFF) + (*(const uint32_t *)(sph + 8) & 0xFFFFFF);
+        need = sph_need;
+        for (size_t i = 0; i < end && stage != STAGE_COMPUTE; i++) {
+            uint64_t w = ((const uint64_t *)code)[i];
+            if (i % 4 == 0 || ((w & 0xffe8000000000000ull) != 0xef40000000000000ull)) continue;  // LDL / STL
+            if (((w >> 8) & 0xFF) != RZ) { dyn = true; continue; }
+            int64_t off = sbits(w, 20, 24) + 16;
+            if (off > 0 && (uint64_t)off > need) need = (uint32_t)off;
+        }
+        bool sized = stage != STAGE_COMPUTE && need > 0 && !(dyn && sph_need == 0);
+        unsigned words = sized ? 4 : LMEM_WORDS;
+        while (words < LMEM_WORDS && words * 4 < need) words *= 2;
+        c->lmem_words = words;
+    }
     // collect branch targets (labels)
     uint8_t *label = calloc(end + 4, 1);
     label[1] = 1;
@@ -2822,7 +2845,7 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     for (int i = 0; i < 7; i++)
         if (c->pred_used[i]) sp(&s, "  bool p%d = false;\n", i);
     if (c->uses_cc) sp(&s, "  uint cc = 0; bool ccz = false, ccs = false;\n");
-    if (c->uses_local) sp(&s, "  uint lmem[%d] = {};\n", LMEM_WORDS);
+    if (c->uses_local) sp(&s, "  uint lmem[%u] = {};\n", c->lmem_words);
     if (dbg) sp(&s, maxwell_dbg_pc == 0xffffffffu ? "  float dbgv = 1.0f;\n" : "  float dbgv = -1.0f;\n");
     if (any_branch) {
         sp(&s, "  uint pc = 8u; uint ssy[16]; uint ssy_n = 0; uint pbk[16]; uint pbk_n = 0; uint pcnt[16]; uint pcnt_n = 0;%s\n", c->uses_cal ? " uint cal[16]; uint cal_n = 0;" : "");
