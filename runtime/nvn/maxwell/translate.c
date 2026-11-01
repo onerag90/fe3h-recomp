@@ -2173,10 +2173,13 @@ static const char glsl_prelude[] =
     // half -> float by bits, not unpackHalf2x16: NVIDIA's driver recognises unpacked halves and runs some of the
     // fp32 math after them in native fp16, differently per shader, so a depth pre-pass and its colour pass (EQUAL
     // test) placed wind-animated foliage apart: black slashes / flicker (tools: notes/PLAN.md 2026-10-08)
-    "float h2f(uint h) { uint s = (h & 0x8000u) << 16, e = (h >> 10) & 0x1Fu, m = h & 0x3FFu;"
-    " if (e == 0u) { float d = float(m) * 5.9604644775390625e-8; return s != 0u ? -d : d; }"
-    " if (e == 31u) return uintBitsToFloat(s | 0x7F800000u | (m << 13));"
-    " return uintBitsToFloat(s | ((e + 112u) << 23) | (m << 13)); }\n"
+    // Branchless (selects only): the branchy version cost FE3H's battle lighting shader more than half its time.
+    // Rebias the exponent as an integer; take half denormals as float(mantissa) * 2^-24, which involves no fp32
+    // denormal, so the result is exact with or without DenormPreserve. Same bits as the branchy one for all 65536.
+    "float h2f(uint h) { uint m = (h & 0x7FFFu) << 13;"
+    " uint n = m >= 0x0F800000u ? (m | 0x7F800000u) : (m + 0x38000000u);"
+    " uint b = m < 0x00800000u ? floatBitsToUint(float(h & 0x3FFu) * 5.9604644775390625e-8) : n;"
+    " return uintBitsToFloat(b | ((h & 0x8000u) << 16)); }\n"
     "vec2 unpack_h2(uint v) { return vec2(h2f(v & 0xFFFFu), h2f(v >> 16)); }\n"
     "vec2 hx(uint v, uint swz) { if (swz == 1u) return vec2(uintBitsToFloat(v)); vec2 h = unpack_h2(v); return swz == 2u ? h.xx : (swz == 3u ? h.yy : h); }\n"
     "uint hpack(vec2 r, uint merge, uint old) { if (merge == 1u) return floatBitsToUint(r.x); uint lo = packHalf2x16(vec2(r.x, 0.0f)), hi = packHalf2x16(vec2(r.y, 0.0f)); if (merge == 2u) return (old & 0xFFFF0000u) | lo; if (merge == 3u) return (old & 0xFFFFu) | (hi << 16); return lo | (hi << 16); }\n"
