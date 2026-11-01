@@ -2900,7 +2900,9 @@ static NvnTexEntry *image_entry(int stage, const ShaderTexture *st_) {
 static VkImageView image_view(int stage, const ShaderTexture *st_) {
     NvnTexEntry *e = image_entry(stage, st_);
     if (!e) return VK_NULL_HANDLE;
-    TexBackend *b = vk_tex(e->tex, false);  // (its data uploaded first if the CPU wrote it)
+    vk_tex(e->tex, false);  // (its data uploaded first if the CPU wrote it)
+    vk_tex_unscale(e->tex);  // (stores land at the game's texel coordinates)
+    TexBackend *b = vk_tex(e->tex, false);
     if (!b->storage_fmt || rt_kind(e->tex->format)) {  // (integer formats: the translator stores floats)
         static int nlog;
         if (nlog++ < 10) LOG("[vk] image %p (nvn fmt %#x flags %#x) isn't a storage image: compute store skipped\n", (void *)e->tex,

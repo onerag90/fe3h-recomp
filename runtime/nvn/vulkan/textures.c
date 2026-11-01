@@ -173,7 +173,9 @@ uint64_t renderer_present_count(void);
 static bool tex_scalable(const NvnTexture *t) {
     if (getenv("LARECOMP_NO_SCALE")) return false;
     if (t->target != 1 || t->samples > 1 || !(t->flags & 8) || t->width < 32 || t->height < 16) return false;
-    if (t->flags & 4) return false;  // (NVN image textures: compute shaders store at their texel coordinates)
+    // (NVN image textures, flag 4, are scaled too: FE3H flags its render targets that way, and excluding them all left
+    // the Internal resolution setting without effect. One a compute shader actually stores to is put back at the game's
+    // own size on that first store: vk_tex_unscale)
     float a = (float)t->width / (float)t->height;
     return a > 1.74f && a < 1.81f;
 }
@@ -633,6 +635,19 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
                 vkCmdCopyBufferToImage(cb, s.buf, b->image, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
         }
     }
+}
+
+// A scaled render target a compute shader stores to (SUST writes at the game's texel coordinates): back to the game's
+// own size, for as long as the texture lives. Reallocated, so its contents start over (once per texture).
+void vk_tex_unscale(NvnTexture *t) {
+    TexBackend *b = t->backend;
+    if (!b || !b->scalable) return;
+    b->scalable = false;
+    if (b->sx == 1 && b->sy == 1) return;
+    static int nlog;
+    if (nlog++ < 10) LOG("[vk] render target %ux%u stored to by a compute shader: kept at the game's size\n", t->width, t->height);
+    destroy_image(b);
+    create_image(t, b);
 }
 
 TexBackend *vk_tex(NvnTexture *t, bool for_render) {
