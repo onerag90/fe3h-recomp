@@ -12,8 +12,11 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 ### Fixes
 - **NVIDIA GPUs: black squares over characters are gone.** A few shaders produced invalid numbers (NaN) on GPUs that
   flush tiny values to zero, and the game's blur effects spread each one into a black block. On those GPUs, shaders
-  now write 0 instead (`[nan]` line in the log); `LARECOMP_NAN_SCRUB=0` turns it off. The hard shadow line in the
-  monastery is a separate problem and still under investigation.
+  now write 0 instead (`[nan]` line in the log); `LARECOMP_NAN_SCRUB=0` turns it off.
+- **NVIDIA GPUs: the hard shadow line across walls and floors is gone.** The character shadow pass works with
+  half-precision numbers; far from the shadow map they overflowed to infinity on NVIDIA (AMD stops at the largest
+  half value), which put everything past a certain plane in shadow. Overflowing halves now stop at the largest value
+  on every GPU.
 
 ## 0.1.4 (2026-11-01)
 

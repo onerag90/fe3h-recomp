@@ -2185,7 +2185,13 @@ static const char glsl_prelude[] =
     " return uintBitsToFloat(b | ((h & 0x8000u) << 16)); }\n"
     "vec2 unpack_h2(uint v) { return vec2(h2f(v & 0xFFFFu), h2f(v >> 16)); }\n"
     "vec2 hx(uint v, uint swz) { if (swz == 1u) return vec2(uintBitsToFloat(v)); vec2 h = unpack_h2(v); return swz == 2u ? h.xx : (swz == 3u ? h.yy : h); }\n"
-    "uint hpack(vec2 r, uint merge, uint old) { if (merge == 1u) return floatBitsToUint(r.x); uint lo = packHalf2x16(vec2(r.x, 0.0f)), hi = packHalf2x16(vec2(r.y, 0.0f)); if (merge == 2u) return (old & 0xFFFF0000u) | lo; if (merge == 3u) return (old & 0xFFFFu) | (hi << 16); return lo | (hi << 16); }\n"
+    // fp32 -> fp16 results of the half instructions: finite values past the fp16 range become +-65504, not infinity.
+    // packHalf2x16 rounds to nearest on NVIDIA (overflow: infinity) and toward zero on AMD (overflow: 65504). FE3H's
+    // character shadow mask turns light-space texel positions into halves; far outside the shadow map they overflow,
+    // and on NVIDIA x - floor(x) = inf - inf = NaN, saturated to 0: everything past a plane in shadow, a hard line
+    // across walls and floors. AMD (and the Switch) never showed it. NaN and infinity inputs pass through.
+    "vec2 hsat(vec2 r) { return mix(clamp(r, vec2(-65504.0f), vec2(65504.0f)), r, bvec2(isnan(r.x) || isinf(r.x), isnan(r.y) || isinf(r.y))); }\n"
+    "uint hpack(vec2 r, uint merge, uint old) { if (merge == 1u) return floatBitsToUint(r.x); r = hsat(r); uint lo = packHalf2x16(vec2(r.x, 0.0f)), hi = packHalf2x16(vec2(r.y, 0.0f)); if (merge == 2u) return (old & 0xFFFF0000u) | lo; if (merge == 3u) return (old & 0xFFFFu) | (hi << 16); return lo | (hi << 16); }\n"
     "uint prmt(uint a, uint b, uint sel) { uint r = 0u; for (uint i = 0u; i < 4u; i++) { uint s = (sel >> (i * 4u)) & 7u; uint bt = s < 4u ? (a >> (s * 8u)) & 0xFFu : (b >> ((s - 4u) * 8u)) & 0xFFu; r |= bt << (i * 8u); } return r; }\n";
 
 static const char *glsl_sampler_type(const ShaderTexture *t) {
