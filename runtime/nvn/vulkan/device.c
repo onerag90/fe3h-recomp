@@ -196,15 +196,9 @@ static void create_device(void) {
             maxwell_scf_only[maxwell_scf_nonly++] = strtoull(q, (char **)&q, 16);
             while (*q == ',' || *q == ' ') q++;
         }
-        {   // (test) LARECOMP_QUAD_FLIP=0: fragment derivatives from quad swizzles as before (translate.c FSWZADD)
-            const char *qf = getenv("LARECOMP_QUAD_FLIP");
-            if (qf && *qf && !atoi(qf)) { maxwell_quad_flip = false; LOG("[shader] quad rows as the game's (LARECOMP_QUAD_FLIP=0)\n"); }
-            const char *yd = getenv("LARECOMP_YDIR");  // (test) the other fix: SR_Y_DIRECTION from the window origin
-            if (yd && *yd && atoi(yd)) {
-                maxwell_ydir_fix = true;
-                maxwell_quad_flip = false;
-                LOG("[shader] y direction from the window origin, quad rows as the game's (LARECOMP_YDIR=1)\n");
-            }
+        {   // (test) LARECOMP_YDIR=0: SR_Y_DIRECTION always -1, as before 0.1.6 (the battle maps' paths disappear again)
+            const char *yd = getenv("LARECOMP_YDIR");
+            if (yd && *yd && !atoi(yd)) { maxwell_ydir_fix = false; LOG("[shader] y direction always -1 (LARECOMP_YDIR=0)\n"); }
         }
         {   // (diagnostic) LARECOMP_AUDIT=1: list the shaders that use direction-sensitive operations (translate.c Ctx.audit)
             const char *au = getenv("LARECOMP_AUDIT");

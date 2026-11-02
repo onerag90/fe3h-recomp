@@ -116,9 +116,7 @@ extern int maxwell_scf_nonly;
 // (diagnostic, LARECOMP_NAN_SCRUB) fragment shaders write 0 instead of NaN / infinity to float render targets:
 // all of them (maxwell_nan_scrub, no list) or those whose hash is listed
 extern bool maxwell_nan_scrub;
-// fragment FSWZADD reads its swizzle with the quad's rows swapped (translate.c); LARECOMP_QUAD_FLIP=0 turns it off
-extern bool maxwell_quad_flip;
-// (test) LARECOMP_YDIR=1: S2R SR_Y_DIRECTION +1 for upper-left-origin draws, and no quad row swap
+// S2R SR_Y_DIRECTION from the draw's window origin (translate.c); LARECOMP_YDIR=0: always -1 (before 0.1.6)
 extern bool maxwell_ydir_fix;
 extern bool maxwell_audit;  // (LARECOMP_AUDIT) log the shaders that use direction-sensitive operations
 extern bool maxwell_nan_find;  // (LARECOMP_NAN_SCRUB=find) and each scrubbing shader reports its hash (NANREP_BUFFER_INDEX)

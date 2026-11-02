@@ -1477,8 +1477,7 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     for (int i = 0; i < maxwell_scf_nonly; i++) scf = (scf ^ maxwell_scf_only[i]) * 0x100000001B3ull;
     if (maxwell_nan_scrub) scf = (scf ^ (maxwell_nan_find ? 0x46494E44ull : 0x4E414Eull)) * 0x100000001B3ull;  // (LARECOMP_NAN_SCRUB: and which shaders)
     for (int i = 0; i < maxwell_nan_nonly; i++) scf = (scf ^ maxwell_nan_only[i]) * 0x100000001B3ull;
-    if (!maxwell_quad_flip) scf = (scf ^ 0x51464C50ull) * 0x100000001B3ull;  // (LARECOMP_QUAD_FLIP=0)
-    if (maxwell_ydir_fix) scf = (scf ^ 0x59444952ull) * 0x100000001B3ull;  // (LARECOMP_YDIR=1)
+    if (maxwell_ydir_fix) scf = (scf ^ 0x59444952ull) * 0x100000001B3ull;  // (LARECOMP_YDIR=0: not mixed in)
     uint64_t stats = maxwell_stats_all ? 1 : 0;  // (LARECOMP_SHADER_STATS: all, and which shaders)
     for (int i = 0; i < maxwell_stats_nonly; i++) stats = (stats ^ maxwell_stats_only[i]) * 0x100000001B3ull;
     uint64_t g[6] = {(uint64_t)stage | (uint64_t)maxwell_glsl_warp64 << 8, maxwell_glsl_denorm_preserve, maxwell_gmem_base,

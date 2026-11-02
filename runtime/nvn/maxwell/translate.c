@@ -49,8 +49,7 @@ uint64_t maxwell_scf_only[16];
 int maxwell_scf_nonly;
 bool maxwell_nan_scrub, maxwell_nan_find;
 bool maxwell_audit;  // (LARECOMP_AUDIT) log the shaders that use direction-sensitive operations (Ctx.audit)
-bool maxwell_ydir_fix;  // (test, LARECOMP_YDIR=1) SR_Y_DIRECTION from the window origin instead of the quad row swap
-bool maxwell_quad_flip = true;  // (fragment FSWZADD: quad rows swapped, see there; LARECOMP_QUAD_FLIP=0 off)
+bool maxwell_ydir_fix = true;  // SR_Y_DIRECTION from the window origin (S2R 0x12); LARECOMP_YDIR=0: always -1, as before 0.1.6
 uint64_t maxwell_nan_only[16];
 int maxwell_nan_nonly;
 bool maxwell_stats_all;
@@ -1557,7 +1556,11 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         int sr = (int)bits(w, 20, 8);
         bool w64 = c->glsl && c->stage == STAGE_COMPUTE && maxwell_glsl_warp64;  // (maxwell_glsl_warp64)
         switch (sr) {
-        case 0x12:  // y_direction: -1 for lower-left-origin draws; (LARECOMP_YDIR=1) +1 for upper-left ones (FE3H's)
+        case 0x12:
+            // y_direction: -1 for lower-left-origin draws (flip_y), +1 for upper-left ones - FE3H's (NVN window origin
+            // mode 1). It was always -1: FE3H's ground decal pass (the battle maps' dirt paths) multiplies its quad-row
+            // derivatives (FSWZADD) by it, so the ground seemed to face down and every decal was skipped. 0.1.6 swapped
+            // the quad rows instead (the same result for that shader); this is what the hardware does.
             if (c->glsl) c->audit |= AU_YDIR;
             set_reg(c, d, maxwell_ydir_fix && !(c->key && c->key->flip_y) ? "0x3f800000u" : "0xbf800000u");
             break;
@@ -1764,14 +1767,7 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
             sprintf(t, "as_type<uint>(%s + %s)", F(R(a)), F(R((int)bits(w, 20, 8))));
         } else {
             c->uses_lane = true;
-            // The game's quad rows are the other way up from ours: its upper-left-origin draws (NVN window origin
-            // mode 1) go through our negative-height viewport, and the swizzle tables that turn neighbouring lanes
-            // into screen-space derivatives (lane bit 1 = the other row) gave dy the opposite sign. FE3H's ground
-            // decal pass (the battle maps' dirt paths) takes the ground's normal from those derivatives and skips
-            // every decal facing away from it - all of them, until the rows were swapped. Lower-left-origin draws
-            // (flip_y: the vertex shader negates y) keep the rows as they are.
-            bool swap = c->glsl && maxwell_quad_flip && !(c->key && c->key->flip_y);
-            sprintf(t, "as_type<uint>(fswzadd(%s, %s, 0x%02xu, %s))", F(R(a)), F(R((int)bits(w, 20, 8))), swz, swap ? "(lane ^ 2u)" : "lane");
+            sprintf(t, "as_type<uint>(fswzadd(%s, %s, 0x%02xu, lane))", F(R(a)), F(R((int)bits(w, 20, 8))), swz);
         }
         set_reg(c, d, t);
     } else if (OPM(0x5b40000000000000ull, 0xfff0000000000000ull) || OPM(0x4b40000000000000ull, 0xfff0000000000000ull) ||

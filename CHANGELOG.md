@@ -4,6 +4,13 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
 ## Unreleased
 
+### Fixes
+- **The battle map paths' fix, done the way the hardware does it.** 0.1.6 brought the dirt paths back by swapping the
+  rows of the 2x2 pixel groups shaders compare. The actual mistake was elsewhere: shaders can ask which way is up, and we
+  always answered as if the image's origin were at the bottom, while FE3H draws from the top. The answer is now right
+  and the swap is gone; the paths look the same. A scan of every shader in the monastery and two battles found no
+  other shader using these operations. `LARECOMP_QUAD_FLIP` is gone; `LARECOMP_YDIR=0` gives the old answer (no paths).
+
 ## 0.1.6 (2026-11-02)
 
 Update by unzipping over your existing folder: no new game code setup needed. Shaders are translated again once after
