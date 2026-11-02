@@ -489,6 +489,16 @@ static void tab_display(void) {
         }
         if (opt_choice("Upscaler", &ui, ups, 2, 1, ud)) g_settings.upscaler = ui ? UPSCALE_SHARP : UPSCALE_BILINEAR;
     }
+#ifndef __APPLE__
+    {
+        static const char *sh[] = {"Off", "Low", "Default", "High"};
+        opt_choice("Sharpening", &g_settings.sharpness, sh, 4, SHARP_DEFAULT,
+                   "Sharpens the final image (AMD FSR 1's contrast-adaptive sharpening): after the upscale at a lower "
+                   "internal resolution, and also at Match display and above, where the image used to reach the window "
+                   "unsharpened. Default: AMD's own strength. High: crisper ground and texture detail. Off: the image "
+                   "as rendered.");
+    }
+#endif
     static const char *aa[] = {"Off", "SMAA"};
     opt_choice("Anti-aliasing", &g_settings.antialias, aa, 2, AA_OFF,
                "Smooths jagged edges of the game image before it is scaled to the window. SMAA: finds the edges and "

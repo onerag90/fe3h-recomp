@@ -4,6 +4,12 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
 ## Unreleased
 
+### Image quality
+- **Sharpening on every resolution, and a setting for it (Video > Sharpening: Off / Low / Default / High).** AMD FSR 1's
+  sharpening used to run only after upscaling a lower internal resolution, so Match display, 2x and above reached the
+  window unsharpened and looked softer than in emulators, which sharpen there too. It now runs on every path. Rendering
+  above the window's size, the image is also shrunk with an averaging filter instead of a single bilinear tap.
+
 ### Fixes
 - **Battle maps: dirt paths and other ground decals are back.** The game paints them over the terrain in a full-screen
   pass that works out which way the ground faces from neighbouring pixels, and skips decals on surfaces facing away. Our

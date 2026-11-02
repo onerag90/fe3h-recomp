@@ -62,6 +62,8 @@ The start screen shows your own picture if you put one in the game files folder 
   stutter, and once in a while an effect drawn incompletely (a cut-in as outlines). Only the first time.
 - A few very large battle-effect compute shaders (over 4,000 instructions) aren't built: GPU drivers took minutes on
   them, if they finished at all. Some battle effects may be missing a layer. `LARECOMP_VK_BIG_CS=1` builds them anyway.
+- Above 1x internal resolution, a thin vertical line can show in dialogue boxes, where two pieces of the box meet. It's
+  in the game's art: emulators show it too at higher resolutions.
 - Experience multiplier cheats can overflow the EXP bar on the results screen for some classes (archers); the game
   itself is fine.
 
@@ -131,7 +133,8 @@ that patch the same instruction (Exp x2 / x4 / x8, say) exclude each other: swit
 
 - **F1** (or Minus + Plus on a controller) opens the settings overlay. Internal resolution starts at 1x (1080p). On a
   fast GPU, "Match display" or higher gives a sharper image; on a laptop, a Steam Deck or an older GPU, 75% or Dynamic
-  keeps battles much smoother (the battle lighting's cost grows with the pixel count).
+  keeps battles much smoother (the battle lighting's cost grows with the pixel count). **Sharpening** (Default, High,
+  Low or Off) sets how crisp the final image is at any resolution.
 - **Keyboard and mouse:** WASD moves, E / Q confirm / back, F / R are X / Y, Z / C are L / R, 1 / 3 are ZL / ZR,
   Tab / M are Plus / Minus, arrows the d-pad, I / J / K / L the camera. Left click is A, the wheel steps up / down through menus (Shift + wheel, or
   tilting the wheel, steps left / right). Hold the right mouse button to turn

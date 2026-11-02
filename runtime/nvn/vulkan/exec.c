@@ -4561,7 +4561,7 @@ static VkPipeline post_pipeline(const char *fs) {
 }
 
 // Post image `i` at w x h (RGBA8, kept until the size changes). 0, 1: SMAA edges / weights, 2: SMAA output,
-// 3, 4: FSR EASU / RCAS.
+// 3, 4: FSR EASU (or the shrink) / RCAS.
 static TexBackend *post_image(int i, uint32_t w, uint32_t h) {
     static TexBackend img[5];
     TexBackend *d = &img[i];
@@ -4657,8 +4657,17 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, 
     uint32_t ow = (uint32_t)lround(ow_d), oh = (uint32_t)lround(oh_d);
     if (ow > 16384) ow = 16384;
     if (oh > 16384) oh = 16384;
-    bool fsr = g_settings.upscaler == UPSCALE_FSR1 && (ow > b->width + 1 || oh > b->height + 1);  // (an upscale only)
-    if (!smaa && !fsr) return v;
+    // Three ways to the window: up (FSR 1 EASU, or the present's bilinear), the same size, or down (rendering above
+    // the window: an area shrink here). Sharpening (RCAS, Video > Sharpening) after any of them but a bilinear
+    // upscale. It used to run only after EASU, so Match display and 2x and above reached the window unsharpened -
+    // softer than emulators, which sharpen there too.
+    bool up = ow > b->width + 1 || oh > b->height + 1;
+    bool down = !up && (ow + 1 < b->width || oh + 1 < b->height);
+    bool fsr = up && g_settings.upscaler == UPSCALE_FSR1;
+    static const float stops[] = {-1.0f, 1.0f, 0.2f, 0.0f};  // (Off, Low, Default: AMD's 0.2 stops, High: the most)
+    float st = g_settings.sharpness >= 0 && g_settings.sharpness <= 3 ? stops[g_settings.sharpness] : 0.2f;
+    bool sharpen = st >= 0 && (!up || fsr);
+    if (!smaa && !fsr && !down && !sharpen) return v;
     extern void vk_frame_suspend(void);
     extern void vk_frame_resume(void);
     vk_frame_suspend();
@@ -4675,14 +4684,20 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, 
         post_pass(cb, "smaa_blend.frag", bi, 2, out, m, false);
         v = post_view(out);
     }
-    if (fsr) {
-        float iw = (float)b->width, ih = (float)b->height;
-        TexBackend *e = post_image(3, ow, oh), *r = post_image(4, ow, oh);
+    uint32_t sw = b->width, sh = b->height;  // (the size the sharpening works at)
+    float iw = (float)b->width, ih = (float)b->height;
+    if (fsr || down) {
+        TexBackend *e = post_image(3, ow, oh);
         float pe[8] = {iw / ow, ih / oh, 0.5f * iw / ow - 0.5f, 0.5f * ih / oh - 0.5f, iw, ih};
         VkImageView ei[3] = {v};
-        post_pass(cb, "easu.frag", ei, 1, e, pe, false);
-        float pr[8] = {exp2f(-0.2f), 0, 0, 0, (float)ow, (float)oh};  // (sharpness 0.2 stops: AMD's default)
-        VkImageView ri_[3] = {post_view(e)};
+        post_pass(cb, fsr ? "easu.frag" : "downscale.frag", ei, 1, e, pe, false);
+        v = post_view(e);
+        sw = ow; sh = oh;
+    }
+    if (sharpen) {
+        TexBackend *r = post_image(4, sw, sh);
+        float pr[8] = {exp2f(-st), 0, 0, 0, (float)sw, (float)sh};
+        VkImageView ri_[3] = {v};
         post_pass(cb, "rcas.frag", ri_, 1, r, pr, false);
         v = post_view(r);
     }
@@ -4690,10 +4705,13 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, 
     vk_frame_resume();
     {
         static uint32_t piw, pih, pow_, poh;
-        static int psm = -1, pfs = -1;
-        if (b->width != piw || b->height != pih || ow != pow_ || oh != poh || smaa != psm || fsr != pfs)
-            LOG("[post] %ux%u%s%s -> %ux%u\n", b->width, b->height, smaa ? " smaa" : "", fsr ? " fsr1" : "", ow, oh);
-        piw = b->width; pih = b->height; pow_ = ow; poh = oh; psm = smaa; pfs = fsr;
+        static int psm = -1, pfs = -1, pds = -1;
+        static float pst = -2;
+        if (b->width != piw || b->height != pih || ow != pow_ || oh != poh || smaa != psm || fsr != pfs || down != pds ||
+            (sharpen ? st : -1) != pst)
+            LOG("[post] %ux%u%s%s%s%s -> %ux%u\n", b->width, b->height, smaa ? " smaa" : "", fsr ? " fsr1" : "", down ? " shrink" : "",
+                sharpen ? (st == 0 ? " sharpen-high" : st < 0.5f ? " sharpen" : " sharpen-low") : "", ow, oh);
+        piw = b->width; pih = b->height; pow_ = ow; poh = oh; psm = smaa; pfs = fsr; pds = down; pst = sharpen ? st : -1;
     }
     return v;
 }

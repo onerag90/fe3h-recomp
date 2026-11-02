@@ -382,6 +382,27 @@ static const char *builtin_src(const char *name, int *stage) {
                "  o = vec4(min(mx, max(mn, ac / aw)), 1.0);\n"
                "}\n";
     }
+    // Shrink to the window when rendering above it: each output pixel averages its footprint in the source (a grid
+    // of bilinear taps, up to 6 x 6), instead of the present's single bilinear tap (soft and aliased at 1.5x).
+    // a.xy = in / out scale, b.xy = input size.
+    if (!strcmp(name, "downscale.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D t;\n"
+               "layout(push_constant) uniform P { vec4 a; vec4 b; } pc;\n"
+               "layout(location = 0) out vec4 o;\n"
+               "void main() {\n"
+               "  vec2 r = pc.a.xy, lo = floor(gl_FragCoord.xy) * r;\n"
+               "  ivec2 n = clamp(ivec2(ceil(r)) + 1, ivec2(1), ivec2(6));\n"
+               "  vec3 s = vec3(0.0);\n"
+               "  for (int y = 0; y < n.y; y++)\n"
+               "    for (int x = 0; x < n.x; x++) {\n"
+               "      vec2 p = lo + (vec2(x, y) + 0.5) / vec2(n) * r;\n"
+               "      s += textureLod(t, p / pc.b.xy, 0.0).rgb;\n"
+               "    }\n"
+               "  o = vec4(s / float(n.x * n.y), 1.0);\n"
+               "}\n";
+    }
     // FSR 1 RCAS: contrast-adaptive sharpening of the EASU output (same size). a.x = sharpness (exp2(-stops)),
     // b.xy = image size. The lobe is limited so the result stays inside the neighbours' range; noise is damped.
     if (!strcmp(name, "rcas.frag")) {

@@ -12,6 +12,9 @@ enum { UPSCALE_BILINEAR = 0, UPSCALE_METALFX = 1 /* macOS */, UPSCALE_FSR1 = 2 /
 #define UPSCALE_SHARP UPSCALE_FSR1
 #endif
 enum { AA_OFF = 0, AA_SMAA = 1 };
+// Sharpening of the final image (AMD FSR 1's RCAS), on every path to the window: after an FSR upscale, on its own at
+// the window's size, and after the shrink when rendering above it (runtime/nvn/vulkan/exec.c post_process)
+enum { SHARP_OFF = 0, SHARP_LOW = 1, SHARP_DEFAULT = 2, SHARP_HIGH = 3 };
 // Draws whose shaders are still being built: skipped (OFF: pop-in), or waited for up to 4 ms a frame (BALANCED) or
 // up to 50 ms a frame (FULL): runtime/nvn/vulkan/exec.c wait_built
 enum { SHADER_WAIT_OFF = 0, SHADER_WAIT_BALANCED = 1, SHADER_WAIT_FULL = 2 };
@@ -31,6 +34,7 @@ typedef struct {
     int res_mode;        // RES_MATCH, 1..4 (N x the Switch's 1080p), RES_DYNAMIC, RES_Q75/50/25 (share of the display)
     int upscaler;        // UPSCALE_*: how a lower internal resolution reaches the window (MetalFX: macOS, FSR 1: Windows)
     int antialias;       // AA_*: anti-aliasing of the game image before it is scaled to the window
+    int sharpness;       // SHARP_*: sharpening of the final image (Vulkan; macOS: MetalFX's own)
     int shader_wait;     // SHADER_WAIT_*: draws wait for shaders still building (no pop-in) or are skipped
     float volume;        // master volume, 1 = 100%
     bool reverb;         // room reverb effect
