@@ -274,6 +274,14 @@ static void create_device(void) {
         maxwell_glsl_denorm_preserve = p12.shaderDenormPreserveFloat32 && !getenv("LARECOMP_NO_DENORM_PRESERVE");
         LOG("[vk] fp32 denormals: %s%s\n", p12.shaderDenormPreserveFloat32 ? "can preserve" : "flushed (no DenormPreserve)",
             maxwell_glsl_denorm_preserve ? ", preserving" : "");
+        // NaN / infinity in float render targets: written to 0 by default where fp32 denormals are flushed. On an RTX 3050
+        // Ti four fragment shaders (G-buffer and character ones: 991d1be5df7b0f7f, 375c569be8fa4586, bb0d7676c3a9cd19,
+        // d97d07b9bf52f796) wrote some, which the game's blurs spread into black squares over characters; AMD GPUs, which
+        // keep denormals, never showed them. LARECOMP_NAN_SCRUB=0: off; =1: everywhere (see the switch above).
+        if (!getenv("LARECOMP_NAN_SCRUB") && !maxwell_glsl_denorm_preserve) {
+            maxwell_nan_scrub = true;
+            LOG("[nan] fragment shaders write 0 for NaN / infinity (default: fp32 denormals are flushed here)\n");
+        }
     }
     if (g_vk.bias_unorm) {
         g_vk.set_bias2 = (PFN_vkCmdSetDepthBias2EXT)vkGetDeviceProcAddr(g_vk.dev, "vkCmdSetDepthBias2EXT");

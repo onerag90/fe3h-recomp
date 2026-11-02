@@ -9,6 +9,12 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
   table, which keeps their branch stack out of slow memory: the battle lighting pass took about 1.8 ms instead of
   3.05 ms on an RX 9070. `LARECOMP_SCF=0` goes back to the jump table if a shader looks wrong.
 
+### Fixes
+- **NVIDIA GPUs: black squares over characters are gone.** A few shaders produced invalid numbers (NaN) on GPUs that
+  flush tiny values to zero, and the game's blur effects spread each one into a black block. On those GPUs, shaders
+  now write 0 instead (`[nan]` line in the log); `LARECOMP_NAN_SCRUB=0` turns it off. The hard shadow line in the
+  monastery is a separate problem and still under investigation.
+
 ## 0.1.4 (2026-11-01)
 
 Update by unzipping over your existing folder: no new game code setup needed. Shaders are translated again once after
