@@ -493,10 +493,10 @@ static void tab_display(void) {
     {
         static const char *sh[] = {"Off", "Low", "Default", "High"};
         opt_choice("Sharpening", &g_settings.sharpness, sh, 4, SHARP_DEFAULT,
-                   "Sharpens the final image (AMD FSR 1's contrast-adaptive sharpening): after the upscale at a lower "
-                   "internal resolution, and also at Match display and above, where the image used to reach the window "
-                   "unsharpened. Default: AMD's own strength. High: crisper ground and texture detail. Off: the image "
-                   "as rendered.");
+                   "Sharpens the final image (AMD FSR 1's contrast-adaptive sharpening). Default: AMD's own strength "
+                   "after scaling (below and above your display's resolution), none at Match display, where it makes "
+                   "character outlines look jagged. High / Low: that strength everywhere, Match display included. "
+                   "Off: the image as rendered.");
     }
 #endif
     static const char *aa[] = {"Off", "SMAA"};

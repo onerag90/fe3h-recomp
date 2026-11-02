@@ -134,7 +134,7 @@ that patch the same instruction (Exp x2 / x4 / x8, say) exclude each other: swit
 - **F1** (or Minus + Plus on a controller) opens the settings overlay. Internal resolution starts at 1x (1080p). On a
   fast GPU, "Match display" or higher gives a sharper image; on a laptop, a Steam Deck or an older GPU, 75% or Dynamic
   keeps battles much smoother (the battle lighting's cost grows with the pixel count). **Sharpening** (Default, High,
-  Low or Off) sets how crisp the final image is at any resolution.
+  Low or Off) sets how crisp the final image is; Default doesn't sharpen at Match display.
 - **Keyboard and mouse:** WASD moves, E / Q confirm / back, F / R are X / Y, Z / C are L / R, 1 / 3 are ZL / ZR,
   Tab / M are Plus / Minus, arrows the d-pad, I / J / K / L the camera. Left click is A, the wheel steps up / down through menus (Shift + wheel, or
   tilting the wheel, steps left / right). Hold the right mouse button to turn

@@ -4658,15 +4658,18 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, 
     if (ow > 16384) ow = 16384;
     if (oh > 16384) oh = 16384;
     // Three ways to the window: up (FSR 1 EASU, or the present's bilinear), the same size, or down (rendering above
-    // the window: an area shrink here). Sharpening (RCAS, Video > Sharpening) after any of them but a bilinear
-    // upscale. It used to run only after EASU, so Match display and 2x and above reached the window unsharpened -
+    // the window: an area shrink here). Sharpening (RCAS, Video > Sharpening) after an FSR upscale or the shrink, and
+    // at the same size with Low / High. It used to run only after EASU, so Match display and 2x and above reached the window unsharpened -
     // softer than emulators, which sharpen there too.
     bool up = ow > b->width + 1 || oh > b->height + 1;
     bool down = !up && (ow + 1 < b->width || oh + 1 < b->height);
     bool fsr = up && g_settings.upscaler == UPSCALE_FSR1;
     static const float stops[] = {-1.0f, 1.0f, 0.2f, 0.0f};  // (Off, Low, Default: AMD's 0.2 stops, High: the most)
     float st = g_settings.sharpness >= 0 && g_settings.sharpness <= 3 ? stops[g_settings.sharpness] : 0.2f;
-    bool sharpen = st >= 0 && (!up || fsr);
+    // (at the window's own size only when asked for: Default left it alone - sharpening a native image with SMAA
+    // alone made its hardest edges ~20% harsher than 1x's or 2x's, the character outlines visibly stepped)
+    bool same = !up && !down;
+    bool sharpen = st >= 0 && (fsr || down || (same && g_settings.sharpness != SHARP_DEFAULT));
     if (!smaa && !fsr && !down && !sharpen) return v;
     extern void vk_frame_suspend(void);
     extern void vk_frame_resume(void);
