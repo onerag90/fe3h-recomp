@@ -19,9 +19,27 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 
 #include "scf.h"
 #include "shader.h"
+
+#ifndef LOG  // (runtime/rt.h's; the translator is also built without the runtime)
+#define LOG(...) fprintf(stderr, __VA_ARGS__)
+#endif
+
+// Ctx.audit bits (maxwell_audit, LARECOMP_AUDIT): operations that could see the image the wrong way up
+enum {
+    AU_SHFL_FS = 1,      // SHFL in a fragment shader
+    AU_FSWZ_NONFS = 2,   // FSWZADD outside fragment shaders (a plain add)
+    AU_FSWZ_FLIPY = 4,   // FSWZADD in a fragment shader of a lower-left-origin (flip_y) draw: rows not swapped
+    AU_FSWZ_FS = 8,      // any FSWZADD in a fragment shader
+    AU_GATHER = 16,      // texture gather
+    AU_GATHER_OFF = 32,  // ... with an offset
+    AU_TXD = 64,         // TXD
+    AU_FRAGCOORD = 128,  // a fragment shader reads the fragment position
+    AU_YDIR = 256        // S2R SR_Y_DIRECTION (we answer -1, lower-left, whatever the window origin)
+};
 
 uint64_t maxwell_gmem_base, maxwell_gmem_size;
 bool maxwell_glsl_denorm_preserve;
@@ -30,6 +48,7 @@ bool maxwell_scf;
 uint64_t maxwell_scf_only[16];
 int maxwell_scf_nonly;
 bool maxwell_nan_scrub, maxwell_nan_find;
+bool maxwell_audit;  // (LARECOMP_AUDIT) log the shaders that use direction-sensitive operations (Ctx.audit)
 bool maxwell_quad_flip = true;  // (fragment FSWZADD: quad rows swapped, see there; LARECOMP_QUAD_FLIP=0 off)
 uint64_t maxwell_nan_only[16];
 int maxwell_nan_nonly;
@@ -78,6 +97,7 @@ typedef struct {
     uint32_t in_attr_mask, out_attr_mask;
     uint32_t vs_in_comp[32];
     bool uses_branches, uses_cal, uses_cc, uses_local, uses_shared, uses_vid, uses_iid, uses_frag_coord, uses_front_facing, uses_lane;
+    uint32_t audit;  // AU_* bits (maxwell_audit)
     bool uses_rscale;  // resolution-scale table (fragment/compute only)
     uint64_t buf_used;  // texture slots read as buffer textures (bfetch<slot>)
     uint32_t flat_mask;           // fragment inputs using constant (flat) interpolation
@@ -263,6 +283,7 @@ static void attr_load(Ctx *c, int dst, uint32_t addr, const char *idx) {
     } else if (c->stage == STAGE_FRAGMENT) {
         if (addr >= 0x70 && addr < 0x80) {
             c->uses_frag_coord = true;
+            if (c->glsl) c->audit |= AU_FRAGCOORD;
             int comp = (addr >> 2) & 3;
             if (comp == 0 && c->key && c->key->flip_x) {  // mirror mode's composite: x mirrored (rscale[65].x = width)
                 c->uses_rscale = true;
@@ -943,6 +964,7 @@ static void emit_txd(Ctx *c, uint64_t w, bool bindless) {
     int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8), g = (int)bits(w, 20, 8), tt = (int)bits(w, 28, 3);
     uint32_t mask = (uint32_t)bits(w, 31, 4), index = (uint32_t)bits(w, 36, 13);
     bool aoffi = bits(w, 35, 1);
+    if (c->glsl) c->audit |= AU_TXD;
     if (bindless) { fail(c, "bindless txd"); return; }
     if (bits(w, 50, 1)) { fail(c, "txd lod clamp"); return; }
     if (tt > 3) { fail(c, "txd target %d", tt); return; }
@@ -1534,7 +1556,7 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         int sr = (int)bits(w, 20, 8);
         bool w64 = c->glsl && c->stage == STAGE_COMPUTE && maxwell_glsl_warp64;  // (maxwell_glsl_warp64)
         switch (sr) {
-        case 0x12: set_reg(c, d, "0xbf800000u"); break;  // y_direction: -1 (lower-left)
+        case 0x12: if (c->glsl) c->audit |= AU_YDIR; set_reg(c, d, "0xbf800000u"); break;  // y_direction: -1 (lower-left)
         case 0x21: set_reg(c, d, "tid.x"); break;
         case 0x22: set_reg(c, d, "tid.y"); break;
         case 0x23: set_reg(c, d, "tid.z"); break;
@@ -1733,6 +1755,7 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
     } else if (OPM(0x50f8000000000000ull, 0xfff8000000000000ull)) {  // FSWZADD
         // per quad lane (laneid & 3), 2 bits of the swizzle pick: a+b, b-a, a-b, b
         uint32_t swz = (uint32_t)bits(w, 28, 8);
+        if (c->glsl) c->audit |= c->stage != STAGE_FRAGMENT ? AU_FSWZ_NONFS : AU_FSWZ_FS | (c->key && c->key->flip_y ? AU_FSWZ_FLIPY : 0);
         if (c->stage != STAGE_FRAGMENT) {
             sprintf(t, "as_type<uint>(%s + %s)", F(R(a)), F(R((int)bits(w, 20, 8))));
         } else {
@@ -1946,6 +1969,7 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         char bb[32];
         const char *bv = bits(w, 28, 1) ? (sprintf(bb, "%uu", (unsigned)bits(w, 20, 5)), bb) : R((int)bits(w, 20, 8));
         int pd = (int)bits(w, 48, 3);
+        if (c->glsl && c->stage == STAGE_FRAGMENT) c->audit |= AU_SHFL_FS;
         if (c->stage == STAGE_VERTEX) {
             set_reg(c, d, R(a));  // no SIMD-group functions in vertex functions: lane-local value
         } else if (c->glsl && c->stage == STAGE_COMPUTE && maxwell_glsl_warp64) {  // (within this lane's 32-lane half)
@@ -2596,6 +2620,30 @@ static uint64_t scf_hash_of(const uint8_t *blob, size_t max_size, int stage) {
     return h;
 }
 
+// (LARECOMP_AUDIT) one "[audit]" line per (stage, shader hash) for a finished translation that used direction-sensitive
+// operations. Translation may run on worker threads: the list of lines already given is under a lock.
+static void audit_report(Ctx *c, const uint8_t *blob, size_t max_size, int stage) {
+    if (!maxwell_audit || !c->audit || !c->glsl) return;
+    uint64_t h = c->info->scf_hash ? c->info->scf_hash : scf_hash_of(blob, max_size, stage);  // (info->scf_hash stays as it was)
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static struct { uint64_t hash; int stage; } seen[4096];
+    static int nseen;
+    bool fresh = true;
+    pthread_mutex_lock(&lock);
+    for (int i = 0; i < nseen; i++) if (seen[i].hash == h && seen[i].stage == stage) fresh = false;
+    if (fresh && nseen < 4096) { seen[nseen].hash = h; seen[nseen].stage = stage; nseen++; }
+    pthread_mutex_unlock(&lock);
+    if (!fresh) return;
+    static const char *const order[] = {"shfl", "fswz", "fswz-flipy", "gather", "gather-off", "txd", "fragcoord", "fswz-nonfs", "ydir"};
+    static const uint32_t bit[] = {AU_SHFL_FS, AU_FSWZ_FS, AU_FSWZ_FLIPY, AU_GATHER, AU_GATHER_OFF, AU_TXD, AU_FRAGCOORD, AU_FSWZ_NONFS, AU_YDIR};
+    char list[160] = "";
+    for (int k = 0; k < 9; k++)
+        if (c->audit & bit[k]) { strcat(list, " "); strcat(list, order[k]); }
+    const char *sn = stage == STAGE_COMPUTE ? "cs" : stage == STAGE_VERTEX ? "vs" : stage == STAGE_FRAGMENT ? "fs" :
+                     stage == STAGE_GEOMETRY ? "gs" : stage == STAGE_TESS_CTRL ? "tcs" : "tes";
+    LOG("[audit] %s %016llx:%s\n", sn, (unsigned long long)h, list);
+}
+
 // Translate the body as a structured program. False (with the reason in scf_note): nothing was emitted, the caller
 // goes on with the switch loop.
 static bool scf_translate(Ctx *c, const uint64_t *code, size_t end) {
@@ -2757,6 +2805,7 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
             free(st_loop);
             c->st_loop = NULL;
             if (c->fail) { free(c->body.buf); free(c); return info; }
+            audit_report(c, blob, max_size, stage);
             return glsl_finish(c, false, dbg);
         }
         free(c->body.buf);  // (nothing emitted, but keep the switch loop's body clean)
@@ -2783,7 +2832,10 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     free(st_loop);
     c->st_loop = NULL;
     if (c->fail) { free(c->body.buf); free(c); return info; }
-    if (c->glsl) return glsl_finish(c, any_branch, dbg);
+    if (c->glsl) {
+        audit_report(c, blob, max_size, stage);
+        return glsl_finish(c, any_branch, dbg);
+    }
 
     // ---------------------------------------------------------- MSL source
     Str s = {0};

@@ -118,6 +118,7 @@ extern int maxwell_scf_nonly;
 extern bool maxwell_nan_scrub;
 // fragment FSWZADD reads its swizzle with the quad's rows swapped (translate.c); LARECOMP_QUAD_FLIP=0 turns it off
 extern bool maxwell_quad_flip;
+extern bool maxwell_audit;  // (LARECOMP_AUDIT) log the shaders that use direction-sensitive operations
 extern bool maxwell_nan_find;  // (LARECOMP_NAN_SCRUB=find) and each scrubbing shader reports its hash (NANREP_BUFFER_INDEX)
 #define NANREP_BUFFER_INDEX 23  // (GLSL, Vulkan) uint w[2 + 2 * NANREP_SLOTS]: a hash table of the reporting shaders' hashes
 #define NANREP_SLOTS 61

@@ -200,6 +200,13 @@ static void create_device(void) {
             const char *qf = getenv("LARECOMP_QUAD_FLIP");
             if (qf && *qf && !atoi(qf)) { maxwell_quad_flip = false; LOG("[shader] quad rows as the game's (LARECOMP_QUAD_FLIP=0)\n"); }
         }
+        {   // (diagnostic) LARECOMP_AUDIT=1: list the shaders that use direction-sensitive operations (translate.c Ctx.audit)
+            const char *au = getenv("LARECOMP_AUDIT");
+            if (au && *au && atoi(au)) {
+                maxwell_audit = true;
+                LOG("[audit] on: direction-sensitive shader operations are listed (run with LARECOMP_VK_NO_XLAT_CACHE=1 so every shader is translated)\n");
+            }
+        }
         const char *ns = getenv("LARECOMP_NAN_SCRUB");  // (diagnostic) "1" / "all", or <hash>[,<hash>...]
         if (ns && *ns && strcmp(ns, "0")) {
             maxwell_nan_scrub = true;
