@@ -3449,10 +3449,12 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
     save_glsl(cp->si->msl, ss->code_addr, "cs");
     // Very large ones (battle shaders of ~9,000 instructions with subroutine calls, as a branch state machine): the
     // driver's compile of them never finished, and held every other build behind it - no new shader was ready for
-    // the rest of the session (the combat art cut-ins among them). Those aren't built (skipped as before they
-    // translated); LARECOMP_VK_BIG_CS=1 builds them anyway. Large ones on their own thread, the rest on the workers.
+    // the rest of the session (the combat art cut-ins among them). That was their jump-table form: as structured code
+    // (0.1.5) the largest seen, 17,905 instructions, built in under a quarter second on an RX 9070, so they're built
+    // now (some battle effects had been missing a layer). LARECOMP_VK_BIG_CS=0 skips them again. Large ones on their
+    // own thread, the rest on the workers.
     static int big = -1;
-    if (big < 0) big = getenv("LARECOMP_VK_BIG_CS") != NULL;
+    if (big < 0) { const char *e = getenv("LARECOMP_VK_BIG_CS"); big = !(e && *e && !atoi(e)); }
     if (cp->si->num_insts > 4000 && !big) {
         static int nlog;
         if (nlog++ < 20) LOG("[compute] %llx: %u instructions, too large to build: skipped\n", (unsigned long long)ss->code_addr,

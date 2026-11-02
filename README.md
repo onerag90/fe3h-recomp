@@ -60,8 +60,6 @@ The start screen shows your own picture if you put one in the game files folder 
 
 - The first time you see an area or a battle effect on a PC, its shaders are built while it plays: some pop-in or
   stutter, and once in a while an effect drawn incompletely (a cut-in as outlines). Only the first time.
-- A few very large battle-effect compute shaders (over 4,000 instructions) aren't built: GPU drivers took minutes on
-  them, if they finished at all. Some battle effects may be missing a layer. `LARECOMP_VK_BIG_CS=1` builds them anyway.
 - Above 1x internal resolution, a thin vertical line can show in dialogue boxes, where two pieces of the box meet. It's
   in the game's art: emulators show it too at higher resolutions.
 - Experience multiplier cheats can overflow the EXP bar on the results screen for some classes (archers); the game

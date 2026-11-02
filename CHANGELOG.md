@@ -10,6 +10,10 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
   always answered as if the image's origin were at the bottom, while FE3H draws from the top. The answer is now right
   and the swap is gone; the paths look the same. A scan of every shader in the monastery and two battles found no
   other shader using these operations. `LARECOMP_QUAD_FLIP` is gone; `LARECOMP_YDIR=0` gives the old answer (no paths).
+- **Battle effects: the very large compute shaders are built now** (some effects had been missing a layer). They were
+  skipped because GPU drivers took minutes on them, if they finished at all; as structured code (0.1.5) the largest,
+  almost 18,000 instructions, builds in under a quarter second. They're built on their own thread, so the first time an
+  effect appears it can still miss a layer for a moment. `LARECOMP_VK_BIG_CS=0` skips them again.
 
 ## 0.1.6 (2026-11-02)
 
