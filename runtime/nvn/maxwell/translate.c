@@ -49,6 +49,7 @@ uint64_t maxwell_scf_only[16];
 int maxwell_scf_nonly;
 bool maxwell_nan_scrub, maxwell_nan_find;
 bool maxwell_audit;  // (LARECOMP_AUDIT) log the shaders that use direction-sensitive operations (Ctx.audit)
+bool maxwell_ydir_fix;  // (test, LARECOMP_YDIR=1) SR_Y_DIRECTION from the window origin instead of the quad row swap
 bool maxwell_quad_flip = true;  // (fragment FSWZADD: quad rows swapped, see there; LARECOMP_QUAD_FLIP=0 off)
 uint64_t maxwell_nan_only[16];
 int maxwell_nan_nonly;
@@ -1556,7 +1557,10 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         int sr = (int)bits(w, 20, 8);
         bool w64 = c->glsl && c->stage == STAGE_COMPUTE && maxwell_glsl_warp64;  // (maxwell_glsl_warp64)
         switch (sr) {
-        case 0x12: if (c->glsl) c->audit |= AU_YDIR; set_reg(c, d, "0xbf800000u"); break;  // y_direction: -1 (lower-left)
+        case 0x12:  // y_direction: -1 for lower-left-origin draws; (LARECOMP_YDIR=1) +1 for upper-left ones (FE3H's)
+            if (c->glsl) c->audit |= AU_YDIR;
+            set_reg(c, d, maxwell_ydir_fix && !(c->key && c->key->flip_y) ? "0x3f800000u" : "0xbf800000u");
+            break;
         case 0x21: set_reg(c, d, "tid.x"); break;
         case 0x22: set_reg(c, d, "tid.y"); break;
         case 0x23: set_reg(c, d, "tid.z"); break;
