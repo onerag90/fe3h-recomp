@@ -13,7 +13,6 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 - **150% and 200% internal resolution:** supersampling relative to your display (on a 1440p screen, 150% renders at
   2160p), shrunk to the window. The smoothest edges at any screen size, for GPUs with headroom; Match display has only
   SMAA, which FE3H's thin character outlines get past.
-- **SMAA at its Ultra preset** (was High): finds more of those thin outlines, at Match display and below.
 
 ### Fixes
 - **Battle maps: dirt paths and other ground decals are back.** The game paints them over the terrain in a full-screen

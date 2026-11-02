@@ -260,8 +260,9 @@ static const char *builtin_src(const char *name, int *stage) {
                "  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
                "}\n";
     }
-    // SMAA 1x (third_party/smaa, runtime/nvn/smaa_data.c): the reference SMAA.hlsl in its GLSL mode, Ultra preset
-    // (half the edge threshold of High, longer and diagonal searches: more of FE3H's thin outlines found at Match display),
+    // SMAA 1x (third_party/smaa, runtime/nvn/smaa_data.c): the reference SMAA.hlsl in its GLSL mode, High preset
+    // (Ultra measured the same on FE3H's outlines at Match display: SMAA takes their harshest steps from ~195 to ~165,
+    // supersampling - 150% / 200% - to ~124),
     // with an entry point per pass. a = SMAA_RT_METRICS (1 / size, size). The vertex-stage offset helpers run per
     // pixel here. Luma edges (t0 = colour) -> blending weights (t0 = edges, t1 = area, t2 = search) -> neighbourhood
     // blending (t0 = colour, t1 = weights). Vulkan's texture origin is top-left, as SMAA expects (no flips).
@@ -277,7 +278,7 @@ static const char *builtin_src(const char *name, int *stage) {
                 "layout(push_constant) uniform P { vec4 a; vec4 b; } pc;\n"
                 "#define SMAA_RT_METRICS pc.a\n"
                 "#define SMAA_GLSL_4\n"
-                "#define SMAA_PRESET_ULTRA\n";
+                "#define SMAA_PRESET_HIGH\n";
             static const char *mains[3] = {
                 "layout(set = 0, binding = 0) uniform sampler2D t0;\n"
                 "layout(location = 0) out vec4 o;\n"
