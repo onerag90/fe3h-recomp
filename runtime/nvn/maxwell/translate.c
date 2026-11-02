@@ -29,6 +29,9 @@ bool maxwell_glsl_warp64;
 bool maxwell_scf;
 uint64_t maxwell_scf_only[16];
 int maxwell_scf_nonly;
+bool maxwell_nan_scrub;
+uint64_t maxwell_nan_only[16];
+int maxwell_nan_nonly;
 bool maxwell_stats_all;
 uint64_t maxwell_stats_only[16];
 int maxwell_stats_nonly;
@@ -2388,6 +2391,14 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
                 r++;
             }
         }
+        bool scrub = maxwell_nan_scrub && !dbg;
+        if (scrub && maxwell_nan_nonly) {
+            scrub = false;
+            for (int k = 0; k < maxwell_nan_nonly; k++) scrub |= maxwell_nan_only[k] == info->scf_hash;
+        }
+        for (int rt = 0; scrub && rt < 8; rt++)  // (float targets: exponent all ones -> 0)
+            if (((c->omap_target >> (rt * 4)) & 0xF) && !(key && key->rt_kind[rt]))
+                sp(&s, "  c%d = mix(c%d, vec4(0.0f), equal(floatBitsToUint(c%d) & 0x7F800000u, uvec4(0x7F800000u)));\n", rt, rt, rt);
         if (tint)
             sp(&s, "  if (ltint[0].w > 0.0f) { vec3 g = c0.rgb; float l = dot(g, vec3(0.299f, 0.587f, 0.114f));\n"
                    "    c0.rgb = mix(g, ltint[0].rgb * pow(l, ltint[1].w) + ltint[1].rgb * l, ltint[0].w); }\n");
@@ -2714,6 +2725,8 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
             free(diff);
         }
     }
+    if (maxwell_nan_scrub && c->glsl && stage == STAGE_FRAGMENT && !info->scf_hash)  // (its hash, for the list)
+        info->scf_hash = scf_hash_of(blob, max_size, stage);
     if (maxwell_scf && c->glsl && any_branch && !dbg) {  // structured control flow (scf.h)
         info->scf_hash = scf_hash_of(blob, max_size, stage);
         bool want = maxwell_scf_nonly == 0;

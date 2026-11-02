@@ -196,6 +196,16 @@ static void create_device(void) {
             maxwell_scf_only[maxwell_scf_nonly++] = strtoull(q, (char **)&q, 16);
             while (*q == ',' || *q == ' ') q++;
         }
+        const char *ns = getenv("LARECOMP_NAN_SCRUB");  // (diagnostic) "1" / "all", or <hash>[,<hash>...]
+        if (ns && *ns && strcmp(ns, "0")) {
+            maxwell_nan_scrub = true;
+            if (strcmp(ns, "1") && strcmp(ns, "all"))
+                for (const char *q = ns; *q && maxwell_nan_nonly < 16;) {
+                    maxwell_nan_only[maxwell_nan_nonly++] = strtoull(q, (char **)&q, 16);
+                    while (*q == ',' || *q == ' ') q++;
+                }
+            LOG("[nan] fragment shaders write 0 for NaN / infinity: %s\n", maxwell_nan_nonly ? "listed shaders" : "every shader");
+        }
         const char *stats = getenv("LARECOMP_SHADER_STATS");  // (maxwell/shader.h): "all" or <hash>[,<hash>...]
         if (stats && !strcmp(stats, "all")) maxwell_stats_all = true;
         for (const char *q = maxwell_stats_all ? NULL : stats; q && *q && maxwell_stats_nonly < 16;) {

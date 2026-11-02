@@ -113,6 +113,11 @@ extern bool maxwell_glsl_warp64;
 extern bool maxwell_scf;
 extern uint64_t maxwell_scf_only[16];
 extern int maxwell_scf_nonly;
+// (diagnostic, LARECOMP_NAN_SCRUB) fragment shaders write 0 instead of NaN / infinity to float render targets:
+// all of them (maxwell_nan_scrub, no list) or those whose hash is listed
+extern bool maxwell_nan_scrub;
+extern uint64_t maxwell_nan_only[16];
+extern int maxwell_nan_nonly;
 // (GLSL) LARECOMP_SHADER_STATS=all|<hash>[,...]: count what those shaders' translated code does (ShaderInfo::stats)
 extern bool maxwell_stats_all;
 extern uint64_t maxwell_stats_only[16];
