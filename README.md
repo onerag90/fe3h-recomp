@@ -64,8 +64,6 @@ The start screen shows your own picture if you put one in the game files folder 
   them, if they finished at all. Some battle effects may be missing a layer. `LARECOMP_VK_BIG_CS=1` builds them anyway.
 - One texture format (BC3, written by a compute shader) can't be written to on PC GPUs; the log mentions it. No
   visible effect found so far.
-- NVIDIA GPUs: black squares can appear over characters, and a hard shadow line across walls and floors in the
-  monastery. Under investigation.
 - Experience multiplier cheats can overflow the EXP bar on the results screen for some classes (archers); the game
   itself is fine.
 

@@ -4,6 +4,11 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
 ## Unreleased
 
+## 0.1.5 (2026-11-02)
+
+Update by unzipping over your existing folder: no new game code setup needed. Shaders are translated again once after
+updating, so expect some pop-in the first time you see each area.
+
 ### Speed
 - **Structured shader code is on by default.** Shaders are translated as normal if / loop code instead of one jump
   table, which keeps their branch stack out of slow memory: the battle lighting pass took about 1.8 ms instead of
@@ -17,6 +22,15 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
   half-precision numbers; far from the shadow map they overflowed to infinity on NVIDIA (AMD stops at the largest
   half value), which put everything past a certain plane in shadow. Overflowing halves now stop at the largest value
   on every GPU.
+
+### Known issues
+- **Some battle effects may be missing a layer:** a few very large compute shaders are still skipped.
+
+### For testers
+- `LARECOMP_NAN_SCRUB=find` cleans NaN / infinity in every fragment shader and names the shaders that produced them
+  in the log (`[nan] fs <hash> ...`); `LARECOMP_NAN_SCRUB=1` cleans everywhere, `=<hash>[,<hash>...]` only the listed
+  shaders, `=0` turns cleaning off.
+- `LARECOMP_SCF_ONLY=<hash>[,<hash>...]` limits structured code to the listed shaders; `LARECOMP_SCF=0` turns it off.
 
 ## 0.1.4 (2026-11-01)
 
