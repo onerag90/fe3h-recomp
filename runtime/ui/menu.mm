@@ -202,6 +202,11 @@ bool menu_handle_event(const SDL_Event *e) {
         return true;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP: {
         bool down = e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        {   // (diagnostic) LARECOMP_LOG_PAD=1: each controller button press / release as SDL reports it
+            static int lp = -1;
+            if (lp < 0) lp = getenv("LARECOMP_LOG_PAD") != NULL;
+            if (lp) LOG("[pad] %s %s\n", SDL_GetGamepadStringForButton((SDL_GamepadButton)e->gbutton.button), down ? "down" : "up");
+        }
         if (e->gbutton.button == SDL_GAMEPAD_BUTTON_BACK) back_down = down;
         if (e->gbutton.button == SDL_GAMEPAD_BUTTON_START) start_down = down;
         // Back + Start: not while L or R is held - the game's soft reset is L + R + Start + Back, and the menu taking the
@@ -213,7 +218,10 @@ bool menu_handle_event(const SDL_Event *e) {
                        SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)))
                 combo = false;
         }
-        if (down && !typing && (combo || e->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE)) {
+        // A Guide press while Back and Start are held is the controller's own chord, not the Guide button: several pads
+        // (8BitDo ones among them) send Guide for Back + Start, which opened the menu even with the combo off.
+        bool guide = e->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE && !(back_down && start_down);
+        if (down && !typing && (combo || guide)) {
             set_open(!g_open.load());
             return true;
         }
