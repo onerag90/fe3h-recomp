@@ -1475,7 +1475,7 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     // (and the translator's settings: denormals, the guest heap's place)
     uint64_t scf = maxwell_scf ? 1 : 0;  // (structured control flow: on, and which shaders)
     for (int i = 0; i < maxwell_scf_nonly; i++) scf = (scf ^ maxwell_scf_only[i]) * 0x100000001B3ull;
-    if (maxwell_nan_scrub) scf = (scf ^ 0x4E414Eull) * 0x100000001B3ull;  // (LARECOMP_NAN_SCRUB: and which shaders)
+    if (maxwell_nan_scrub) scf = (scf ^ (maxwell_nan_find ? 0x46494E44ull : 0x4E414Eull)) * 0x100000001B3ull;  // (LARECOMP_NAN_SCRUB: and which shaders)
     for (int i = 0; i < maxwell_nan_nonly; i++) scf = (scf ^ maxwell_nan_only[i]) * 0x100000001B3ull;
     uint64_t stats = maxwell_stats_all ? 1 : 0;  // (LARECOMP_SHADER_STATS: all, and which shaders)
     for (int i = 0; i < maxwell_stats_nonly; i++) stats = (stats ^ maxwell_stats_only[i]) * 0x100000001B3ull;
@@ -2717,6 +2717,41 @@ static void gfast_finish(VkCommandBuffer cb) {
     gfast_n = 0;
 }
 
+// ---- LARECOMP_NAN_SCRUB=find: which fragment shaders wrote NaN / infinity (translate.c: each writes its hash into its
+// slot of this host-visible table); vk_nan_report, every stats interval, logs the hashes not logged before and clears it.
+static VkBuffer nan_buf;
+static VmaAllocation nan_mem;
+static volatile uint32_t *nan_ptr;
+VkDescriptorBufferInfo vk_nan_info(void) {
+    uint64_t size = (2 + 2 * NANREP_SLOTS) * 4;
+    if (!nan_buf) {
+        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
+        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+                                      .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT,
+                                      .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT};
+        VmaAllocationInfo info;
+        VK_CHECK(vmaCreateBuffer(g_vk.vma, &bi, &ai, &nan_buf, &nan_mem, &info));
+        nan_ptr = info.pMappedData;
+        memset((void *)nan_ptr, 0, size);
+    }
+    return (VkDescriptorBufferInfo){nan_buf, 0, size};
+}
+void vk_nan_report(void) {
+    if (!nan_ptr) return;
+    static uint64_t seen[256];
+    static int nseen;
+    for (int i = 0; i < NANREP_SLOTS; i++) {
+        uint64_t h = nan_ptr[2 + 2 * i] | (uint64_t)nan_ptr[3 + 2 * i] << 32;
+        if (!h) continue;
+        nan_ptr[2 + 2 * i] = nan_ptr[3 + 2 * i] = 0;
+        bool old = false;
+        for (int k = 0; k < nseen; k++) old |= seen[k] == h;
+        if (old) continue;
+        if (nseen < 256) seen[nseen++] = h;
+        LOG("[nan] fs %016llx wrote NaN / infinity (scrubbed)\n", (unsigned long long)h);
+    }
+}
+
 // ---- vertex / index cache
 // Reading vertex / index data in place from the imported heap crosses PCIe for every vertex fetched on a discrete GPU
 // (outdoors at 3x internal resolution on an RTX 3080 Ti: ~0.7-1.9 ms of GPU a frame; more on PCIe 3.0), and copying it
@@ -3127,7 +3162,8 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
             bi[n] = cbuf_info(stage, si, (int)b->binding, gx, gy, gz);
             w[n].pBufferInfo = &bi[n];
         } else if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
-            bi[n] = b->binding == GFAST_BUFFER_INDEX ? gfast_info() : gmem_info();
+            extern VkDescriptorBufferInfo vk_nan_info(void);
+            bi[n] = b->binding == GFAST_BUFFER_INDEX ? gfast_info() : b->binding == NANREP_BUFFER_INDEX ? vk_nan_info() : gmem_info();
             w[n].pBufferInfo = &bi[n];
         } else {
             continue;  // rscale / tint: written below, once the textures (and their scales) are known

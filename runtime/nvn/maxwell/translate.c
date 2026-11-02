@@ -29,7 +29,7 @@ bool maxwell_glsl_warp64;
 bool maxwell_scf;
 uint64_t maxwell_scf_only[16];
 int maxwell_scf_nonly;
-bool maxwell_nan_scrub;
+bool maxwell_nan_scrub, maxwell_nan_find;
 uint64_t maxwell_nan_only[16];
 int maxwell_nan_nonly;
 bool maxwell_stats_all;
@@ -2267,6 +2267,8 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         if (!n) n = 1;
         sp(&s, "layout(std140, set = %d, binding = %d) uniform CB%d { uvec4 cb%d[%u]; };\n", set, i, i, i, n);
     }
+    if (maxwell_nan_find && maxwell_nan_scrub && stage == STAGE_FRAGMENT && !dbg)  // (vk_nan_report)
+        sp(&s, "layout(std430, set = %d, binding = %d) buffer NanRep { uint w[]; } nanrep_;\n", set, NANREP_BUFFER_INDEX);
     if (info->uses_gmem)
         sp(&s, "layout(std430, set = %d, binding = %d) %sbuffer GMem { uint w[]; } gmem_;\n", set, GMEM_BUFFER_INDEX,
            c->uses_gmem_store ? "" : "readonly ");
@@ -2397,8 +2399,13 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
             for (int k = 0; k < maxwell_nan_nonly; k++) scrub |= maxwell_nan_only[k] == info->scf_hash;
         }
         for (int rt = 0; scrub && rt < 8; rt++)  // (float targets: exponent all ones -> 0)
-            if (((c->omap_target >> (rt * 4)) & 0xF) && !(key && key->rt_kind[rt]))
-                sp(&s, "  c%d = mix(c%d, vec4(0.0f), equal(floatBitsToUint(c%d) & 0x7F800000u, uvec4(0x7F800000u)));\n", rt, rt, rt);
+            if (((c->omap_target >> (rt * 4)) & 0xF) && !(key && key->rt_kind[rt])) {
+                sp(&s, "  { bvec4 nb_ = equal(floatBitsToUint(c%d) & 0x7F800000u, uvec4(0x7F800000u));\n", rt);
+                if (maxwell_nan_find)  // (this shader's hash into its slot: exec.c vk_nan_report)
+                    sp(&s, "    if (any(nb_)) { uint s_ = 2u + %uu * 2u; nanrep_.w[s_] = 0x%08xu; nanrep_.w[s_ + 1u] = 0x%08xu; }\n",
+                       (unsigned)(info->scf_hash % NANREP_SLOTS), (uint32_t)info->scf_hash, (uint32_t)(info->scf_hash >> 32));
+                sp(&s, "    c%d = mix(c%d, vec4(0.0f), nb_); }\n", rt, rt);
+            }
         if (tint)
             sp(&s, "  if (ltint[0].w > 0.0f) { vec3 g = c0.rgb; float l = dot(g, vec3(0.299f, 0.587f, 0.114f));\n"
                    "    c0.rgb = mix(g, ltint[0].rgb * pow(l, ltint[1].w) + ltint[1].rgb * l, ltint[0].w); }\n");

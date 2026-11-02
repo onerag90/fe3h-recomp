@@ -116,6 +116,9 @@ extern int maxwell_scf_nonly;
 // (diagnostic, LARECOMP_NAN_SCRUB) fragment shaders write 0 instead of NaN / infinity to float render targets:
 // all of them (maxwell_nan_scrub, no list) or those whose hash is listed
 extern bool maxwell_nan_scrub;
+extern bool maxwell_nan_find;  // (LARECOMP_NAN_SCRUB=find) and each scrubbing shader reports its hash (NANREP_BUFFER_INDEX)
+#define NANREP_BUFFER_INDEX 23  // (GLSL, Vulkan) uint w[2 + 2 * NANREP_SLOTS]: a hash table of the reporting shaders' hashes
+#define NANREP_SLOTS 61
 extern uint64_t maxwell_nan_only[16];
 extern int maxwell_nan_nonly;
 // (GLSL) LARECOMP_SHADER_STATS=all|<hash>[,...]: count what those shaders' translated code does (ShaderInfo::stats)

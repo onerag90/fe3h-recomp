@@ -199,12 +199,15 @@ static void create_device(void) {
         const char *ns = getenv("LARECOMP_NAN_SCRUB");  // (diagnostic) "1" / "all", or <hash>[,<hash>...]
         if (ns && *ns && strcmp(ns, "0")) {
             maxwell_nan_scrub = true;
-            if (strcmp(ns, "1") && strcmp(ns, "all"))
+            if (strcmp(ns, "1") && strcmp(ns, "all") && strcmp(ns, "find"))
                 for (const char *q = ns; *q && maxwell_nan_nonly < 16;) {
                     maxwell_nan_only[maxwell_nan_nonly++] = strtoull(q, (char **)&q, 16);
                     while (*q == ',' || *q == ' ') q++;
                 }
-            LOG("[nan] fragment shaders write 0 for NaN / infinity: %s\n", maxwell_nan_nonly ? "listed shaders" : "every shader");
+            maxwell_nan_find = !strcmp(ns, "find");  // (every shader, and each reports: exec.c vk_nan_report)
+            if (maxwell_nan_find) maxwell_nan_nonly = 0;
+            LOG("[nan] fragment shaders write 0 for NaN / infinity: %s%s\n", maxwell_nan_nonly ? "listed shaders" : "every shader",
+                maxwell_nan_find ? ", and name themselves when they do" : "");
         }
         const char *stats = getenv("LARECOMP_SHADER_STATS");  // (maxwell/shader.h): "all" or <hash>[,<hash>...]
         if (stats && !strcmp(stats, "all")) maxwell_stats_all = true;
@@ -685,6 +688,8 @@ static void backend_present_locked(NvnTexture *t) {
     prev_present = now;
     if (now - last_fps_time >= fps_iv) {
         extern const char *game_level_name(void);
+        extern void vk_nan_report(void);
+        vk_nan_report();
         if (last_fps_time > 0)
             LOG("[vk] t=%.1f frame %llu %.1f fps max %.0fms level %s (%s)\n", now, (unsigned long long)total_frames,
                 frames / (now - last_fps_time), max_gap * 1000.0, game_level_name(), renderer_stats());
