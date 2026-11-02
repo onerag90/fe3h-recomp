@@ -4,6 +4,12 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
 ## Unreleased
 
+### Fixes
+- **Battle maps: dirt paths and other ground decals are back.** The game paints them over the terrain in a full-screen
+  pass that works out which way the ground faces from neighbouring pixels, and skips decals on surfaces facing away. Our
+  shaders read those neighbours with the rows the wrong way up, so the ground seemed to face down and every decal was
+  skipped (paths missing, terrain flatter than on hardware). `LARECOMP_QUAD_FLIP=0` goes back to the old behaviour.
+
 ## 0.1.5 (2026-11-02)
 
 Update by unzipping over your existing folder: no new game code setup needed. Shaders are translated again once after

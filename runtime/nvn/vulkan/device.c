@@ -196,6 +196,10 @@ static void create_device(void) {
             maxwell_scf_only[maxwell_scf_nonly++] = strtoull(q, (char **)&q, 16);
             while (*q == ',' || *q == ' ') q++;
         }
+        {   // (test) LARECOMP_QUAD_FLIP=0: fragment derivatives from quad swizzles as before (translate.c FSWZADD)
+            const char *qf = getenv("LARECOMP_QUAD_FLIP");
+            if (qf && *qf && !atoi(qf)) { maxwell_quad_flip = false; LOG("[shader] quad rows as the game's (LARECOMP_QUAD_FLIP=0)\n"); }
+        }
         const char *ns = getenv("LARECOMP_NAN_SCRUB");  // (diagnostic) "1" / "all", or <hash>[,<hash>...]
         if (ns && *ns && strcmp(ns, "0")) {
             maxwell_nan_scrub = true;

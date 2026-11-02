@@ -116,6 +116,8 @@ extern int maxwell_scf_nonly;
 // (diagnostic, LARECOMP_NAN_SCRUB) fragment shaders write 0 instead of NaN / infinity to float render targets:
 // all of them (maxwell_nan_scrub, no list) or those whose hash is listed
 extern bool maxwell_nan_scrub;
+// fragment FSWZADD reads its swizzle with the quad's rows swapped (translate.c); LARECOMP_QUAD_FLIP=0 turns it off
+extern bool maxwell_quad_flip;
 extern bool maxwell_nan_find;  // (LARECOMP_NAN_SCRUB=find) and each scrubbing shader reports its hash (NANREP_BUFFER_INDEX)
 #define NANREP_BUFFER_INDEX 23  // (GLSL, Vulkan) uint w[2 + 2 * NANREP_SLOTS]: a hash table of the reporting shaders' hashes
 #define NANREP_SLOTS 61

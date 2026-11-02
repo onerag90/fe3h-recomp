@@ -62,8 +62,6 @@ The start screen shows your own picture if you put one in the game files folder 
   stutter, and once in a while an effect drawn incompletely (a cut-in as outlines). Only the first time.
 - A few very large battle-effect compute shaders (over 4,000 instructions) aren't built: GPU drivers took minutes on
   them, if they finished at all. Some battle effects may be missing a layer. `LARECOMP_VK_BIG_CS=1` builds them anyway.
-- One texture format (BC3, written by a compute shader) can't be written to on PC GPUs; the log mentions it. No
-  visible effect found so far.
 - Experience multiplier cheats can overflow the EXP bar on the results screen for some classes (archers); the game
   itself is fine.
 
