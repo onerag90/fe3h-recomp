@@ -4,6 +4,11 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
 ## Unreleased
 
+## 0.1.6 (2026-11-02)
+
+Update by unzipping over your existing folder: no new game code setup needed. Shaders are translated again once after
+updating, so expect some pop-in the first time you see each area.
+
 ### Image quality
 - **Sharpening on every resolution, and a setting for it (Video > Sharpening: Off / Low / Default / High).** AMD FSR 1's
   sharpening used to run only after upscaling a lower internal resolution, so Match display, 2x and above reached the
@@ -19,6 +24,9 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
   pass that works out which way the ground faces from neighbouring pixels, and skips decals on surfaces facing away. Our
   shaders read those neighbours with the rows the wrong way up, so the ground seemed to face down and every decal was
   skipped (paths missing, terrain flatter than on hardware). `LARECOMP_QUAD_FLIP=0` goes back to the old behaviour.
+
+### For testers
+- `LARECOMP_QUAD_FLIP=0` goes back to the old quad swizzles (the ground decals disappear again).
 
 ## 0.1.5 (2026-11-02)
 
