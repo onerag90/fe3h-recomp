@@ -452,19 +452,22 @@ static void tab_display(void) {
     // display order -> RES_* (the ini / enum order predates the menu order)
     // (up to 4x: 7680 x 4320, 8K - more only ran out of GPU memory, and sat next to 75% in the list)
     // (Match display in the middle: left from it 75% / 50% / 25%, right Dynamic then 1x-4x; user 2026-10-11)
-    static const char *res[] = {"25%", "50%", "75%", "Match display", "Dynamic", "1x", "2x", "3x", "4x"};
-    static const int res_mode[] = {RES_Q25, RES_Q50, RES_Q75, RES_MATCH, RES_DYNAMIC, 1, 2, 3, 4};
-    enum { RES_MATCH_AT = 3, RES_DEFAULT_AT = 5 /* 1x (settings.c) */ };
+    // (150% / 200% of the display right of Match display: supersampling without working out Nx for the screen)
+    static const char *res[] = {"25%", "50%", "75%", "Match display", "150%", "200%", "Dynamic", "1x", "2x", "3x", "4x"};
+    static const int res_mode[] = {RES_Q25, RES_Q50, RES_Q75, RES_MATCH, RES_S150, RES_S200, RES_DYNAMIC, 1, 2, 3, 4};
+    enum { RES_MATCH_AT = 3, RES_DEFAULT_AT = 7 /* 1x (settings.c) */ };
     enum { NRES = sizeof res_mode / sizeof res_mode[0] };
     {
         int ri = RES_MATCH_AT;
         for (int i = 0; i < NRES; i++) if (res_mode[i] == g_settings.res_mode) ri = i;
         float sx, sy;
         renderer_get_scale(&sx, &sy);
-        char d[400];
+        char d[600];
         int n = snprintf(d, sizeof d, "How sharp the image is. Match display: your screen's own resolution. Dynamic: "
                                       "as sharp as your GPU keeps at full speed. 1x-4x: the Switch's 1080p times that. "
-                                      "75%% / 50%% / 25%%: a share of the display, for slower machines.\n\nRendering at "
+                                      "75%% / 50%% / 25%%: a share of the display, for slower machines. 150%% / 200%%: "
+                                      "above your display, then shrunk to it - the smoothest edges, for fast GPUs."
+                                      "\n\nRendering at "
                                       "%.0f x %.0f.", 1920.0 * sx, 1080.0 * sy);
         if (g_settings.res_mode == RES_DYNAMIC)
             snprintf(d + n, sizeof d - n, " Dynamic: %.0f%% of the display right now.", output_scale_dynamic_factor() * 100);
@@ -482,8 +485,9 @@ static void tab_display(void) {
 #endif
         int ui = g_settings.upscaler == UPSCALE_BILINEAR ? 0 : 1;
         char udm[512];
-        if (g_settings.res_mode == RES_MATCH) {  // (renders at the window's size: nothing to scale up)
-            snprintf(udm, sizeof udm, "%s\n\nNot used at Match display: the game already renders at your display's resolution.", ud);
+        if (g_settings.res_mode == RES_MATCH || g_settings.res_mode == RES_S150 || g_settings.res_mode == RES_S200) {
+            // (renders at or above the window's size: nothing to scale up)
+            snprintf(udm, sizeof udm, "%s\n\nNot used at Match display, 150%% or 200%%: the game renders at or above your display's resolution.", ud);
             ud = udm;
             opt_disable_next();
         }
