@@ -4,6 +4,12 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
 ## Unreleased
 
+### Controls
+- **The soft reset (L + R + Start + Back) no longer opens the menu.** Back + Start opened this project's menu, so the
+  game's soft reset kept getting caught by it. The combo now leaves the menu alone while L or R is held, and a new
+  toggle (Controls > Controller > Back + Start opens this menu) turns it off entirely; F1, Esc and the controller's
+  Home / Guide button still open the menu.
+
 ### Fixes
 - **The battle map paths' fix, done the way the hardware does it.** 0.1.6 brought the dirt paths back by swapping the
   rows of the 2x2 pixel groups shaders compare. The actual mistake was elsewhere: shaders can ask which way is up, and we

@@ -37,6 +37,7 @@ Settings g_settings = {
     .mouse_sens = 1.0f,
     .movie_audio = true,
     .show_fps = false,
+    .pad_menu_combo = true,
     .inv_keys = true,
     .tracker = true,
     .chaos_letters = CHAOS_LETTERS_MAP,
@@ -145,6 +146,7 @@ void settings_load(void) {
             g_settings.mouse_sens = v >= 0.25f && v <= 4.0f ? v : 1.0f;
         }
         else if (!strcmp(key, "mouse_invert")) g_settings.mouse_invert = atoi(val) != 0;
+        else if (!strcmp(key, "pad_menu_combo")) g_settings.pad_menu_combo = atoi(val) != 0;
         else if (!strcmp(key, "move_360")) g_settings.move_360 = atoi(val) != 0;
         else if (!strcmp(key, "blur_removal")) g_settings.blur_removal = atoi(val) != 0;
         else if (!strcmp(key, "hide_hero_icon")) g_settings.hide_hero_icon = atoi(val) != 0;
@@ -218,6 +220,7 @@ void settings_save(void) {
     static const char *const mcams[] = {"off", "hold", "always"};
     fprintf(f, "mouse_camera = %s\nmouse_sensitivity = %.2f\nmouse_invert = %d\n", mcams[g_settings.mouse_cam % 3],
             g_settings.mouse_sens, g_settings.mouse_invert);
+    fprintf(f, "pad_menu_combo = %d\n", g_settings.pad_menu_combo);
     fprintf(f, "move_360 = %d\nblur_removal = %d\nhide_hero_icon = %d\n", g_settings.move_360, g_settings.blur_removal,
             g_settings.hide_hero_icon);
     static const char *const prompts[] = {"auto", "nintendo", "xbox", "playstation"};

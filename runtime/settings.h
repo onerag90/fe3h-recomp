@@ -46,6 +46,7 @@ typedef struct {
                          // held, or always (cursor hidden; left / right click = A / B)
     float mouse_sens;    // mouse camera speed, 1 = default
     bool mouse_invert;   // mouse camera: up and down swapped
+    bool pad_menu_combo; // the controller's Back + Start opens the menu (Controls tab); Home / Guide always does
     bool move_360;       // analog movement in any direction (the game snaps the stick to 8): runtime/hle/qol.c
     bool blur_removal;   // no tilt-shift blur at the top / bottom of the screen
     bool hide_hero_icon; // no Hero Mode icon on the HUD

@@ -204,7 +204,16 @@ bool menu_handle_event(const SDL_Event *e) {
         bool down = e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
         if (e->gbutton.button == SDL_GAMEPAD_BUTTON_BACK) back_down = down;
         if (e->gbutton.button == SDL_GAMEPAD_BUTTON_START) start_down = down;
-        if (down && !typing && ((back_down && start_down) || e->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE)) {
+        // Back + Start: not while L or R is held - the game's soft reset is L + R + Start + Back, and the menu taking the
+        // combo made it hard to do - and not at all when it's turned off (Controls > Back + Start opens the menu)
+        bool combo = back_down && start_down && g_settings.pad_menu_combo;
+        if (combo) {
+            SDL_Gamepad *gp = SDL_GetGamepadFromID(e->gbutton.which);
+            if (gp && (SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ||
+                       SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)))
+                combo = false;
+        }
+        if (down && !typing && (combo || e->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE)) {
             set_open(!g_open.load());
             return true;
         }
@@ -623,7 +632,7 @@ static void tab_game(void) {
 static void tab_about(void) {
     // (option rows fill the height they're given: the mouse rows get just theirs, the key list follows below)
     float fs = ImGui::GetFontSize(), sc = fs / 34;
-    ImGui::BeginChild("##mousebox", ImVec2(0, fs * 7.2f + 30 * sc), ImGuiChildFlags_None,
+    ImGui::BeginChild("##mousebox", ImVec2(0, fs * 10.6f + 44 * sc), ImGuiChildFlags_None,
                       ImGuiWindowFlags_NavFlattened | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     opt_begin("##mouse", sc);
     opt_section("Mouse");
@@ -634,6 +643,12 @@ static void tab_about(void) {
                "(confirm) and the wheel steps up / down through lists (with Shift, or tilted: left / right), unless this is Off. The menu (F1 / Esc) gets the cursor back.");
     opt_slider("Mouse sensitivity", &g_settings.mouse_sens, 0.25f, 4.0f, 0.25f, 1.0f, "%gx", "How fast the mouse turns the camera.");
     opt_toggle("Invert mouse up / down", &g_settings.mouse_invert, false, "Moving the mouse up tilts the camera the other way.");
+    opt_section("Controller");
+    opt_toggle("Back + Start opens this menu", &g_settings.pad_menu_combo, true,
+               "Holding the controller's Back and Start (Minus and Plus) together opens and closes this menu. It never "
+               "does while L or R is held, so the game's soft reset (L + R + Start + Back) works either way. Off: only "
+               "F1, Esc or the controller's Home / Xbox / PlayStation button open the menu (on a Steam Deck, keep this "
+               "on, or use a keyboard key: its Steam button belongs to Steam).");
     opt_end();
     ImGui::EndChild();
     header("Controls");
@@ -641,6 +656,7 @@ static void tab_about(void) {
     ImGui::Spacing();
     header("Menu");
     ImGui::TextUnformatted("Open / close this menu:  F1, Esc, the controller's Home / Xbox / PlayStation button, or Back + Start");
+    ImGui::TextUnformatted("(Back + Start: not while L / R are held - the game's soft reset - or when turned off above)");
     ImGui::TextUnformatted("Switch tabs:  L / R  (Q / E)        Back:  B  (Esc)");
     ImGui::TextUnformatted("Fullscreen:  F11 / Alt+Enter");
 }
