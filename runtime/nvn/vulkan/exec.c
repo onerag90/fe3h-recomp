@@ -3669,7 +3669,7 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
     static int big = -1;
     if (big < 0) {
         const char *e = getenv("LARECOMP_VK_BIG_CS");
-        big = e && *e ? atoi(e) != 0 : !strstr(g_vk.props.deviceName, "RADV");
+        big = e && *e ? atoi(e) != 0 : !g_vk.radv;
         if (!big) LOG("[compute] very large compute shaders (over 4000 instructions) are skipped%s\n",
                       e && *e ? " (LARECOMP_VK_BIG_CS=0)" : " on this driver (LARECOMP_VK_BIG_CS=1 builds them)");
     }

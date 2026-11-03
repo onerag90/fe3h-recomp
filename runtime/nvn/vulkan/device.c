@@ -78,7 +78,7 @@ static bool gmem_lazy_wanted(bool bda) {
     bool want;
     if (e && *e) want = atoi(e) != 0;
     else if (g_vk.props.vendorID != 0x1002) want = false;
-    else if (strstr(g_vk.props.deviceName, "RADV")) want = true;
+    else if (g_vk.radv) want = true;
 #ifdef _WIN32
     else want = g_vk.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
 #else
@@ -185,6 +185,14 @@ static void create_device(void) {
                                                  .pNext = dbc_ext ? &dbc_have : NULL};
     VkPhysicalDeviceFeatures2 have = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12_have};
     vkGetPhysicalDeviceFeatures2(g_vk.phys, &have);
+    {   // which driver: Mesa's RADV is told by its driver ID (a Steam Deck under one Proton reported "AMD VANGOGH",
+        // under another "AMD Custom GPU 0932 (RADV VANGOGH)")
+        VkPhysicalDeviceDriverProperties dp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+        VkPhysicalDeviceProperties2 pp2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &dp};
+        vkGetPhysicalDeviceProperties2(g_vk.phys, &pp2);
+        g_vk.radv = dp.driverID == VK_DRIVER_ID_MESA_RADV || strstr(g_vk.props.deviceName, "RADV");
+        LOG("[vk] driver: %s %s%s\n", dp.driverName, dp.driverInfo, g_vk.radv ? " (RADV)" : "");
+    }
     g_vk.gmem_lazy = gmem_lazy_wanted(f12_have.bufferDeviceAddress);
     // Depth bias in 24-bit units on float depth (DEPTH24 formats stand in as D32 on AMD): the constant term of a float
     // depth format scales with the depth's exponent, far smaller than 2^-24 - Three Houses' outlines, pushed back by

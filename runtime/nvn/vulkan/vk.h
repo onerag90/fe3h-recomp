@@ -35,6 +35,7 @@ typedef struct {
     VkSemaphore timeline;      // value = last completed submission number
     VkCommandPool pool;        // render thread only
     bool custom_border, divisor, host_import;
+    bool radv;       // Mesa's AMD driver (driver ID; Proton passes it through, and its device name may lack "RADV")
     bool gmem_lazy;  // the guest heap imported in chunks as the game uses them (exec.c gc_*; device.c gmem_lazy_wanted)
     // VK_EXT_depth_bias_control: depth bias in 24-bit units on the float depth that stands in for DEPTH24 (exec.c)
     bool bias_unorm, bias_exact;
