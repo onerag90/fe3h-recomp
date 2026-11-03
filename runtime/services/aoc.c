@@ -2,14 +2,16 @@
 //
 // Each DLC is a folder named by its content id under <game files>/dlc, holding the DLC's extracted romfs:
 //   extracted/dlc/010055D009F79001/romfs/...
-// The first time a DLC is used its romfs/ folder becomes one RomFS image, romfs.bin next to it (as the start screen
-// does for the base game's). The game sees each one as installed and owned: an add-on content id is the DLC base id
+// A DLC's RomFS image is served from its romfs/ folder as the base game's is (runtime/services/fs.c): the header and
+// tables laid out in memory, each file's bytes read from its own file - no image file kept next to it. A romfs.bin an
+// older version built is used when the folder isn't there, and deleted when it is. The game sees each one as installed and owned: an add-on content id is the DLC base id
 // (the application id + 0x1000) plus the DLC's index, and the game asks for the indices, then mounts each by id.
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <pthread.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -20,7 +22,16 @@
 
 #define MAX_DLC 64
 
-typedef struct { uint64_t id; char dir[1024]; int fd; uint64_t size; } Dlc;
+typedef struct {
+    uint64_t id;
+    char dir[1024];
+    int fd;  // (an older version's romfs.bin; -1: the layout below)
+    bool open;
+    uint64_t size;
+    RomfsLayout lay;
+    int last_file, last_fd;  // (the file read last, kept open: reads come in runs within one file)
+} Dlc;
+static pthread_mutex_t dlc_lock = PTHREAD_MUTEX_INITIALIZER;
 static Dlc dlcs[MAX_DLC];
 static int ndlc = -1;  // -1: not scanned yet
 
@@ -61,15 +72,22 @@ static void dlc_scan(void) {
         // (offered to the game only with data: one it owns but can't mount aborts the game at start)
         char chk[1100];
         struct stat sb;
-        snprintf(chk, sizeof chk, "%s/romfs.bin", x->dir);
-        bool has = stat(chk, &sb) == 0;
+        char bin[1100];
+        snprintf(bin, sizeof bin, "%s/romfs.bin", x->dir);
+        bool has = stat(bin, &sb) == 0;
         snprintf(chk, sizeof chk, "%s/romfs", x->dir);
-        if (!has && stat(chk, &sb) != 0) {
+        bool folder = stat(chk, &sb) == 0;
+        if (!has && !folder) {
             LOG("[aoc] %s: no romfs folder, left out\n", x->dir);
             continue;
         }
+        if (has && folder && unlink(bin) == 0)  // (an older version's image: the folder is read directly now)
+            LOG("[aoc] removed %s (the DLC is read from its romfs folder now)\n", bin);
         x->id = id;
         x->fd = -1;
+        x->open = false;
+        x->last_file = -1;
+        x->last_fd = -1;
         ndlc++;
     }
     closedir(d);
@@ -84,43 +102,75 @@ static void dlc_scan(void) {
 
 static uint64_t base_id(void) { return ndlc > 0 ? dlcs[0].id & ~0xFFFull : 0; }
 
-static void build_progress(uint64_t done, uint64_t total) {
-    static uint64_t last;
-    if (done < last || done - last >= (256ull << 20) || done == total) {
-        LOG("[aoc]   %llu / %llu MB\n", (unsigned long long)(done >> 20), (unsigned long long)(total >> 20));
-        last = done;
-    }
-}
-
-// The DLC's RomFS image, built once from its romfs/ folder. false: not available.
+// The DLC's RomFS image: laid out from its romfs/ folder (an older version's romfs.bin if there's no folder). false: not
+// available.
 static bool dlc_open(Dlc *x) {
-    if (x->fd >= 0) return true;
-    char bin[1100], src[1100], tmp[1110];
-    snprintf(bin, sizeof bin, "%s/romfs.bin", x->dir);
+    if (x->open) return true;
+    char src[1100], bin[1100], why[256] = "";
     snprintf(src, sizeof src, "%s/romfs", x->dir);
     struct stat sb;
-    if (stat(bin, &sb) != 0) {
-        if (stat(src, &sb) != 0) { LOG("[aoc] %s: no romfs folder\n", x->dir); return false; }
-        LOG("[aoc] building %s (one time)\n", bin);
-        snprintf(tmp, sizeof tmp, "%s.part", bin);
-        char why[256] = "";
-        if (!romfs_build(src, tmp, build_progress, why, sizeof why)) {
-            LOG("[aoc] %s: %s\n", bin, why);
-            unlink(tmp);
-            return false;
-        }
-        if (rename(tmp, bin) != 0) { LOG("[aoc] rename %s: %s\n", tmp, strerror(errno)); return false; }
+    if (stat(src, &sb) == 0) {
+        if (!romfs_layout(src, &x->lay, why, sizeof why)) { LOG("[aoc] %s: %s\n", src, why); return false; }
+        x->size = x->lay.size;
+    } else {
+        snprintf(bin, sizeof bin, "%s/romfs.bin", x->dir);
+        x->fd = open(bin, O_RDONLY);
+        if (x->fd < 0) { LOG("[aoc] cannot open %s: %s\n", bin, strerror(errno)); return false; }
+        fstat(x->fd, &sb);
+        x->size = (uint64_t)sb.st_size;
     }
-    x->fd = open(bin, O_RDONLY);
-    if (x->fd < 0) { LOG("[aoc] cannot open %s: %s\n", bin, strerror(errno)); return false; }
-    fstat(x->fd, &sb);
-    x->size = (uint64_t)sb.st_size;
+    x->open = true;
     return true;
 }
 
+// n bytes of the DLC's image at off (gaps and past the end: zeros). false: a file couldn't be read.
+static bool dlc_read(Dlc *x, uint8_t *dst, uint64_t n, uint64_t off) {
+    memset(dst, 0, n);
+    if (x->fd >= 0) return off >= x->size || pread(x->fd, dst, n, (off_t)off) >= 0;
+    const RomfsLayout *l = &x->lay;
+    uint64_t end = off + n;
+    if (off < ROMFS_DATA_START) memcpy(dst, l->header + off, (end < ROMFS_DATA_START ? end : ROMFS_DATA_START) - off);
+    uint64_t ta = l->tables_off, tb = ta + l->tables_size;
+    if (off < tb && end > ta) {
+        uint64_t a = off > ta ? off : ta, b = end < tb ? end : tb;
+        memcpy(dst + (a - off), l->tables + (a - ta), b - a);
+    }
+    int lo = 0, hi = l->nfiles - 1, first = l->nfiles;  // (the first file ending past off)
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (l->files[mid].start + l->files[mid].size > off) first = mid, hi = mid - 1;
+        else lo = mid + 1;
+    }
+    bool ok = true;
+    pthread_mutex_lock(&dlc_lock);
+    for (int i = first; i < l->nfiles && l->files[i].start < end; i++) {
+        const RomfsLayoutFile *f = &l->files[i];
+        uint64_t a = off > f->start ? off : f->start, b = end < f->start + f->size ? end : f->start + f->size;
+        if (a >= b) continue;
+        if (x->last_file != i) {
+            if (x->last_fd >= 0) close(x->last_fd);
+            x->last_fd = open(f->path, O_RDONLY);
+            x->last_file = i;
+        }
+        if (x->last_fd < 0 || pread(x->last_fd, dst + (a - off), b - a, (off_t)(a - f->start)) != (ssize_t)(b - a)) {
+            LOG("[aoc] can't read %s\n", f->path);
+            ok = false;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&dlc_lock);
+    return ok;
+}
+
 RT_ON_RESET(aoc_reset) {
-    for (int i = 0; i < ndlc; i++)
-        if (dlcs[i].fd >= 0) close(dlcs[i].fd), dlcs[i].fd = -1;
+    for (int i = 0; i < ndlc; i++) {
+        Dlc *x = &dlcs[i];
+        if (x->fd >= 0) close(x->fd), x->fd = -1;
+        if (x->last_fd >= 0) close(x->last_fd), x->last_fd = -1;
+        x->last_file = -1;
+        if (x->open && x->lay.files) romfs_layout_free(&x->lay);
+        x->open = false;
+    }
 }
 
 // ------------------------------------------------------------------ IStorage of one DLC's RomFS
@@ -133,9 +183,7 @@ static void dlc_storage(Service *s, IpcReq *req, IpcResp *resp) {
         if (!b) { resp->result = MAKE_RESULT(2, 6001); break; }
         if (size > b->size) size = b->size;
         uint8_t *dst = (uint8_t *)(uintptr_t)b->addr;
-        ssize_t n = off < x->size ? pread(x->fd, dst, size, (off_t)off) : 0;
-        if (n < 0) { LOG("[aoc] read %016llx at %llx: %s\n", (unsigned long long)x->id, (unsigned long long)off, strerror(errno)); n = 0; }
-        if ((uint64_t)n < size) memset(dst + n, 0, size - n);
+        if (!dlc_read(x, dst, size, off)) LOG("[aoc] read %016llx at %llx failed\n", (unsigned long long)x->id, (unsigned long long)off);
         break;
     }
     case 4: OUT(uint64_t, 0) = x->size; resp_size(resp, 8); break;  // GetSize

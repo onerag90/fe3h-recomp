@@ -97,7 +97,7 @@ Requirements: Windows 10+ x86-64, a CPU with AVX2 and a GPU with Vulkan 1.3.
    (installs MSYS2 with clang, SDL3, FFmpeg, Vulkan and shaderc, plus Python for the tools). More detail in
    [docs/BUILD-windows.md](docs/BUILD-windows.md), which LAS wrote for Link's Awakening; the steps are the same.
 2. **Game files:** put your extracted `exefs/` and `romfs/` in `extracted/` and set them up on the start screen as
-   in LAS (its game-file setup builds `extracted/romfs.bin`).
+   in LAS. The game reads `extracted/romfs/` directly (no `romfs.bin` image any more).
 3. **Build**, from an MSYS2 UCRT64 shell:
    ```
    make gen          # once: recompile the game code from extracted/exefs into generated/

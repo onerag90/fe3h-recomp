@@ -216,13 +216,13 @@ static std::string check_copied_files(const std::string &root) {
         fprintf(stderr, "[launcher] exefs/main.npdm: program id %016llx\n", (unsigned long long)id);
         return "Not Fire Emblem: Three Houses";
     }
-    if (!file_exists(root + "/romfs/" ROMFS_MARKER) || !file_exists(root + "/romfs.bin")) return "Game data missing";
-    {  // (counted again only when romfs.bin changes: the settings page asks every frame)
+    if (!file_exists(root + "/romfs/" ROMFS_MARKER)) return "Game data missing";
+    {  // (counted again only when the romfs folder changes: the settings page asks every frame)
         static std::string c_root;
         static long long c_mtime = -1, c_size = -1;
         static bool c_full;
         struct stat st;
-        stat((root + "/romfs.bin").c_str(), &st);
+        stat((root + "/romfs").c_str(), &st);
         if (root != c_root || (long long)st.st_mtime != c_mtime || (long long)st.st_size != c_size) {
             c_root = root, c_mtime = (long long)st.st_mtime, c_size = (long long)st.st_size;
             c_full = count_files(root + "/romfs", ROMFS_MIN_FILES) >= ROMFS_MIN_FILES;
@@ -241,8 +241,7 @@ static std::string check_game_files(const std::string &root) {
 
 // ------------------------------------------------------------------ setup (background thread)
 // The player brings their own game files: a folder holding exefs/ and romfs/. They're copied into the data root (APFS
-// clones / hard links where the file system allows) and the data image the game reads is built from romfs/
-// (runtime/romfs_build.c).
+// clones / hard links where the file system allows); the game reads romfs/ in place (runtime/services/fs.c).
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static std::string g_src;           // the picked folder
 static std::string g_job;           // current setup step / result for the status line
@@ -343,9 +342,9 @@ static bool build_id_ok(const std::string &main_path) {  // (the right game: mai
     return npdm_program_id(npdm) == FE3H_PROGRAM_ID;
 }
 
-// progress (the overlay's bar): the romfs copy, then the image build - each about the size of romfs/
+// progress (the overlay's bar): the romfs copy (bytes)
 static std::atomic<unsigned long long> g_done, g_total;
-// The bar: copying and the data image are the first tenth, building the game code (runtime/gamebuild.c) the rest
+// The bar: copying is the first tenth, building the game code (runtime/gamebuild.c) the rest
 static unsigned long long g_phase_base;
 static std::atomic<float> g_build_frac{-1};  // -1: not building
 static bool g_copy_skipped;                  // (only the game code to build: the bar is all of that)
@@ -409,7 +408,7 @@ static void *extract_thread(void *) {
         find_dlc(src, 0, packs);
         unsigned long long dbytes = 0;
         for (auto &pk : packs) dbytes += romfs_dir_bytes((pk + "/romfs").c_str());
-        g_total = 2 * rbytes + dbytes;
+        g_total = rbytes + dbytes;  // (no image built from them any more: the game reads the romfs folder)
         set_job("Copying the game files...");
         if (!romfs_copy_tree(exefs.c_str(), (g_root + "/exefs").c_str(), NULL) ||
             !romfs_copy_tree(romfs.c_str(), (g_root + "/romfs").c_str(), setup_progress)) {
@@ -430,13 +429,6 @@ static void *extract_thread(void *) {
                 g_phase_base += romfs_dir_bytes((pk + "/romfs").c_str()), g_done = g_phase_base;
             }
             fprintf(stderr, "[launcher] %d DLC pack%s copied\n", (int)packs.size(), packs.size() == 1 ? "" : "s");
-        }
-        set_job("Building the game data image...");
-        char why[256] = "";
-        if (!romfs_build((g_root + "/romfs").c_str(), (g_root + "/romfs.bin").c_str(), setup_progress, why, sizeof why)) {
-            fprintf(stderr, "[launcher] romfs image: %s\n", why);
-            set_failure(FAIL_COPY);
-            goto done;
         }
         if (!build_game_code()) goto done;
     }
@@ -953,7 +945,7 @@ static void prelaunch_tab(float sc) {
     ImGui::Spacing();
     heading("DLC");
     {  // the packs in <game files>/dlc (runtime/services/aoc.c): each folder named by its content id
-        static std::vector<std::pair<std::string, bool>> packs;  // (id, image built)
+        static std::vector<std::string> packs;  // (content ids)
         static bool scanned;
         if (!scanned) {
             scanned = true;
@@ -961,7 +953,7 @@ static void prelaunch_tab(float sc) {
             if (DIR *d = opendir(dir.c_str())) {
                 while (struct dirent *e = readdir(d)) {
                     std::string n = e->d_name;
-                    if (n.size() == 16 && is_dir(dir + "/" + n)) packs.push_back({n, file_exists(dir + "/" + n + "/romfs.bin")});
+                    if (n.size() == 16 && is_dir(dir + "/" + n)) packs.push_back(n);
                 }
                 closedir(d);
             }
@@ -972,7 +964,7 @@ static void prelaunch_tab(float sc) {
         } else {
             ImGui::Text("%d pack%s installed:", (int)packs.size(), packs.size() == 1 ? "" : "s");
             for (auto &pk : packs)
-                ImGui::Text("    %s    %s", pk.first.c_str(), pk.second ? "ready" : "prepared the first time the game uses it");
+                ImGui::Text("    %s", pk.c_str());
         }
         ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled("The setup copies DLC found in a dlc folder in your game files folder: one folder per pack, "
@@ -1065,6 +1057,10 @@ extern "C" void launcher_run(const char *root) {
     launcher_pad_open_all();
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
 
+    // an older version's game data image: the game reads the romfs/ folder itself now - 5.8 GB back
+    if (check_copied_files(g_root).empty() && file_exists(g_root + "/romfs.bin") &&
+        rt_remove_game_file(g_root.c_str(), "romfs.bin"))
+        fprintf(stderr, "[launcher] removed the old game data image (romfs.bin)\n");
     std::string status = check_game_files(g_root);
     if (status.empty()) load_background(dev);
     std::vector<std::string> seeds;  // (no randomizer seeds for this game: PLAY is the game itself)

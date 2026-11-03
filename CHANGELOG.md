@@ -10,6 +10,12 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
   toggle (Controls > Controller > Back + Start opens this menu) turns it off entirely; F1, Esc and the controller's
   Home / Guide button still open the menu.
 
+### Game files
+- **The game data is no longer stored twice.** The setup copied your `romfs` folder and then built a `romfs.bin`
+  image from it, the same data again. The game now reads the folder directly (ported from LAS Recomp, which made the
+  same change), DLC included. The start screen deletes the old `romfs.bin` once your game files check out, and a DLC's
+  old `romfs.bin` is deleted the first time the game looks for DLC. Nothing to set up again.
+
 ### Fixes
 - **The battle map paths' fix, done the way the hardware does it.** 0.1.6 brought the dirt paths back by swapping the
   rows of the 2x2 pixel groups shaders compare. The actual mistake was elsewhere: shaders can ask which way is up, and we
