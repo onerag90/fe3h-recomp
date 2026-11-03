@@ -66,6 +66,31 @@ static void create_instance(void) {
     }
 }
 
+// The guest heap in chunks imported as the game uses them, instead of one import of all of it (exec.c gc_*)? On
+// Mesa's AMD driver (RADV: Steam Deck, Linux; also under Proton, which passes it through) an imported host pointer is
+// a userptr buffer, and amdgpu checks every page of it again at each submission that uses it: one 3.2 GB import cost
+// a Deck ~22 ms a submission, ~10 fps even on the title screen. AMD's Windows driver on integrated GPUs accepts one
+// import of the whole heap and then faults on it (LAS Recomp 8e5bb83). Chunks need buffer device addresses (the
+// shaders' chunk table). LARECOMP_VK_GMEM_LAZY=1 / =0 forces them on / off (=1: to test the path on any GPU).
+static bool gmem_lazy_wanted(bool bda) {
+    if (!g_vk.host_import || getenv("LARECOMP_VK_NO_GMEM")) return false;
+    const char *e = getenv("LARECOMP_VK_GMEM_LAZY");
+    bool want;
+    if (e && *e) want = atoi(e) != 0;
+    else if (g_vk.props.vendorID != 0x1002) want = false;
+    else if (strstr(g_vk.props.deviceName, "RADV")) want = true;
+#ifdef _WIN32
+    else want = g_vk.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+#else
+    else want = false;
+#endif
+    if (want && !bda) {
+        LOG("[vk] guest heap: no buffer device addresses, so one import instead of chunks\n");
+        return false;
+    }
+    return want;
+}
+
 static bool has_ext(VkExtensionProperties *e, uint32_t n, const char *name) {
     for (uint32_t i = 0; i < n; i++) if (!strcmp(e[i].extensionName, name)) return true;
     return false;
@@ -156,8 +181,11 @@ static void create_device(void) {
 
     // features the backend relies on (all present on current desktop drivers)
     VkPhysicalDeviceDepthBiasControlFeaturesEXT dbc_have = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT};
-    VkPhysicalDeviceFeatures2 have = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = dbc_ext ? &dbc_have : NULL};
+    VkPhysicalDeviceVulkan12Features f12_have = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+                                                 .pNext = dbc_ext ? &dbc_have : NULL};
+    VkPhysicalDeviceFeatures2 have = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12_have};
     vkGetPhysicalDeviceFeatures2(g_vk.phys, &have);
+    g_vk.gmem_lazy = gmem_lazy_wanted(f12_have.bufferDeviceAddress);
     // Depth bias in 24-bit units on float depth (DEPTH24 formats stand in as D32 on AMD): the constant term of a float
     // depth format scales with the depth's exponent, far smaller than 2^-24 - Three Houses' outlines, pushed back by
     // bias, came through thin geometry (cloaks) as black shards
@@ -242,7 +270,7 @@ static void create_device(void) {
     VkPhysicalDeviceVulkan12Features f12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
                                             .timelineSemaphore = VK_TRUE, .shaderInt8 = VK_TRUE, .samplerMirrorClampToEdge = VK_TRUE,
                                             .uniformAndStorageBuffer8BitAccess = VK_TRUE, .storageBuffer8BitAccess = VK_TRUE,
-                                            .scalarBlockLayout = VK_TRUE, .pNext = &f13};
+                                            .scalarBlockLayout = VK_TRUE, .bufferDeviceAddress = g_vk.gmem_lazy, .pNext = &f13};
     VkPhysicalDeviceVulkan11Features f11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
                                             .storageBuffer16BitAccess = VK_TRUE, .pNext = &f12};
     VkPhysicalDeviceFaultFeaturesEXT ff = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, .deviceFault = VK_TRUE,
@@ -300,7 +328,8 @@ static void create_device(void) {
     }
 
     VmaAllocatorCreateInfo ai = {.physicalDevice = g_vk.phys, .device = g_vk.dev, .instance = g_vk.inst,
-                                 .vulkanApiVersion = VK_API_VERSION_1_3};
+                                 .vulkanApiVersion = VK_API_VERSION_1_3,
+                                 .flags = g_vk.gmem_lazy ? VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT : 0};
     VK_CHECK(vmaCreateAllocator(&ai, &g_vk.vma));
 
     VkSemaphoreTypeCreateInfo st = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
@@ -532,6 +561,8 @@ void vk_frame_end(const char *shot_path) {
     VkResult r = vkQueuePresentKHR(g_vk.queue, &pi);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) recreate_swapchain();
     cur_frame.ok = false;
+    extern void vk_gc_frame(void);
+    vk_gc_frame();  // (the heap in chunks: the ones shaders missed this frame)
     if (shot_path) {
         vk_wait_seq(seq);
         uint32_t w = g_vk.sc_extent.width, h = g_vk.sc_extent.height;

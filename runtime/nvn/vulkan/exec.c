@@ -27,6 +27,8 @@ static int skip_logged[SK_N];
         if (skip_logged[why] < 5) { skip_logged[why]++; LOG("[skip] %s: ", skip_names[why]); LOG(__VA_ARGS__); } return; } while (0)
 static uint64_t stat_draws, stat_skipped, stat_passes, stat_dispatches, stat_wait_ns, stat_flushes, stat_feedback_copies;
 static uint64_t stat_upload_bytes;
+static int gc_count;                        // (the guest heap in chunks, below gmem_info: chunks imported,
+static uint64_t stat_gc_misses, stat_gc_new;  // ... misses and new imports this stats period)
 // LARECOMP_VK_PROF=1: render-thread time per category in the fps log (exec = whole command lists, draw = draw(),
 // sets = descriptor sets incl. cbuf copies, vtx = index scan + vertex copies, submit = vkQueueSubmit2)
 static int prof = -1;
@@ -918,6 +920,12 @@ const char *renderer_stats(void) {
         }
     }
     stat_feedback_copies = stat_upload_bytes = 0;
+    if (gc_count) {
+        size_t n = strlen(stats_text);
+        snprintf(stats_text + n, sizeof stats_text - n, ", heap chunks %d (%llu MB, %llu new), %llu misses", gc_count,
+                 (unsigned long long)gc_count << (MAXWELL_GMEM_CHUNK_SHIFT - 20), (unsigned long long)stat_gc_new, (unsigned long long)stat_gc_misses);
+        stat_gc_new = stat_gc_misses = 0;
+    }
     if (stat_skipped) {
         size_t n = strlen(stats_text);
         snprintf(stats_text + n, sizeof stats_text - n, " | skipped:");
@@ -1054,6 +1062,9 @@ void vk_exec_init(void) {
         if (vkCreateQueryPool(g_vk.dev, &qi, NULL, &prof_qp) != VK_SUCCESS) prof_qp = VK_NULL_HANDLE;
     }
     st_defaults();
+    maxwell_gmem_lazy = g_vk.gmem_lazy;
+    if (g_vk.gmem_lazy) LOG("[vk] guest heap for shaders: chunks imported as the game uses them%s\n",
+                            getenv("LARECOMP_VK_GMEM_LAZY") ? " (LARECOMP_VK_GMEM_LAZY)" : "");
 }
 
 void renderer_texture_scale(NvnTexture *t, float *sx, float *sy);
@@ -1478,6 +1489,7 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     if (maxwell_nan_scrub) scf = (scf ^ (maxwell_nan_find ? 0x46494E44ull : 0x4E414Eull)) * 0x100000001B3ull;  // (LARECOMP_NAN_SCRUB: and which shaders)
     for (int i = 0; i < maxwell_nan_nonly; i++) scf = (scf ^ maxwell_nan_only[i]) * 0x100000001B3ull;
     if (maxwell_ydir_fix) scf = (scf ^ 0x59444952ull) * 0x100000001B3ull;  // (LARECOMP_YDIR=0: not mixed in)
+    if (maxwell_gmem_lazy) scf = (scf ^ 0x47434855ull) * 0x100000001B3ull;  // (the heap in chunks: the GLSL differs)
     uint64_t stats = maxwell_stats_all ? 1 : 0;  // (LARECOMP_SHADER_STATS: all, and which shaders)
     for (int i = 0; i < maxwell_stats_nonly; i++) stats = (stats ^ maxwell_stats_only[i]) * 0x100000001B3ull;
     uint64_t g[6] = {(uint64_t)stage | (uint64_t)maxwell_glsl_warp64 << 8, maxwell_glsl_denorm_preserve, maxwell_gmem_base,
@@ -2615,17 +2627,190 @@ static bool gmem_import(uint64_t size) {
 
 static uint64_t gmem_tried;  // heap size the import was last attempted for (gmem_info imports / re-imports)
 
+// ---- the guest heap in chunks, each imported when the game first uses it (g_vk.gmem_lazy: device.c)
+// One import of the whole heap is a userptr buffer on Linux's amdgpu, and the kernel driver checks every page of it again
+// at each submission that uses it: ~22 ms a submission for FE3H's 3.2 GB heap on a Steam Deck (under Proton too),
+// ~10 fps even on the title screen. So there the heap is imported in 16 MB chunks, each the first time a draw or
+// dispatch binds a range in it (vertex / index data, storage buffers, buffer textures, copies), and the chunks the game
+// uses are all a submission carries. Shaders reach the chunks through a table of device addresses (binding
+// GMEM_BUFFER_INDEX: translate.c, the lazy GLSL form); an access to a chunk not imported reads 0 (a store goes to a
+// sink) and sets the chunk's miss flag, read once a frame (vk_gc_frame): the chunk is imported for the next frame.
+// Imports stay until a reboot. LARECOMP_VK_GMEM_LAZY=1 / =0 forces chunks on / off (device.c).
+#define GC_SHIFT MAXWELL_GMEM_CHUNK_SHIFT
+#define GC_SIZE (1ull << GC_SHIFT)
+#define GC_N ((int)(HEAP_MAX >> GC_SHIFT))
+static struct { VkBuffer buf; VkDeviceMemory mem; uint64_t size; bool failed; } gc[GC_N];  // (size: the last can be short)
+static VkBuffer gc_tab_buf, gc_sink_buf;
+static VmaAllocation gc_tab_mem, gc_sink_mem;
+static volatile uint32_t *gc_tab;  // uvec4 chunk[GC_N + 1] (x, y: device address, z: words, 0 = none; [GC_N]: the sink), uint miss[GC_N]
+#define GC_TAB_BYTES ((uint64_t)(GC_N + 1) * 16 + (uint64_t)GC_N * 4)
+
+static uint64_t gc_address(VkBuffer b) {
+    VkBufferDeviceAddressInfo ai = {.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = b};
+    return vkGetBufferDeviceAddress(g_vk.dev, &ai);
+}
+
+// The table and the sink, once.
+static bool gc_ready(void) {
+    if (gc_tab) return true;
+    static bool failed;
+    if (failed) return false;
+    VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = GC_TAB_BYTES,
+                             .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
+    VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO,
+                                  .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT};
+    VmaAllocationInfo info;
+    VkBufferCreateInfo si = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = GC_SIZE,
+                             .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT};
+    VmaAllocationCreateInfo sai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+    if (vmaCreateBuffer(g_vk.vma, &bi, &ai, &gc_tab_buf, &gc_tab_mem, &info) != VK_SUCCESS ||
+        vmaCreateBuffer(g_vk.vma, &si, &sai, &gc_sink_buf, &gc_sink_mem, NULL) != VK_SUCCESS) {
+        LOG("[vk] guest heap chunks: no table / sink buffer: shader global memory reads return zero\n");
+        failed = true;
+        return false;
+    }
+    gc_tab = info.pMappedData;
+    memset((void *)gc_tab, 0, GC_TAB_BYTES);
+    uint64_t a = gc_address(gc_sink_buf);
+    gc_tab[GC_N * 4 + 0] = (uint32_t)a, gc_tab[GC_N * 4 + 1] = (uint32_t)(a >> 32), gc_tab[GC_N * 4 + 2] = (uint32_t)(GC_SIZE / 4);
+    vmaFlushAllocation(g_vk.vma, gc_tab_mem, 0, VK_WHOLE_SIZE);
+    return true;
+}
+
+// Chunk i imported (now, if it wasn't). Within the game's heap (gmem_size) only.
+static bool gc_import(int i) {
+    if (i < 0 || i >= GC_N) return false;
+    if (gc[i].buf) return true;
+    if ((uint64_t)i << GC_SHIFT >= gmem_size) {  // (the heap may have grown since)
+        uint64_t w = (kernel_heap_size() + 0xFFFF) & ~0xFFFFull;
+        gmem_size = w > HEAP_MAX ? HEAP_MAX : w;
+    }
+    if (gc[i].failed || (uint64_t)i << GC_SHIFT >= gmem_size || !gc_ready()) return false;
+    static PFN_vkGetMemoryHostPointerPropertiesEXT props;
+    if (!props) props = (PFN_vkGetMemoryHostPointerPropertiesEXT)vkGetDeviceProcAddr(g_vk.dev, "vkGetMemoryHostPointerPropertiesEXT");
+    void *host = (void *)(uintptr_t)(HEAP_BASE + ((uint64_t)i << GC_SHIFT));
+    // (no further than the heap: past it the guest window is only reserved - Windows commits the heap alone)
+    uint64_t size = gmem_size - ((uint64_t)i << GC_SHIFT);
+    if (size > GC_SIZE) size = GC_SIZE;
+    VkMemoryHostPointerPropertiesEXT mp = {.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
+    VkResult r = props ? props(g_vk.dev, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, host, &mp) : VK_ERROR_FEATURE_NOT_PRESENT;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    VkBuffer buf = VK_NULL_HANDLE;
+    if (r == VK_SUCCESS && mp.memoryTypeBits) {
+        VkMemoryAllocateFlagsInfo fl = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
+                                        .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
+        VkImportMemoryHostPointerInfoEXT imp = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT, .pNext = &fl,
+                                                .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, .pHostPointer = host};
+        VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &imp, .allocationSize = size,
+                                   .memoryTypeIndex = (uint32_t)__builtin_ctz(mp.memoryTypeBits)};
+        r = vkAllocateMemory(g_vk.dev, &ai, NULL, &mem);
+    } else if (r == VK_SUCCESS) {
+        r = VK_ERROR_INVALID_EXTERNAL_HANDLE;
+    }
+    if (r == VK_SUCCESS) {
+        VkExternalMemoryBufferCreateInfo eb = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+                                               .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT};
+        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext = &eb, .size = size,
+                                 .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                          VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                                          VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT};
+        r = vkCreateBuffer(g_vk.dev, &bi, NULL, &buf);
+        if (r == VK_SUCCESS) r = vkBindBufferMemory(g_vk.dev, buf, mem, 0);
+    }
+    if (r != VK_SUCCESS) {
+        if (buf) vkDestroyBuffer(g_vk.dev, buf, NULL);
+        if (mem) vkFreeMemory(g_vk.dev, mem, NULL);
+        gc[i].failed = true;
+        LOG("[vk] guest heap chunk %d (%llx) import failed (%d): its shader reads return zero\n", i,
+            (unsigned long long)(uintptr_t)host, (int)r);
+        return false;
+    }
+    gc[i].buf = buf;
+    gc[i].mem = mem;
+    gc[i].size = size;
+    uint64_t a = gc_address(buf);
+    // the entry in one aligned 16-byte store: work already submitted may read it now, and must see all of it or none
+    typedef uint32_t U4 __attribute__((vector_size(16), aligned(16)));
+    *(volatile U4 *)(gc_tab + i * 4) = (U4){(uint32_t)a, (uint32_t)(a >> 32), (uint32_t)(size / 4), 0};
+    vmaFlushAllocation(g_vk.vma, gc_tab_mem, (VkDeviceSize)i * 16, 16);
+    if (!gc_count++) LOG("[vk] guest heap: imported in %llu MB chunks as the game uses them\n", (unsigned long long)(GC_SIZE >> 20));
+    stat_gc_new++;
+    return true;
+}
+
+// The chunks under heap range [addr, addr + size) imported.
+static void gc_touch(uint64_t addr, uint64_t size) {
+    if (!g_vk.gmem_lazy || !size || addr < HEAP_BASE || addr - HEAP_BASE >= HEAP_MAX) return;
+    uint64_t lo = addr - HEAP_BASE, hi = lo + size;
+    if (hi > HEAP_MAX) hi = HEAP_MAX;
+    for (int i = (int)(lo >> GC_SHIFT); i <= (int)((hi - 1) >> GC_SHIFT); i++) gc_import(i);
+}
+
+// Once a frame (vk_frame_end, after the present): the chunks shaders found missing, imported for the next frame.
+void vk_gc_frame(void) {
+    if (!gc_tab) return;
+    vmaInvalidateAllocation(g_vk.vma, gc_tab_mem, 0, VK_WHOLE_SIZE);
+    volatile uint32_t *miss = gc_tab + (GC_N + 1) * 4;
+    bool any = false;
+    for (int i = 0; i < GC_N; i++) {
+        if (!miss[i]) continue;
+        miss[i] = 0;
+        any = true;
+        stat_gc_misses++;
+        gc_import(i);  // (past the heap: refused now, asked again if the heap grows)
+    }
+    if (any) vmaFlushAllocation(g_vk.vma, gc_tab_mem, (VkDeviceSize)(GC_N + 1) * 16, (VkDeviceSize)GC_N * 4);
+}
+
+// Copies between the heap and another buffer (cp[k]: the heap offset is srcOffset, or dstOffset with to_heap): one
+// copy from the whole-heap import, or one per chunk piece.
+// False if some piece had no chunk (not copied).
+static bool heap_copy(VkCommandBuffer cb, VkBuffer other, const VkBufferCopy *cp, int n, bool to_heap) {
+    if (!g_vk.gmem_lazy) {
+        if (to_heap) vkCmdCopyBuffer(cb, other, gmem_buf, (uint32_t)n, cp);
+        else vkCmdCopyBuffer(cb, gmem_buf, other, (uint32_t)n, cp);
+        return true;
+    }
+    bool all = true;
+    for (int k = 0; k < n; k++) {
+        uint64_t h = to_heap ? cp[k].dstOffset : cp[k].srcOffset, o = to_heap ? cp[k].srcOffset : cp[k].dstOffset, len = cp[k].size;
+        while (len) {
+            int c = (int)(h >> GC_SHIFT);
+            uint64_t in = h & (GC_SIZE - 1), piece = GC_SIZE - in < len ? GC_SIZE - in : len;
+            if (gc_import(c) && in < gc[c].size) {
+                uint64_t p = piece < gc[c].size - in ? piece : gc[c].size - in;
+                VkBufferCopy one = {to_heap ? o : in, to_heap ? in : o, p};
+                if (to_heap) vkCmdCopyBuffer(cb, other, gc[c].buf, 1, &one);
+                else vkCmdCopyBuffer(cb, gc[c].buf, other, 1, &one);
+                all &= p == piece;
+            } else {
+                all = false;
+            }
+            h += piece, o += piece, len -= piece;
+        }
+    }
+    return all;
+}
+
+// Is the heap reachable by the GPU (one import, or chunks)?
+static bool heap_on(void) { return gmem_buf || (g_vk.gmem_lazy && gc_tab); }
+
 static VkDescriptorBufferInfo gmem_info(void) {
     static int off = -1;
     if (off < 0) off = getenv("LARECOMP_VK_NO_GMEM") != NULL || !g_vk.host_import;
     uint64_t want = (kernel_heap_size() + 0xFFFF) & ~0xFFFFull;
     if (want > HEAP_MAX) want = HEAP_MAX;
+    if (!off && g_vk.gmem_lazy) {  // (chunks: the table; the chunks themselves as they are used)
+        gmem_size = want;
+        if (gc_ready()) return (VkDescriptorBufferInfo){gc_tab_buf, 0, GC_TAB_BYTES};
+        off = 1;
+    }
     if (!off && want > gmem_size && !gmem_import(want)) {
         LOG("[vk] guest heap import failed (%llu MB): shader global memory reads return zero\n", (unsigned long long)(want >> 20));
         off = 1;
     }
     if (gmem_buf) return (VkDescriptorBufferInfo){gmem_buf, 0, gmem_size};
-    static uint32_t zero[1024];
+    static uint32_t zero[GC_TAB_BYTES / 4 > 1024 ? (GC_TAB_BYTES + 255) / 256 * 64 : 1024];  // (as large as the chunk table)
     VkSpan s = vk_transient_copy(zero, sizeof zero, 256);
     return (VkDescriptorBufferInfo){s.buf, s.off, sizeof zero};
 }
@@ -2663,7 +2848,7 @@ static void gfast_prepare(VkCommandBuffer cb) {
     gfast_n = 0;
     gmem_info();  // (the heap import, made on first use)
     gfast_info();
-    if (!on || !gmem_buf) return;
+    if (!on || !heap_on()) return;
     struct { uint64_t lo, hi; } r[16];
     int n = 0;
     for (int i = 0; i < 16; i++) {  // heap offsets of the bound storage buffers, 256-aligned
@@ -2700,7 +2885,7 @@ static void gfast_prepare(VkCommandBuffer cb) {
             LOG("\n");
         }
     }
-    vkCmdCopyBuffer(cb, gmem_buf, gfast_buf, (uint32_t)m, cp);
+    if (!heap_copy(cb, gfast_buf, cp, m, false)) return;  // (a range with no chunk: the heap as before, empty table)
     vk_full_barrier(cb);
     gmap_tab[GMAP_MAX * 4] = (uint32_t)m;
     memcpy(gfast_cp, cp, (size_t)m * sizeof cp[0]);
@@ -2713,7 +2898,7 @@ static void gfast_finish(VkCommandBuffer cb) {
     VkBufferCopy back[GMAP_MAX];
     for (int i = 0; i < gfast_n; i++) back[i] = (VkBufferCopy){gfast_cp[i].dstOffset, gfast_cp[i].srcOffset, gfast_cp[i].size};
     vk_full_barrier(cb);
-    vkCmdCopyBuffer(cb, gfast_buf, gmem_buf, (uint32_t)gfast_n, back);
+    heap_copy(cb, gfast_buf, back, gfast_n, true);
     vk_full_barrier(cb);
     gfast_n = 0;
 }
@@ -2895,7 +3080,7 @@ static bool vcache_lookup(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceS
             vc_on = 0;
         }
     }
-    if (!vc_on || !gmem_buf || size > VC_MAX_RANGE) return false;
+    if (!vc_on || !heap_on() || size > VC_MAX_RANGE) return false;
     uint64_t lo = (addr - HEAP_BASE) & ~(VC_PAGE - 1), hi = (addr - HEAP_BASE + size + VC_PAGE - 1) & ~(VC_PAGE - 1);
     if (hi > gmem_size) return false;
     uint64_t pend = vk_pending_seq();
@@ -2986,7 +3171,7 @@ void vc_flush(void) {
             cp[nc++] = (VkBufferCopy){o, o - e->lo, VC_PAGE};
         }
         if (nc) {
-            vkCmdCopyBuffer(cb, gmem_buf, e->buf, (uint32_t)nc, cp);
+            heap_copy(cb, e->buf, cp, nc, false);
             for (int k = 0; k < nc; k++) prof_vc_copied += cp[k].size;
         }
         e->gen = g;
@@ -3003,6 +3188,16 @@ static bool guest_direct(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSi
     if (copy < 0) copy = getenv("LARECOMP_VK_COPY_VERTICES") != NULL;
     if (copy || addr < HEAP_BASE) return false;
     if (addr + size > HEAP_BASE + gmem_size && kernel_heap_size() != gmem_tried) { gmem_tried = kernel_heap_size(); gmem_info(); }
+    if (g_vk.gmem_lazy) {  // (chunks: a range inside one, from it; one crossing chunks is copied, as outside the heap)
+        if (!size || addr + size > HEAP_BASE + gmem_size) return false;
+        int c = (int)((addr - HEAP_BASE) >> GC_SHIFT);
+        if (c != (int)((addr + size - 1 - HEAP_BASE) >> GC_SHIFT) || !gc_import(c) ||
+            addr + size - HEAP_BASE - ((uint64_t)c << GC_SHIFT) > gc[c].size) return false;
+        if (vcache_lookup(addr, size, buf, off)) return true;
+        *buf = gc[c].buf;
+        *off = addr - HEAP_BASE - ((uint64_t)c << GC_SHIFT);
+        return true;
+    }
     if (!gmem_buf || addr + size > HEAP_BASE + gmem_size) return false;
     if (vcache_lookup(addr, size, buf, off)) return true;
     *buf = gmem_buf;
@@ -3028,6 +3223,17 @@ void vk_exec_reset(void) {
         gmem_mem = VK_NULL_HANDLE;
     }
     gmem_size = gmem_tried = 0;
+    for (int i = 0; i < GC_N; i++) {  // (chunks: imports of the old pages)
+        if (gc[i].buf) vkDestroyBuffer(g_vk.dev, gc[i].buf, NULL);
+        if (gc[i].mem) vkFreeMemory(g_vk.dev, gc[i].mem, NULL);
+    }
+    memset(gc, 0, sizeof gc);
+    gc_count = 0;
+    if (gc_tab) {
+        memset((void *)gc_tab, 0, (size_t)GC_N * 16);
+        memset((void *)(gc_tab + (GC_N + 1) * 4), 0, (size_t)GC_N * 4);
+        vmaFlushAllocation(g_vk.vma, gc_tab_mem, 0, VK_WHOLE_SIZE);
+    }
     for (int i = 0; i < VC_TAB; i++)  // (the vertex cache: copies of the old pages)
         if (vc_tab[i].buf) vmaDestroyBuffer(g_vk.vma, vc_tab[i].buf, vc_tab[i].mem);
     memset(vc_tab, 0, sizeof vc_tab);
@@ -3165,6 +3371,8 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
         } else if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
             extern VkDescriptorBufferInfo vk_nan_info(void);
             bi[n] = b->binding == GFAST_BUFFER_INDEX ? gfast_info() : b->binding == NANREP_BUFFER_INDEX ? vk_nan_info() : gmem_info();
+            if (b->binding == GMEM_BUFFER_INDEX && g_vk.gmem_lazy && stage >= 0 && stage < 6)  // (chunks: the stage's storage buffers)
+                for (int k = 0; k < 16; k++) gc_touch(st.sbuf[stage][k].addr, st.sbuf[stage][k].size);
             w[n].pBufferInfo = &bi[n];
         } else {
             continue;  // rscale / tint: written below, once the textures (and their scales) are known
@@ -3189,7 +3397,10 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
                 uint64_t bytes = (uint64_t)bt->width * (fi && fi->bpb ? fi->bpb : 4);
                 uint32_t off = 0xFFFFFFFFu, cnt = (bt->width < 0xFFFFFFu ? bt->width : 0xFFFFFFu) | (bt->format & 0xFFu) << 24;
                 gmem_info();  // (imports the heap on first use)
-                if (bt->addr >= HEAP_BASE && bt->addr + bytes <= HEAP_BASE + gmem_size && gmem_buf) off = (uint32_t)(bt->addr - HEAP_BASE);
+                if (bt->addr >= HEAP_BASE && bt->addr + bytes <= HEAP_BASE + gmem_size && heap_on()) {
+                    off = (uint32_t)(bt->addr - HEAP_BASE);
+                    gc_touch(bt->addr, bytes);
+                }
                 {   // LARECOMP_WATCH_BUFTEX=1 (debug): watch the first compute-bound buffer texture's page - who touches it
                     static bool armed;
                     // LARECOMP_WATCH_ADDR=<hex addr>,<hex size> instead: that range (armed at the same moment)

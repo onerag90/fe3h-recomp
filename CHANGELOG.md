@@ -16,6 +16,14 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
   same change), DLC included. The start screen deletes the old `romfs.bin` once your game files check out, and a DLC's
   old `romfs.bin` is deleted the first time the game looks for DLC. Nothing to set up again.
 
+### Performance
+- **Steam Deck: no more ~10 fps everywhere.** Some shaders read the game's memory directly, so the whole 3.2 GB of it
+  was handed to the GPU driver as one block. The Deck's driver (also on Linux with an AMD GPU) re-checks every page of
+  such a block each time work is sent to the GPU: ~22 ms each time, several times a frame. With that driver, and on
+  AMD integrated GPUs on Windows, the memory is now handed over in 16 MB pieces, each the first time the game uses it,
+  and only those pieces are checked (ported from LAS Recomp's approach). Other GPUs are unchanged.
+  `LARECOMP_VK_GMEM_LAZY=1` turns the pieces on anywhere (for testing), `=0` off.
+
 ### Fixes
 - **The battle map paths' fix, done the way the hardware does it.** 0.1.6 brought the dirt paths back by swapping the
   rows of the 2x2 pixel groups shaders compare. The actual mistake was elsewhere: shaders can ask which way is up, and we

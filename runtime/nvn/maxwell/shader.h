@@ -101,6 +101,11 @@ typedef struct {
 #define GMAP_MAX 16  // ranges in the table (GMap { uvec4 gmap[GMAP_MAX + 1]; }: [i] = addr lo, addr hi, size, word offset;
                      // [GMAP_MAX].x = count)
 extern uint64_t maxwell_gmem_base, maxwell_gmem_size;
+// GLSL: the heap in chunks of 1 << MAXWELL_GMEM_CHUNK_SHIFT bytes, each imported when the game first uses it (exec.c
+// gc_*, where one import of the whole heap is slow to submit: amdgpu re-checks every page of a userptr buffer at each
+// submission - Steam Deck). Shaders reach a chunk through a table of device addresses (GL_EXT_buffer_reference).
+#define MAXWELL_GMEM_CHUNK_SHIFT 24
+extern bool maxwell_gmem_lazy;
 // GLSL: keep 32-bit denormals (SPIR-V DenormPreserve). Maxwell shaders pass integers through float registers and
 // varyings (a flat input read back with floatBitsToUint); small ones are denormal bit patterns, which a GPU that
 // flushes denormals (AMD) turns into 0. Set by the backend when the device supports it.
