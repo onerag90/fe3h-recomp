@@ -33,7 +33,9 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 - **Battle effects: the very large compute shaders are built now** (some effects had been missing a layer). They were
   skipped because GPU drivers took minutes on them, if they finished at all; as structured code (0.1.5) the largest,
   almost 18,000 instructions, builds in under a quarter second. They're built on their own thread, so the first time an
-  effect appears it can still miss a layer for a moment. `LARECOMP_VK_BIG_CS=0` skips them again.
+  effect appears it can still miss a layer for a moment. `LARECOMP_VK_BIG_CS=0` skips them again. Not on the Steam
+  Deck (or Linux with an AMD GPU) for now: its driver takes many seconds over each, and the game closed while it
+  was building them. `LARECOMP_VK_BIG_CS=1` builds them there anyway.
 
 ## 0.1.6 (2026-11-02)
 

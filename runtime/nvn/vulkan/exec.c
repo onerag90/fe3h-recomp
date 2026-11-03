@@ -3663,9 +3663,16 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
     // the rest of the session (the combat art cut-ins among them). That was their jump-table form: as structured code
     // (0.1.5) the largest seen, 17,905 instructions, built in under a quarter second on an RX 9070, so they're built
     // now (some battle effects had been missing a layer). LARECOMP_VK_BIG_CS=0 skips them again. Large ones on their
-    // own thread, the rest on the workers.
+    // own thread, the rest on the workers. Not on Mesa's AMD driver (RADV: Steam Deck, also under Proton) by default:
+    // there a 3,971-instruction one took 15.8 s in the driver, and both of a Deck's sessions ended without a word while
+    // it was building 9,000 - 18,000-instruction ones. LARECOMP_VK_BIG_CS=1 builds them there too.
     static int big = -1;
-    if (big < 0) { const char *e = getenv("LARECOMP_VK_BIG_CS"); big = !(e && *e && !atoi(e)); }
+    if (big < 0) {
+        const char *e = getenv("LARECOMP_VK_BIG_CS");
+        big = e && *e ? atoi(e) != 0 : !strstr(g_vk.props.deviceName, "RADV");
+        if (!big) LOG("[compute] very large compute shaders (over 4000 instructions) are skipped%s\n",
+                      e && *e ? " (LARECOMP_VK_BIG_CS=0)" : " on this driver (LARECOMP_VK_BIG_CS=1 builds them)");
+    }
     if (cp->si->num_insts > 4000 && !big) {
         static int nlog;
         if (nlog++ < 20) LOG("[compute] %llx: %u instructions, too large to build: skipped\n", (unsigned long long)ss->code_addr,
