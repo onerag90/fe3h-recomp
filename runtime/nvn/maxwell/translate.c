@@ -43,7 +43,7 @@ enum {
 
 uint64_t maxwell_gmem_base, maxwell_gmem_size;
 bool maxwell_gmem_lazy;  // (shader.h)
-bool maxwell_discard_terminate;  // (shader.h)
+bool maxwell_discard_terminate = true;  // (shader.h)
 bool maxwell_tex_lod0;  // (shader.h)
 bool maxwell_glsl_denorm_preserve;
 bool maxwell_glsl_warp64;
@@ -1055,11 +1055,10 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         c->info->uses_discard = true;
         if (getenv("LARECOMP_NO_DISCARD")) {
         } else if (!c->glsl) sp(&c->body, "    discard_fragment();\n");
-        // GLSL: demote, not discard. A discarded invocation stops, so later implicit derivatives in its 2x2 quad are
-        // undefined: NVIDIA then picked tiny mips for the quad's other pixels, and units on the battle map (drawn with
-        // a dithered discard) and the ground under them came out in flat 2x2 blocks (RTX 3060 / 3050 Ti; AMD kept
-        // going). Maxwell's KIL keeps the thread as a helper for derivatives; demote is that (device.c enables
-        // shaderDemoteToHelperInvocation). LARECOMP_DISCARD_TERMINATE=1 (maxwell_discard_terminate): discard again.
+        // GLSL: discard. Maxwell's KIL keeps the thread as a helper for derivatives, which is GLSL's demote (device.c
+        // enables shaderDemoteToHelperInvocation); LARECOMP_KIL_DEMOTE=1 (maxwell_discard_terminate false) uses it.
+        // Tried for the NVIDIA-only 2x2 blocks on battle-map units: no change there, and untested elsewhere, so not
+        // the default.
         else if (c->stage == STAGE_FRAGMENT) sp(&c->body, maxwell_discard_terminate ? "    discard;\n" : "    demote;\n");
         else sp(&c->body, "    /* kil */\n");  // GLSL has discard in fragment shaders only
     } else if (OPM(0xe240000000000000ull, 0xfff0000000000020ull)) {  // BRA

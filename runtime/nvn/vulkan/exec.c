@@ -1063,7 +1063,7 @@ void vk_exec_init(void) {
     }
     st_defaults();
     maxwell_gmem_lazy = g_vk.gmem_lazy;
-    maxwell_discard_terminate = getenv("LARECOMP_DISCARD_TERMINATE") && atoi(getenv("LARECOMP_DISCARD_TERMINATE"));
+    maxwell_discard_terminate = !(getenv("LARECOMP_KIL_DEMOTE") && atoi(getenv("LARECOMP_KIL_DEMOTE")));
     maxwell_tex_lod0 = getenv("LARECOMP_TEX_LOD0") && atoi(getenv("LARECOMP_TEX_LOD0"));
     if (maxwell_tex_lod0) LOG("[shader] LARECOMP_TEX_LOD0: fragment shaders read textures at full detail, no derivatives\n");
     if (g_vk.gmem_lazy) LOG("[vk] guest heap for shaders: chunks imported as the game uses them%s\n",
@@ -1493,7 +1493,7 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     for (int i = 0; i < maxwell_nan_nonly; i++) scf = (scf ^ maxwell_nan_only[i]) * 0x100000001B3ull;
     if (maxwell_ydir_fix) scf = (scf ^ 0x59444952ull) * 0x100000001B3ull;  // (LARECOMP_YDIR=0: not mixed in)
     if (maxwell_gmem_lazy) scf = (scf ^ 0x47434855ull) * 0x100000001B3ull;  // (the heap in chunks: the GLSL differs)
-    if (maxwell_discard_terminate) scf = (scf ^ 0x4B494C4Cull) * 0x100000001B3ull;  // (KIL as discard)
+    if (!maxwell_discard_terminate) scf = (scf ^ 0x4B494C4Cull) * 0x100000001B3ull;  // (LARECOMP_KIL_DEMOTE)
     if (maxwell_tex_lod0) scf = (scf ^ 0x4C4F4430ull) * 0x100000001B3ull;  // (LARECOMP_TEX_LOD0)
     uint64_t stats = maxwell_stats_all ? 1 : 0;  // (LARECOMP_SHADER_STATS: all, and which shaders)
     for (int i = 0; i < maxwell_stats_nonly; i++) stats = (stats ^ maxwell_stats_only[i]) * 0x100000001B3ull;

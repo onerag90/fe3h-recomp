@@ -62,6 +62,10 @@ The start screen shows your own picture if you put one in the game files folder 
   stutter, and once in a while an effect drawn incompletely (a cut-in as outlines). Only the first time.
 - Above 1x internal resolution, a thin vertical line can show in dialogue boxes, where two pieces of the box meet. It's
   in the game's art: emulators show it too at higher resolutions.
+- On NVIDIA GPUs some units on the battle map (and patches of ground or water) can look blocky, in 2x2-pixel steps,
+  depending on the camera angle. AMD GPUs and the Steam Deck show them smooth. We're still looking for the cause.
+- On the Steam Deck, the very large battle-effect shaders are skipped (the driver takes too long over them), so a
+  battle effect can be missing a layer there.
 - Experience multiplier cheats can overflow the EXP bar on the results screen for some classes (archers); the game
   itself is fine.
 

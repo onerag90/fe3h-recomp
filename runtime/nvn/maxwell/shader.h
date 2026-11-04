@@ -106,7 +106,7 @@ extern uint64_t maxwell_gmem_base, maxwell_gmem_size;
 // submission - Steam Deck). Shaders reach a chunk through a table of device addresses (GL_EXT_buffer_reference).
 #define MAXWELL_GMEM_CHUNK_SHIFT 24
 extern bool maxwell_gmem_lazy;
-// GLSL KIL as discard (terminate) instead of demote (LARECOMP_DISCARD_TERMINATE=1; translate.c KIL)
+// GLSL KIL as discard (terminate, the default) or demote (LARECOMP_KIL_DEMOTE=1; translate.c KIL)
 extern bool maxwell_discard_terminate;
 // (diagnostic, LARECOMP_TEX_LOD0=1) fragment shaders' implicit-LOD lookups read level 0 (bias as the level): no derivatives
 extern bool maxwell_tex_lod0;

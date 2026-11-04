@@ -2,7 +2,7 @@
 
 Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
-## Unreleased
+## 0.1.7 (2026-11-04)
 
 ### Controls
 - **The soft reset (L + R + Start + Back) no longer opens the menu.** Back + Start opened this project's menu, so the
@@ -25,11 +25,6 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
   `LARECOMP_VK_GMEM_LAZY=1` turns the pieces on anywhere (for testing), `=0` off.
 
 ### Fixes
-- **NVIDIA: blocky units and ground on the battle map.** On NVIDIA GPUs some units (and the ground near them) came out
-  in flat 2x2-pixel blocks, depending on the camera angle; AMD was fine. Shaders that throw a pixel away (cut-outs,
-  the game's dithered fades) stopped it outright, which left its 2x2 neighbours unable to pick the right texture
-  detail. Thrown-away pixels now stay around as helpers, as on the Switch. `LARECOMP_DISCARD_TERMINATE=1` brings
-  back the old behaviour.
 - **The battle map paths' fix, done the way the hardware does it.** 0.1.6 brought the dirt paths back by swapping the
   rows of the 2x2 pixel groups shaders compare. The actual mistake was elsewhere: shaders can ask which way is up, and we
   always answered as if the image's origin were at the bottom, while FE3H draws from the top. The answer is now right
@@ -41,6 +36,13 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
   effect appears it can still miss a layer for a moment. `LARECOMP_VK_BIG_CS=0` skips them again. Not on the Steam
   Deck (or Linux with an AMD GPU) for now: its driver takes many seconds over each, and the game closed while it
   was building them. `LARECOMP_VK_BIG_CS=1` builds them there anyway.
+
+### For testers
+- Diagnostics from chasing NVIDIA's blocky battle-map units (not fixed yet): `LARECOMP_KIL_DEMOTE=1` (discarded pixels
+  stay as helpers), `LARECOMP_TEX_LOD0=1` (textures read without mip selection) and `LARECOMP_NO_A2C=1` (no alpha to
+  coverage; its use is logged as `[a2c]`). None of them changed the blocks on an RTX 3050 Ti, and neither did 32-bit
+  depth (`LARECOMP_VK_D24=0`) or `LARECOMP_NAN_SCRUB=0`.
+- The log names the graphics driver (`[vk] driver: ...`).
 
 ## 0.1.6 (2026-11-02)
 
