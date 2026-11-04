@@ -1063,6 +1063,7 @@ void vk_exec_init(void) {
     }
     st_defaults();
     maxwell_gmem_lazy = g_vk.gmem_lazy;
+    maxwell_discard_terminate = getenv("LARECOMP_DISCARD_TERMINATE") && atoi(getenv("LARECOMP_DISCARD_TERMINATE"));
     if (g_vk.gmem_lazy) LOG("[vk] guest heap for shaders: chunks imported as the game uses them%s\n",
                             getenv("LARECOMP_VK_GMEM_LAZY") ? " (LARECOMP_VK_GMEM_LAZY)" : "");
 }
@@ -1490,6 +1491,7 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     for (int i = 0; i < maxwell_nan_nonly; i++) scf = (scf ^ maxwell_nan_only[i]) * 0x100000001B3ull;
     if (maxwell_ydir_fix) scf = (scf ^ 0x59444952ull) * 0x100000001B3ull;  // (LARECOMP_YDIR=0: not mixed in)
     if (maxwell_gmem_lazy) scf = (scf ^ 0x47434855ull) * 0x100000001B3ull;  // (the heap in chunks: the GLSL differs)
+    if (maxwell_discard_terminate) scf = (scf ^ 0x4B494C4Cull) * 0x100000001B3ull;  // (KIL as discard)
     uint64_t stats = maxwell_stats_all ? 1 : 0;  // (LARECOMP_SHADER_STATS: all, and which shaders)
     for (int i = 0; i < maxwell_stats_nonly; i++) stats = (stats ^ maxwell_stats_only[i]) * 0x100000001B3ull;
     uint64_t g[6] = {(uint64_t)stage | (uint64_t)maxwell_glsl_warp64 << 8, maxwell_glsl_denorm_preserve, maxwell_gmem_base,

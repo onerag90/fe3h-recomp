@@ -106,6 +106,8 @@ extern uint64_t maxwell_gmem_base, maxwell_gmem_size;
 // submission - Steam Deck). Shaders reach a chunk through a table of device addresses (GL_EXT_buffer_reference).
 #define MAXWELL_GMEM_CHUNK_SHIFT 24
 extern bool maxwell_gmem_lazy;
+// GLSL KIL as discard (terminate) instead of demote (LARECOMP_DISCARD_TERMINATE=1; translate.c KIL)
+extern bool maxwell_discard_terminate;
 // GLSL: keep 32-bit denormals (SPIR-V DenormPreserve). Maxwell shaders pass integers through float registers and
 // varyings (a flat input read back with floatBitsToUint); small ones are denormal bit patterns, which a GPU that
 // flushes denormals (AMD) turns into 0. Set by the backend when the device supports it.

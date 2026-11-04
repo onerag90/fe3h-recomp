@@ -43,6 +43,7 @@ enum {
 
 uint64_t maxwell_gmem_base, maxwell_gmem_size;
 bool maxwell_gmem_lazy;  // (shader.h)
+bool maxwell_discard_terminate;  // (shader.h)
 bool maxwell_glsl_denorm_preserve;
 bool maxwell_glsl_warp64;
 bool maxwell_scf;
@@ -1049,7 +1050,12 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         c->info->uses_discard = true;
         if (getenv("LARECOMP_NO_DISCARD")) {
         } else if (!c->glsl) sp(&c->body, "    discard_fragment();\n");
-        else if (c->stage == STAGE_FRAGMENT) sp(&c->body, "    discard;\n");
+        // GLSL: demote, not discard. A discarded invocation stops, so later implicit derivatives in its 2x2 quad are
+        // undefined: NVIDIA then picked tiny mips for the quad's other pixels, and units on the battle map (drawn with
+        // a dithered discard) and the ground under them came out in flat 2x2 blocks (RTX 3060 / 3050 Ti; AMD kept
+        // going). Maxwell's KIL keeps the thread as a helper for derivatives; demote is that (device.c enables
+        // shaderDemoteToHelperInvocation). LARECOMP_DISCARD_TERMINATE=1 (maxwell_discard_terminate): discard again.
+        else if (c->stage == STAGE_FRAGMENT) sp(&c->body, maxwell_discard_terminate ? "    discard;\n" : "    demote;\n");
         else sp(&c->body, "    /* kil */\n");  // GLSL has discard in fragment shaders only
     } else if (OPM(0xe240000000000000ull, 0xfff0000000000020ull)) {  // BRA
         uint32_t target = norm_target((int64_t)pc + 8 + sbits(w, 20, 24));
@@ -2175,6 +2181,7 @@ static const char glsl_prelude[] =
     "#extension GL_KHR_shader_subgroup_vote : require\n"
     "#extension GL_KHR_shader_subgroup_ballot : require\n"
     "#extension GL_EXT_texture_shadow_lod : require\n"
+    "#extension GL_EXT_demote_to_helper_invocation : require\n"
     "#extension GL_EXT_spirv_intrinsics : require\n"
     "#define cbr(cb, off) cb[min((off) >> 4, uint(cb.length() - 1))][((off) >> 2) & 3u]\n"
     // (maxwell_glsl_warp64) a subgroup mask / ballot as the 32-lane warp of this lane's half, and that half's first lane
