@@ -3926,6 +3926,12 @@ static void draw_(CmdRec *r, bool indexed) {
         }
     }
     k.a2c = st.ms[0xC] != 0;
+    if (k.a2c) {  // (diagnostic) alpha to coverage: NVIDIA dithers it on single-sample targets, AMD thresholds it
+        static int off = -1, nlog;
+        if (off < 0) off = getenv("LARECOMP_NO_A2C") && atoi(getenv("LARECOMP_NO_A2C"));
+        if (nlog < 8) { nlog++; LOG("[a2c] alpha to coverage on a %u-sample pass%s\n", pass_samples, off ? ": off (LARECOMP_NO_A2C)" : ""); }
+        if (off) k.a2c = 0;
+    }
     k.topo_class = cls;
     k.poly_fill = st.poly[2] != 1;
     uint64_t ph = hash_words(0xcbf29ce484222325ull, &k, sizeof k);
