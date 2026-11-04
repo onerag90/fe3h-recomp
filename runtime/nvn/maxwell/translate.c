@@ -44,6 +44,7 @@ enum {
 uint64_t maxwell_gmem_base, maxwell_gmem_size;
 bool maxwell_gmem_lazy;  // (shader.h)
 bool maxwell_discard_terminate;  // (shader.h)
+bool maxwell_tex_lod0;  // (shader.h)
 bool maxwell_glsl_denorm_preserve;
 bool maxwell_glsl_warp64;
 bool maxwell_scf;
@@ -656,6 +657,10 @@ static void glsl_sample(Ctx *c, char *out, int slot, const char *const *co, cons
     int type = t->type;
     bool cube = type == TEXTYPE_CUBE || type == TEXTYPE_CUBE_ARRAY;
     int n = (type == TEXTYPE_1D || type == TEXTYPE_1D_ARRAY) ? 1 : (type == TEXTYPE_2D || type == TEXTYPE_2D_ARRAY) ? 2 : 3;
+    if (maxwell_tex_lod0 && c->stage == STAGE_FRAGMENT && (lod_kind == 0 || lod_kind == 2)) {  // (diagnostic: no derivatives)
+        if (lod_kind == 0) lod = "0.0f";
+        lod_kind = 1;
+    }
     if (c->stage != STAGE_FRAGMENT && lod_kind != 1 && lod_kind != 3) {  // (explicit gradients work in any stage)
         if (lod_kind == 0) lod = "0.0f";
         lod_kind = 1;

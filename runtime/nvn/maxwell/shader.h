@@ -108,6 +108,8 @@ extern uint64_t maxwell_gmem_base, maxwell_gmem_size;
 extern bool maxwell_gmem_lazy;
 // GLSL KIL as discard (terminate) instead of demote (LARECOMP_DISCARD_TERMINATE=1; translate.c KIL)
 extern bool maxwell_discard_terminate;
+// (diagnostic, LARECOMP_TEX_LOD0=1) fragment shaders' implicit-LOD lookups read level 0 (bias as the level): no derivatives
+extern bool maxwell_tex_lod0;
 // GLSL: keep 32-bit denormals (SPIR-V DenormPreserve). Maxwell shaders pass integers through float registers and
 // varyings (a flat input read back with floatBitsToUint); small ones are denormal bit patterns, which a GPU that
 // flushes denormals (AMD) turns into 0. Set by the backend when the device supports it.
