@@ -116,8 +116,9 @@ Extract each DLC's romfs into a folder named by its content id:
 extracted/dlc/010055D009F79001/romfs/...
 extracted/dlc/010055D009F79002/romfs/...
 ```
-The game sees every pack there as installed. The first launch converts each folder into a single image next to it
-(once; it takes extra disk space about the size of the DLC).
+Each `romfs` folder holds the DLC's extracted files (the same kind of extraction as the base game's romfs), not the
+`.nsp` itself. The game sees every pack there as installed and reads it straight from its folder. The start screen
+shows how many packs it found ("v1.2.0 · 6 DLC packs").
 
 ### Cheats
 
