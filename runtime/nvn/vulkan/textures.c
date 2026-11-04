@@ -866,6 +866,20 @@ VkSampler vk_sampler(NvnSamplerDesc *d) {
     if (si.maxLod < si.minLod) si.maxLod = si.minLod;
     si.mipLodBias = d->lod_bias;
     if (d->max_aniso > 1) { si.anisotropyEnable = VK_TRUE; si.maxAnisotropy = fminf(d->max_aniso, 16); }
+    // Anisotropic filtering with a nearest filter is left to the implementation in Vulkan: AMD filters linearly anyway,
+    // NVIDIA takes the nearest texels - FE3H's battle-map units and terrain turned blocky at oblique angles on an RTX
+    // 3060 (the game asks for anisotropy with nearest filters on some samplers). Linear there, as AMD and the Switch
+    // show them. LARECOMP_ANISO_NEAREST=1 keeps the nearest filters.
+    static int aniso_nearest = -1;
+    if (aniso_nearest < 0) aniso_nearest = getenv("LARECOMP_ANISO_NEAREST") != NULL;
+    if (si.anisotropyEnable && !aniso_nearest &&
+        (si.magFilter == VK_FILTER_NEAREST || si.minFilter == VK_FILTER_NEAREST || (mf > 1 && si.mipmapMode == VK_SAMPLER_MIPMAP_MODE_NEAREST))) {
+        static int nlog;
+        if (nlog++ < 4) LOG("[tex] sampler with anisotropy x%.0f and nearest filtering (mag %u, min %u): filtered linearly\n",
+                            si.maxAnisotropy, d->mag_filter, mf);
+        si.magFilter = si.minFilter = VK_FILTER_LINEAR;
+        if (mf > 1) si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    }
     static float lodmin = -1;
     if (lodmin < 0) lodmin = getenv("LARECOMP_LOD_MIN") ? (float)atof(getenv("LARECOMP_LOD_MIN")) : 0;
     if (lodmin > 0 && mf > 1) si.minLod = fmaxf(si.minLod, lodmin);

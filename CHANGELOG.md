@@ -25,6 +25,11 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
   `LARECOMP_VK_GMEM_LAZY=1` turns the pieces on anywhere (for testing), `=0` off.
 
 ### Fixes
+- **NVIDIA: blocky units and ground on the battle map.** Seen from an angle, some unit models (and patches of
+  terrain) looked pixelated on an RTX 3060, while the same scene was smooth on AMD. The game asks for anisotropic
+  filtering together with nearest-texel filtering on some textures, a combination graphics drivers may handle as they
+  like: AMD's smooths anyway, NVIDIA's doesn't. Those textures are now filtered smoothly everywhere.
+  `LARECOMP_ANISO_NEAREST=1` restores the old behaviour.
 - **The battle map paths' fix, done the way the hardware does it.** 0.1.6 brought the dirt paths back by swapping the
   rows of the 2x2 pixel groups shaders compare. The actual mistake was elsewhere: shaders can ask which way is up, and we
   always answered as if the image's origin were at the bottom, while FE3H draws from the top. The answer is now right
