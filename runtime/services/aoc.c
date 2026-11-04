@@ -81,8 +81,10 @@ static void dlc_scan(void) {
             LOG("[aoc] %s: no romfs folder, left out\n", x->dir);
             continue;
         }
-        if (has && folder && unlink(bin) == 0)  // (an older version's image: the folder is read directly now)
-            LOG("[aoc] removed %s (the DLC is read from its romfs folder now)\n", bin);
+        if (has && folder) {  // (an older version's image: the folder is read directly now)
+            if (unlink(bin) == 0) LOG("[aoc] removed %s (the DLC is read from its romfs folder now)\n", bin);
+            else LOG("[aoc] couldn't remove %s (%s): the DLC is read from its romfs folder anyway\n", bin, strerror(errno));
+        }
         x->id = id;
         x->fd = -1;
         x->open = false;

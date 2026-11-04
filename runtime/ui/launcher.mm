@@ -12,6 +12,8 @@
 #include <SDL3/SDL.h>
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
+#include <string.h>
 #include <pthread.h>
 #include <string>
 #include <sys/stat.h>
@@ -1061,6 +1063,19 @@ extern "C" void launcher_run(const char *root) {
     if (check_copied_files(g_root).empty() && file_exists(g_root + "/romfs.bin") &&
         rt_remove_game_file(g_root.c_str(), "romfs.bin"))
         fprintf(stderr, "[launcher] removed the old game data image (romfs.bin)\n");
+    // ... and each DLC pack's (runtime/services/aoc.c does it too, but only once the game looks for DLC)
+    if (DIR *d = opendir((g_root + "/dlc").c_str())) {
+        while (struct dirent *e = readdir(d)) {
+            std::string id = e->d_name, pk = g_root + "/dlc/" + id;
+            if (id.size() != 16 || id.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) continue;
+            if (!is_dir(pk + "/romfs") || !file_exists(pk + "/romfs.bin")) continue;
+            if (remove((pk + "/romfs.bin").c_str()) == 0)
+                fprintf(stderr, "[launcher] removed DLC %s's old data image (romfs.bin)\n", id.c_str());
+            else
+                fprintf(stderr, "[launcher] couldn't remove %s/romfs.bin (%s)\n", pk.c_str(), strerror(errno));
+        }
+        closedir(d);
+    }
     std::string status = check_game_files(g_root);
     if (status.empty()) load_background(dev);
     std::vector<std::string> seeds;  // (no randomizer seeds for this game: PLAY is the game itself)
