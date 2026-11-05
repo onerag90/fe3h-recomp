@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <pthread.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -80,6 +81,29 @@ static void dlc_scan(void) {
         if (!has && !folder) {
             LOG("[aoc] %s: no romfs folder, left out\n", x->dir);
             continue;
+        }
+        if (folder && !has) {  // a packed DLC (.nsp / .nca / .xci) put where its extracted files belong: hung the game at start
+            const char *packed = NULL;
+            static char nmbuf[256];
+            DIR *r = opendir(chk);
+            if (r) {
+                struct dirent *f;
+                while ((f = readdir(r))) {
+                    const char *dot = strrchr(f->d_name, '.');
+                    if (dot && (!strcasecmp(dot, ".nsp") || !strcasecmp(dot, ".nca") || !strcasecmp(dot, ".xci") ||
+                                !strcasecmp(dot, ".nsz"))) {
+                        snprintf(nmbuf, sizeof nmbuf, "%s", f->d_name);
+                        packed = nmbuf;
+                        break;
+                    }
+                }
+                closedir(r);
+            }
+            if (packed) {
+                LOG("[aoc] %s: romfs holds %s, not the DLC's extracted files: left out (extract its romfs there)\n",
+                    x->dir, packed);
+                continue;
+            }
         }
         if (has && folder) {  // (an older version's image: the folder is read directly now)
             if (unlink(bin) == 0) LOG("[aoc] removed %s (the DLC is read from its romfs folder now)\n", bin);
