@@ -43,3 +43,15 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
 - NVIDIA blocky units (above).
 - Thin vertical line in dialogue boxes above 1x: in the game's art, low priority.
 - On NVIDIA and the Steam Deck, a battle effect can miss a layer (large shaders skipped).
+
+## Current state (2026-11-07)
+- **Released:** 0.1.8 (NVIDIA memory fix; DLC setup checks). The maintainer is taking a break from active development.
+- **Waiting on testers:**
+  - DLC user who put `.nsp` files in the romfs folders: told to extract each pack's romfs and restore a clean base
+    `romfs` (he had edited DATA0.BIN / DATA1.BIN). No confirmation yet.
+- **Open, parked:** NVIDIA 2x2 blocky units (see the driver table for what's ruled out). Next step: a RenderDoc
+  capture on the NVIDIA laptop of one blocky frame, to find the draw that produces the blocks.
+- **Ideas, not started:** a "no DLC found" warning / DLC picker on the start screen; reading .nsp / .xci directly
+  (needs prod.keys and update patching: about 1.5-2 weeks, tabled); porting more of upstream LAS's fixes by topic.
+- **Diagnostic switches in the build** (for testers): `LARECOMP_KIL_DEMOTE`, `LARECOMP_TEX_LOD0`, `LARECOMP_NO_A2C`,
+  `LARECOMP_VK_D24=0`, `LARECOMP_NAN_SCRUB=0`, `LARECOMP_VK_BIG_CS`, `LARECOMP_VK_GMEM_LAZY`.
