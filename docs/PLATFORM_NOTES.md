@@ -1,0 +1,45 @@
+# FE3H Recomp: Platform Notes
+
+The FE3H-specific companion to the general recomp playbook (kept separately). This covers what's particular to this
+project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No analysis of the game's own code goes here.
+
+## Base and workflow
+- **Base:** a fork of LAS Recomp (branch `fe3h`; upstream: github.com/peiikai/LASRecomp). It has
+  drifted far from upstream; port upstream fixes selectively, by topic (as with the romfs-from-folder change), rather
+  than merging.
+- **Repo:** gitlab.com/onerag90/fe3h-recomp. Changes arrive as patches: `git am <name>.patch`, then
+  `make -j$(nproc)` in the MSYS2 UCRT64 shell.
+- **Release:** bump `FE3H_VERSION` (runtime/ui/launcher.mm), date the CHANGELOG section, `make dist`, push, tag
+  `vX.Y.Z`, GitLab release with notes and `build/dist/FE3H-Recomp-X.Y.Z-windows.zip`.
+- **Test hardware:** AMD RX 9070 desktop (1440p), NVIDIA RTX 3050 Ti laptop, plus testers on the Steam Deck (Proton)
+  and NVIDIA RTX 3060 / 4060 Ti.
+- **Logs:** `fe3hrecomp.log` in the program folder (release builds), or `run.log` when run from the shell with
+  `--play > run.log 2>&1`. The log never contains game code.
+
+## Game data
+- Game version 1.2.0, the player's own dump: `extracted/exefs` and `extracted/romfs` (3,696 files in a clean copy).
+- DLC: `extracted/dlc/<content id>/romfs/` holding the extracted files, never the `.nsp`. Six packs,
+  010055D009F79001 to …006.
+- The game reads romfs folders directly; old `romfs.bin` images are deleted automatically.
+
+## Graphics pipeline (ours)
+- NVN calls → Vulkan; Maxwell shaders → GLSL (structured control flow) → SPIR-V. The translation cache key mixes in
+  every translator setting; changing the translator rebuilds all shaders once.
+- Post-processing: SMAA, FSR1 upscale / area downscale, RCAS sharpening.
+- NVN window origin mode 1 (upper-left): `SR_Y_DIRECTION` is +1 there (the battle-map paths fix).
+
+## Driver quirks met so far
+| Driver | Quirk | What we do |
+|---|---|---|
+| Mesa RADV (Steam Deck, Linux; also under Proton) | Re-checks every page of a large imported host buffer at each submission (~22 ms for 3.2 GB). | Guest heap imported in 16 MB chunks on demand (`LARECOMP_VK_GMEM_LAZY`). |
+| RADV | Very large compute shaders take 10+ s to compile; sessions ended silently while building them. | Skipped by default (`LARECOMP_VK_BIG_CS`). |
+| RADV under Proton | Device name may lack "RADV" ("AMD VANGOGH"). | Detect by driver ID, not name. |
+| NVIDIA (Windows) | Very large compute shaders: memory grew to ~8 GB over 20 min on a 16 GB laptop. | Skipped by default; only AMD's own driver builds them. |
+| NVIDIA | Some battle-map units / ground / water render in 2x2-pixel blocks, angle-dependent. | **Open.** Ruled out: stale textures, anisotropic filtering, discard vs demote, mip selection, depth format, NaN scrubbing, alpha to coverage (not used). Next: a RenderDoc capture on the NVIDIA laptop to find the draw. |
+| AMD integrated (Windows) | Faults on one import of the whole heap (upstream finding). | Heap chunks there too. |
+| Proton (Wine) write watch | Page write tracking makes submissions very slow. | Tracking turns itself off when submissions are slow. |
+
+## Known open issues
+- NVIDIA blocky units (above).
+- Thin vertical line in dialogue boxes above 1x: in the game's art, low priority.
+- On NVIDIA and the Steam Deck, a battle effect can miss a layer (large shaders skipped).
