@@ -2,7 +2,7 @@
 
 Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
-## Unreleased
+## 0.1.8 (2026-11-07)
 
 ### Fixes
 - **NVIDIA: the game's memory use climbing to ~8 GB.** The very large battle-effect shaders that 0.1.7 started
