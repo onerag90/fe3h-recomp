@@ -2,6 +2,16 @@
 
 Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
+## Unreleased
+
+### Fixes
+- **NVIDIA: the game's memory use climbing to ~8 GB.** The very large battle-effect shaders that 0.1.7 started
+  building made NVIDIA's driver use a lot of memory: on a 16 GB laptop, Windows ran out after about 20 minutes and
+  froze on Alt+Tab. They're skipped again on NVIDIA (and other GPUs apart from AMD on Windows), as in 0.1.6; a battle
+  effect can miss a layer there. `LARECOMP_VK_BIG_CS=1` builds them anyway.
+- **DLC:** a pack folder holding an `.nsp` / `.nca` instead of the extracted files is left out (it hung the game at
+  start), and the start screen removes the packs' old `romfs.bin` along with the base game's.
+
 ## 0.1.7 (2026-11-04)
 
 ### Controls

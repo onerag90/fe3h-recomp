@@ -64,8 +64,8 @@ The start screen shows your own picture if you put one in the game files folder 
   in the game's art: emulators show it too at higher resolutions.
 - On NVIDIA GPUs some units on the battle map (and patches of ground or water) can look blocky, in 2x2-pixel steps,
   depending on the camera angle. AMD GPUs and the Steam Deck show them smooth. We're still looking for the cause.
-- On the Steam Deck, the very large battle-effect shaders are skipped (the driver takes too long over them), so a
-  battle effect can be missing a layer there.
+- On NVIDIA GPUs and the Steam Deck, the very large battle-effect shaders are skipped (their drivers take too long and
+  too much memory over them), so a battle effect can be missing a layer there.
 - Experience multiplier cheats can overflow the EXP bar on the results screen for some classes (archers); the game
   itself is fine.
 

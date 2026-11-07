@@ -3670,13 +3670,16 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
     // now (some battle effects had been missing a layer). LARECOMP_VK_BIG_CS=0 skips them again. Large ones on their
     // own thread, the rest on the workers. Not on Mesa's AMD driver (RADV: Steam Deck, also under Proton) by default:
     // there a 3,971-instruction one took 15.8 s in the driver, and both of a Deck's sessions ended without a word while
-    // it was building 9,000 - 18,000-instruction ones. LARECOMP_VK_BIG_CS=1 builds them there too.
+    // it was building 9,000 - 18,000-instruction ones. Nor on NVIDIA: on an RTX 3060 laptop (16 GB) the builds ran
+    // past 10 s and the game grew to ~8 GB over 20 minutes, until Windows paged and froze on Alt+Tab; skipped, the
+    // same 2.5-hour session stayed under 1 GB. So by default only AMD's own driver builds them (an RX 9070 for hours,
+    // no growth). LARECOMP_VK_BIG_CS=1 / =0 builds / skips them on any GPU.
     static int big = -1;
     if (big < 0) {
         const char *e = getenv("LARECOMP_VK_BIG_CS");
-        big = e && *e ? atoi(e) != 0 : !g_vk.radv;
+        big = e && *e ? atoi(e) != 0 : g_vk.props.vendorID == 0x1002 && !g_vk.radv;
         if (!big) LOG("[compute] very large compute shaders (over 4000 instructions) are skipped%s\n",
-                      e && *e ? " (LARECOMP_VK_BIG_CS=0)" : " on this driver (LARECOMP_VK_BIG_CS=1 builds them)");
+                      e && *e ? " (LARECOMP_VK_BIG_CS=0)" : " on this GPU / driver (LARECOMP_VK_BIG_CS=1 builds them)");
     }
     if (cp->si->num_insts > 4000 && !big) {
         static int nlog;
