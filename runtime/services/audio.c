@@ -1131,12 +1131,27 @@ static void *renderer_tick(void *arg) {
                 target / (2 * (int)sizeof(float)));
         }
     }
+    // With a device: frames at the audio clock (one per N samples' time), not back to back whenever the queue is below
+    // target. A device that takes large periods (PipeWire's default 1024 frames) drains the queue by ~5 frames at once;
+    // rendering those in one burst left the game no time between them to fill the aux return rings (FE3H's own
+    // effects: 4 frames per lap), so they were read a lap stale - a 20 ms comb, "metallic" sound. Back to back only
+    // when the queue runs low (startup, a stall), so the device never runs dry.
+    const int low = target / 2;
+    const uint64_t period = (uint64_t)N * 1000000000ull / (r->sample_rate ? r->sample_rate : 48000);
     while (!r->quit) {
         if (r->stream) {
-            while (SDL_GetAudioStreamQueued(r->stream) >= target && !r->quit) {
-                struct timespec ts = {0, 1000000};
+            for (;;) {
+                int q = SDL_GetAudioStreamQueued(r->stream);
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                uint64_t t = now.tv_sec * 1000000000ull + now.tv_nsec;
+                if (r->quit || q < low || (q < target && t >= next)) break;  // (running low: now; else on time)
+                uint64_t wait = q < target && next - t < 1000000 ? next - t : 1000000;
+                struct timespec ts = {0, (long)wait};
                 nanosleep(&ts, NULL);
             }
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            uint64_t t = now.tv_sec * 1000000000ull + now.tv_nsec;
+            next = next && t < next + period ? next + period : t + period;  // (far behind: from now again)
         } else {
             clock_gettime(CLOCK_MONOTONIC, &now);
             uint64_t t = now.tv_sec * 1000000000ull + now.tv_nsec;

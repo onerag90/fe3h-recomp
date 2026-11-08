@@ -28,6 +28,16 @@ Steam with Steam Input on, the game sees Steam's virtual Xbox controller (Xbox p
 If the AppImage won't start with a FUSE error, install your distribution's `fuse3` package (the AppImage runtime
 needs `fusermount3`), or run it as `./LAS.Recomp-...-linux-x86_64.AppImage --appimage-extract-and-run`.
 
+### Audio: metallic / robotic sound effects
+On PipeWire (the default sound server on most current distributions) builds without the renderer pacing fix (see
+"Differences" below) play some sound effects hollow and metallic, while still at the right moments. Starting the
+game with a smaller audio device period works around it:
+
+    SDL_AUDIO_DEVICE_SAMPLE_FRAMES=256 ./build/fe3hrecomp
+
+(or in front of the AppImage). The log's `[audren] device 48000 Hz, N frames/period` line shows the period in use;
+PipeWire's default is 1024. Builds with the fix sound right at any period, so the variable is then not needed.
+
 ## Building from source
 Ubuntu / Debian packages (other distributions: the same libraries under their names; SDL3 3.2 or newer):
 
@@ -91,6 +101,13 @@ files or fonts.
 - Without the user's Switch fonts the game text uses DejaVu Sans (TrueType; the game's font engine can't use CFF
   fonts such as Noto Sans CJK).
 - Pages: 4K and 16K kernels (Asahi) work; 64K-page kernels (some ARM servers) are not supported.
+- Audio renderer pacing (`renderer_tick`, runtime/services/audio.c): frames are rendered at the audio clock, one per
+  frame's time (5 ms), not back to back whenever SDL's queue is below target. PipeWire takes 1024-frame periods, so
+  each pull drained ~5 renderer frames, rendered in one burst; the game's own effects (aux send / return rings of 4
+  frames per lap) got no time to run between them and their returns were read a lap (20 ms) stale, a comb filter:
+  the metallic sound above. ~10 ms periods (WASAPI on Windows; Wine's PulseAudio driver, so the Windows build under
+  Proton) drained 2 frames at a time, within the ring.
+  Frames still go back to back while the queue is below half its target (startup, a stall).
 
 ## Testing on ARM (aarch64): what to report
 The aarch64 AppImage is experimental: built on x86-64, only its start screen has run (emulated): reports from real hardware
