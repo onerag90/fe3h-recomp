@@ -9,6 +9,9 @@
 //   11 SendInputBufferForDecode(int, int off, int size, int64 time, uint32 flags),
 //   12 AcquireOutputBufferIndex(int*, int64*, uint32*, int*), 13 GetOutputBuffer(int, Buffer*),
 //   15 ReleaseOutputBufferIndex(int), 18 GetOutputBufferFormat(int, MediaData*).
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE  // process_vm_readv (peek_str)
+#endif
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/time.h>
@@ -17,6 +20,9 @@
 #include <pthread.h>
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__linux__)
+#include <sys/uio.h>
+#include <unistd.h>
 #endif
 #include <stdlib.h>
 #include <string.h>
@@ -429,8 +435,22 @@ static const char *peek_str(uint64_t a, char *buf, size_t cap) {
         if (!ReadProcessMemory(GetCurrentProcess(), (const void *)(uintptr_t)a, buf, 16, &got) || got == 0) return NULL;
     }
     buf[got] = 0;
+#elif defined(__linux__)
+    // (the same from this process itself: an unmapped page fails with EFAULT instead of faulting. One iovec per page,
+    // so a string that ends close to the end of a mapping is still read up to there.)
+    struct iovec local = {buf, cap - 1}, remote[3];
+    int nr = 0;
+    for (uint64_t p = a, end = a + cap - 1; p < end && nr < 3; nr++) {
+        uint64_t next = (p | 0xFFF) + 1;
+        remote[nr].iov_base = (void *)(uintptr_t)p;
+        remote[nr].iov_len = (size_t)((next < end ? next : end) - p);
+        p = next;
+    }
+    ssize_t got = process_vm_readv(getpid(), &local, 1, remote, (unsigned long)nr, 0);
+    if (got <= 0) return NULL;
+    buf[got] = 0;
 #else
-    return NULL;
+    return NULL;  // (macOS: not implemented)
 #endif
     size_t n = strnlen(buf, cap - 1);
     if (n < 4) return NULL;
