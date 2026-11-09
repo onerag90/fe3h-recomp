@@ -44,14 +44,35 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
 - Thin vertical line in dialogue boxes above 1x: in the game's art, low priority.
 - On NVIDIA and the Steam Deck, a battle effect can miss a layer (large shaders skipped).
 
-## Current state (2026-11-07)
+## Current state (2026-11-09)
 - **Released:** 0.1.8 (NVIDIA memory fix; DLC setup checks). The maintainer is taking a break from active development.
-- **Waiting on testers:**
+- **Waiting on others:**
+  - MR !1 (crast1): audio renderer pacing for PipeWire (sound effects metallic on Linux: 1024-frame device periods
+    made the renderer burst ~5 frames, so the game's aux effect returns were read a lap stale). Reviewed: logic sound,
+    no game code. Asked to pace only when the device period is over two renderer frames (PipeWire's 1024), so Windows /
+    Proton (480) keep the current path, and to log which path runs. Then one Windows session before merging.
+  - Thin grey line along the right and bottom edges (RTX 3060 laptop, 1080p fullscreen, 1x, SMAA): one pixel, in every
+    scene, most visible in dark interiors; windowed hides it (the image is shrunk to the window). The present pass
+    is 1:1 with a full crop there, not the cause. Asked: anti-aliasing off; then 2x. Gone with AA off: our SMAA. Gone
+    only at 2x: the game image's own edge.
+  - Startup crash on an RTX 5070 Ti, DLC off too: base romfs had 3,794 files (clean: 3,696); the crash is in the
+    game's code about 256 romfs reads in. Asked for a clean re-extract (1.2.0, no mods) and which extraction tool.
   - DLC user who put `.nsp` files in the romfs folders: told to extract each pack's romfs and restore a clean base
     `romfs` (he had edited DATA0.BIN / DATA1.BIN). No confirmation yet.
 - **Open, parked:** NVIDIA 2x2 blocky units (see the driver table for what's ruled out). Next step: a RenderDoc
   capture on the NVIDIA laptop of one blocky frame, to find the draw that produces the blocks.
-- **Ideas, not started:** a "no DLC found" warning / DLC picker on the start screen; reading .nsp / .xci directly
-  (needs prod.keys and update patching: about 1.5-2 weeks, tabled); porting more of upstream LAS's fixes by topic.
+- **Next up: mod support** (translations requested often; they ship as mods). Plan: a romfs overlay,
+  `mods/<name>/romfs/` read before `extracted/romfs/`, with order and on/off, keeping the base romfs clean. exefs / IPS
+  code mods can't apply (the code is precompiled); small ones are cheats. First: look at a real translation mod's
+  layout (whole DATA0 / DATA1 files, or entries inside them?) and whether it brings fonts. Launcher Mods tab later.
+- **Ideas, not started:**
+  - Launcher / log warning when the base romfs isn't 3,696 files (two reports so far).
+  - DLC 004 / 005 load as 0 MB; some extraction tools may write no `romfs` folder for them, and the launcher then
+    leaves them out. Unconfirmed.
+  - Non-AVX2 fallback (player request): the game code builds with `GENARCH=-march=x86-64-v3`; the lifted code is
+    portable C, so v2 works in principle, but FMA becomes software `fma()`. Measure fps with
+    `GENARCH=-march=x86-64-v2` first; if acceptable, choose by CPU at first launch; needs a pre-Haswell tester.
+  - A "no DLC found" warning / DLC picker on the start screen; reading .nsp / .xci directly (needs prod.keys and
+    update patching: about 1.5-2 weeks, tabled); porting more of upstream LAS's fixes by topic.
 - **Diagnostic switches in the build** (for testers): `LARECOMP_KIL_DEMOTE`, `LARECOMP_TEX_LOD0`, `LARECOMP_NO_A2C`,
   `LARECOMP_VK_D24=0`, `LARECOMP_NAN_SCRUB=0`, `LARECOMP_VK_BIG_CS`, `LARECOMP_VK_GMEM_LAZY`.
