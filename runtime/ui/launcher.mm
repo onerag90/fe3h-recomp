@@ -1140,7 +1140,7 @@ static void mods_changed() {  // (after a place changed) saved, re-sorted, descr
     mods_describe();
 }
 
-void launcher_mods_tab(float sc) {
+extern "C" void launcher_mods_tab(float sc) {  // (menu.mm declares it inside extern "C")
     static int last_frame = -10;  // (shown again after a while: scanned again, for mods added outside)
     if (ImGui::GetFrameCount() - last_frame > 2) g_mods_dirty = true;
     last_frame = ImGui::GetFrameCount();
