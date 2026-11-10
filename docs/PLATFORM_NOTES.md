@@ -60,7 +60,10 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
   - Startup crash on an RTX 5070 Ti, DLC off too: base romfs had 3,794 files (clean: 3,696); the crash is in the
     game's code about 256 romfs reads in. Asked for a clean re-extract (1.2.0, no mods) and which extraction tool.
   - MR !2 (nvanadium1): native Linux x86-64 build packaged as an AppImage (`make appimage`); the player's PC builds
-    `fe3hgame.so` from their own files. Data folder moves to `~/.local/share/fe3hrecomp`. Under review.
+    `fe3hgame.so` from their own files. Data folder moves to `~/.local/share/fe3hrecomp`. Reviewed: no game code,
+    Windows / Proton path untouched. Asked: delete `tools/linux/rando_helper.sh`, keep the Controllers and ARM-report
+    sections of `docs/linux.md`, no hardcoded version in its commands. Decision: ship the AppImage, labelled
+    community-maintained with no support promised; only tested by the author (AMD RX 9060 XT, to the title screen).
 - **Open, parked:** NVIDIA 2x2 blocky units (see the driver table for what's ruled out). Next step: a RenderDoc
   capture on the NVIDIA laptop of one blocky frame, to find the draw that produces the blocks.
 - **Next up: mod support** (translations requested often; they ship as mods). Plan: a romfs overlay,
