@@ -52,12 +52,12 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Language and region:** mods replace one language's text of one region. The Russian translation replaces the
   European English text (`ENG_E` folders); our "English" is US English (`ENG_U`), so its text didn't show until
   Language was set to Russian (the game falls back to European English for it). Fodlan wants American English.
-  "Auto" follows the PC's language on Linux only; on Windows / macOS it's US English. Planned: an "English (UK)"
-  language (`en-GB`); a mod states its language and region, and the Mods tab warns when the game would read
-  another.
+  "Auto" follows the PC's language on Linux only; on Windows / macOS it's US English. "English (UK)" (`en-GB`)
+  added 2026-11-10: the Russian translation shows with it (tested). Planned: a mod states its language and region,
+  and the Mods tab warns when the game would read another.
 - **Open:** Fodlan's index keeps the base size for `msgdata.bin` but ships a larger file (does the game read the
   index size or the file size?); INFO2's second number; the per-mod counts in the log include the INFO files.
-- **Next:** a Mods tab on the start screen (list, on / off, order, conflict and language warnings), English (UK).
+- **Next:** a Mods tab on the start screen (list, on / off, order, conflict and language warnings).
 
 ## Driver quirks met so far
 | Driver | Quirk | What we do |

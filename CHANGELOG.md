@@ -10,6 +10,9 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
   folder name in `mods/load_order.txt`, one per line, later lines winning. The game files themselves stay untouched.
   Mods that each ship their own update index are merged, and the log names conflicts between mods. Code mods (exefs)
   can't apply to the recompiled game. Tested with Fodlan Reborn (and its DLC patch) and a Russian translation.
+- **English (UK) language.** The game has US and European English text; Settings > Language now offers both
+  (English is now English (US)). Translation mods that replace the European English text, such as the Russian one,
+  need English (UK).
 - **Warning when the game files aren't a clean 1.2.0 copy** (extra or edited files, e.g. a mod installed into them),
   on the start screen and in the log. Mods belong in the mods folder instead.
 
