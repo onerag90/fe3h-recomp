@@ -28,6 +28,31 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
 - Post-processing: SMAA, FSR1 upscale / area downscale, RCAS sharpening.
 - NVN window origin mode 1 (upper-left): `SR_Y_DIRECTION` is +1 there (the battle-map paths fix).
 
+## Mods (design, 2026-11-10; not built yet)
+Studied: Fodlan Reborn (overhaul) + its DLC patch, and a Russian translation (1.0.4). All three are data only (`romfs`,
+no exefs / IPS / plugins), so mod support can live entirely in the runtime.
+- **How FE3H mods work:** the game's own update system. Each `romfs/patchN/` has an index, `INFO0.bin` (entries of
+  0x120 bytes: entry id, size, size, flag, then a 0x100-byte `rom:/...` path) and `INFO2.bin` (the entry count, then a
+  second number that stays the same in every mod). The base 1.2.0 patch4 index has 1,210 entries, all pointing into
+  `rom:/patch1`-`patch4`. Mods (a) replace files in place at the update's own paths (`patch4/nx/data/fixed_*.bin`,
+  `patch4/common/common/msgdata.bin`, `patch3/...`), and (b) ship a complete `patch4/INFO0.bin` + `INFO2.bin` that
+  keeps every base entry and redirects / adds entries to their own files under `romfs/mods/`. Fodlan: 21 entries
+  changed, 75 added; the Russian translation: 57 changed (the main text files among them), 1,845 added; no entry ids in
+  common. The Fodlan DLC patch replaces DLC 004's whole (small) `DATA0` / `DATA1.bin`.
+- **Plan:** `mods/<name>/romfs/` (the Yuzu / Ryujinx layout, so emulator mod folders copy over unchanged) and
+  `mods/<name>/dlc/<content id>/romfs/`, enabled and ordered by a settings list; a file opened by the game is looked
+  up in the enabled mods first, then `extracted/romfs` (kept clean). Since every mod ships a full patch4 index, the
+  runtime builds one merged index at startup: base, then each mod's differences from base, lowest priority first, and
+  the new count in INFO2. Each merged entry points at its own mod's file (two mods may both have `mods/0`). The log
+  (later the Mods tab) names entries / files changed by more than one enabled mod; order decides.
+- **Language:** mods replace one language's text (Fodlan requires American English). Our language setting "Auto"
+  follows the PC's language, so a German PC gets German text and the mod's text changes don't show. A mod should
+  state its language; the start screen warns or switches.
+- **To check when building it:** Fodlan's index keeps the base size for `msgdata.bin` but ships a larger file (does
+  the game read the index size or the file size?); INFO2's second number.
+- **First step:** the overlay + merged index without UI; test each mod alone, then Fodlan + the Russian translation.
+  Then a Mods tab on the start screen.
+
 ## Driver quirks met so far
 | Driver | Quirk | What we do |
 |---|---|---|
@@ -79,14 +104,13 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
     Needs a rebase (MR !1 also changed `docs/linux.md`); a Steam Deck tester to try it before release.
 - **Open, parked:** NVIDIA 2x2 blocky units (see the driver table for what's ruled out). Likely candidate now: the
   Reddit user's fix above; test it on the RTX 3050 Ti at 1x and 2x before a RenderDoc capture.
-- **Next up: mod support** (translations requested often; they ship as mods). Plan: a romfs overlay,
-  `mods/<name>/romfs/` read before `extracted/romfs/`, with order and on/off, keeping the base romfs clean. exefs / IPS
-  code mods can't apply (the code is precompiled); small ones are cheats. First: look at a real translation mod's
-  layout (whole DATA0 / DATA1 files, or entries inside them?) and whether it brings fonts. Launcher Mods tab later.
+- **Done, not released:** warning on the start screen and in the log when the game files aren't a clean 1.2.0 copy
+  (romfs file count 3,696; sizes of DATA0.bin, DATA1.bin, patch4/INFO0.bin), after two crash reports with modified
+  files. A warning only. The expected values come from one dump: if a clean dump from another tool trips it, adjust.
+- **Next up: mod support** (translations requested often; they ship as mods): see "Mods" above. exefs / IPS code mods
+  can't apply (the code is precompiled); small ones are cheats. DLC 004 / 005 "0 MB": not a bug, those packs are
+  75 KB and 33 KB.
 - **Ideas, not started:**
-  - Launcher / log warning when the base romfs isn't 3,696 files (two reports so far).
-  - DLC 004 / 005 load as 0 MB; some extraction tools may write no `romfs` folder for them, and the launcher then
-    leaves them out. Unconfirmed.
   - Non-AVX2 fallback (player request): the game code builds with `GENARCH=-march=x86-64-v3`; the lifted code is
     portable C, so v2 works in principle, but FMA becomes software `fma()`. Measure fps with
     `GENARCH=-march=x86-64-v2` first; if acceptable, choose by CPU at first launch; needs a pre-Haswell tester.
