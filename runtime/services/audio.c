@@ -1121,22 +1121,45 @@ static void *renderer_tick(void *arg) {
     uint64_t next = 0;
     struct timespec now;
     int target = 4 * frame_bytes;  // queued audio to keep ahead of the device: >= 2 device periods
+    int paced = 0;                 // frames at the audio clock (below), only for devices with long periods
     if (r->stream) {
         SDL_AudioSpec dev;
         int dev_frames = 0;
         if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(r->stream), &dev, &dev_frames) && dev_frames > 0) {
             int t = (2 * dev_frames * (int)r->sample_rate / (dev.freq ? dev.freq : 48000) + (int)N) * 2 * (int)sizeof(float);
             if (t > target) target = t;
-            LOG("[audren] device %d Hz, %d frames/period; queue target %d samples\n", dev.freq, dev_frames,
-                target / (2 * (int)sizeof(float)));
+            paced = dev_frames * (int)r->sample_rate / (dev.freq ? dev.freq : 48000) > 2 * (int)N;
+            LOG("[audren] device %d Hz, %d frames/period; queue target %d samples; paced %d\n", dev.freq, dev_frames,
+                target / (2 * (int)sizeof(float)), paced);
         }
     }
+    // Paced (a device period longer than two frames): frames at the audio clock (one per N samples' time), not back to
+    // back whenever the queue is below target. A device that takes large periods (PipeWire's default 1024 frames)
+    // drains the queue by ~5 frames at once; rendering those in one burst left the game no time between them to fill
+    // the aux return rings (FE3H's own effects: 4 frames per lap), so they were read a lap stale - a 20 ms comb,
+    // "metallic" sound. Back to back only when the queue runs low (startup, a stall), so the device never runs dry.
+    // Devices with short periods (~10 ms, e.g. WASAPI) keep the plain refill below target.
+    const int low = target / 2;
+    const uint64_t period = (uint64_t)N * 1000000000ull / (r->sample_rate ? r->sample_rate : 48000);
     while (!r->quit) {
-        if (r->stream) {
+        if (r->stream && !paced) {
             while (SDL_GetAudioStreamQueued(r->stream) >= target && !r->quit) {
                 struct timespec ts = {0, 1000000};
                 nanosleep(&ts, NULL);
             }
+        } else if (r->stream) {
+            for (;;) {
+                int q = SDL_GetAudioStreamQueued(r->stream);
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                uint64_t t = now.tv_sec * 1000000000ull + now.tv_nsec;
+                if (r->quit || q < low || (q < target && t >= next)) break;  // (running low: now; else on time)
+                uint64_t wait = q < target && next - t < 1000000 ? next - t : 1000000;
+                struct timespec ts = {0, (long)wait};
+                nanosleep(&ts, NULL);
+            }
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            uint64_t t = now.tv_sec * 1000000000ull + now.tv_nsec;
+            next = next && t < next + period ? next + period : t + period;  // (far behind: from now again)
         } else {
             clock_gettime(CLOCK_MONOTONIC, &now);
             uint64_t t = now.tv_sec * 1000000000ull + now.tv_nsec;
