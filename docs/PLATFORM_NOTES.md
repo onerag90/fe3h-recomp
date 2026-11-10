@@ -53,8 +53,9 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
     Proton (480) keep the current path, and to log which path runs. Then one Windows session before merging.
   - Thin grey line along the right and bottom edges (RTX 3060 laptop, 1080p fullscreen, 1x, SMAA): one pixel, in every
     scene, most visible in dark interiors; windowed hides it (the image is shrunk to the window). The present pass
-    is 1:1 with a full crop there, not the cause. Asked: anti-aliasing off; then 2x. Gone with AA off: our SMAA. Gone
-    only at 2x: the game image's own edge.
+    is 1:1 with a full crop there, not the cause. Tester results (2026-11-10): still there with anti-aliasing off (not
+    our SMAA); slightly thinner at 2x but still there, so it scales with the render resolution (likely the edge of the
+    game image itself, or a pass sampling past it). Next: reproduce on the RTX 3050 Ti laptop at 1080p fullscreen.
   - Startup crash on an RTX 5070 Ti, DLC off too: base romfs had 3,794 files (clean: 3,696); the crash is in the
     game's code about 256 romfs reads in. Asked for a clean re-extract (1.2.0, no mods) and which extraction tool.
   - DLC user who put `.nsp` files in the romfs folders: told to extract each pack's romfs and restore a clean base
