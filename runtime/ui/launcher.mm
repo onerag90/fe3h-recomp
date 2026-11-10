@@ -1250,8 +1250,7 @@ extern "C" void launcher_mods_tab(float sc) {  // (menu.mm declares it inside ex
     opt_section("Mods folder");
     // (the result goes in this row - its value and description - where it's seen: below the rows it was out of view)
     std::string add_desc = "Copies a mod's folder (the one holding its romfs folder) into the mods folder, and turns it "
-                           "on. A mod's separate files for a DLC pack go in by hand: <mod>/dlc/<content id>/romfs (Open "
-                           "mods folder).";
+                           "on.";
     if (!msg.empty()) add_desc = msg + "\n\n" + add_desc;
     if (g_mod_copying) opt_disable_next();
     if (opt_action("Add a mod", g_mod_copying ? "Adding..." : msg.empty() ? "" : msg_bad ? "Not added" : "Added",
