@@ -14,6 +14,7 @@
 #if defined(_WIN32)
 #include <malloc.h>  // alloca
 #endif
+#include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -45,6 +46,7 @@ uint64_t maxwell_gmem_base, maxwell_gmem_size;
 bool maxwell_gmem_lazy;  // (shader.h)
 bool maxwell_discard_terminate = true;  // (shader.h)
 bool maxwell_tex_lod0;  // (shader.h)
+int maxwell_fp16_snap = 1;  // (shader.h)
 bool maxwell_glsl_denorm_preserve;
 bool maxwell_glsl_warp64;
 bool maxwell_scf;
@@ -632,6 +634,16 @@ static const char *RSC2(Ctx *c, int slot, const char *fmt, ...) {
     va_end(ap);
     if (c->stage == STAGE_VERTEX) { snprintf(o, 1024, "%s", inner); return o; }
     c->uses_rscale = true;
+    if (c->stage == STAGE_FRAGMENT) {  // (rscf: the texel under this fragment when the texture is flagged screen-sized)
+        c->uses_frag_coord = true;
+        if (c->key && c->key->flip_x)  // mirror mode's composite: guest x mirrored (as the attribute load)
+            snprintf(o, 1024, "rscf(%s, rscale[%d], float2(rscale[65][0] - (in.pos[0] - rscale[0][2]) / rscale[0][0], "
+                     "(in.pos[1] - rscale[0][3]) / rscale[0][1]))", inner, slot + 1);
+        else
+            snprintf(o, 1024, "rscf(%s, rscale[%d], float2((in.pos[0] - rscale[0][2]) / rscale[0][0], "
+                     "(in.pos[1] - rscale[0][3]) / rscale[0][1]))", inner, slot + 1);
+        return o;
+    }
     snprintf(o, 1024, "rsc(%s, rscale[%d])", inner, slot + 1);
     return o;
 }
@@ -2217,6 +2229,10 @@ static const char glsl_prelude[] =
     "uint bfi(uint ins, uint ctl, uint base) { uint pos = ctl & 0xFFu, len = (ctl >> 8) & 0xFFu; if (len == 0u || pos >= 32u) return base; return bitfieldInsert(base, ins, int(pos), int(min(len, 32u - pos))); }\n"
     "float fswzadd(float a, float b, uint swz, uint lane) { uint m = (swz >> ((lane & 3u) * 2u)) & 3u; float ma = m == 1u ? -1.0f : (m == 3u ? 0.0f : 1.0f); float mb = m == 2u ? -1.0f : 1.0f; return a * ma + b * mb; }\n"
     "uvec2 rsc(uvec2 c, vec4 s) { return (s.x == 1.0f && s.y == 1.0f) ? c : uvec2(floor((vec2(c) + 0.5f) * s.xy)); }\n"
+    // rscf (fragment shaders): as rsc, but a texture flagged screen-sized (s.z = 1, exec.c binding 18) gives the texel
+    // under the fragment inside the scaled block, not the block's centre: full-screen passes (deferred lighting) keep
+    // the internal resolution. By ImJacksLackOfBeetus.
+    "uvec2 rscf(uvec2 c, vec4 s, vec2 f) { return (s.x == 1.0f && s.y == 1.0f) ? c : uvec2(floor((vec2(c) + (s.z == 1.0f ? fract(f) : vec2(0.5f))) * s.xy)); }\n"
     // half -> float by bits, not unpackHalf2x16: NVIDIA's driver recognises unpacked halves and runs some of the
     // fp32 math after them in native fp16, differently per shader, so a depth pre-pass and its colour pass (EQUAL
     // test) placed wind-animated foliage apart: black slashes / flicker (tools: notes/PLAN.md 2026-10-08)
@@ -2291,12 +2307,75 @@ static void st_format(Ctx *c, const char *glsl) {
              n[ST_CBUFDYN][0], n[ST_CBUFDYN][1], c->st_branches, strlen(glsl) / 1024);
 }
 
+// Fragment positions into half precision (maxwell_fp16_snap, shader.h). The fragment position load
+//   rN = as_type<uint>((in.pos[C] - rscale[0][O]) / rscale[0][S]);
+// becomes floor(...) + 0.25f when rN goes into half math (hx(rN, ...)) before its next assignment: pixel + 0.25 comes
+// back from a half as the same whole pixel under any rounding, up to 2048 (guest pixels: 1920 at most). The texel
+// under the fragment inside a scaled block is still chosen from the real position (rscf). Mode 1 leaves a load whose
+// register is also used some other way (one "[fp16snap]" line per shader names how many were left). After
+// ImJacksLackOfBeetus's snap_fp16_fragcoord.
+static bool reg_token_at(const char *b, const char *q, const char *tok, size_t n) {
+    return (q == b || !(isalnum((unsigned char)q[-1]) || q[-1] == '_')) && !(isalnum((unsigned char)q[n]) || q[n] == '_') &&
+           !strncmp(q, tok, n);
+}
+static void snap_fp16_fragcoord(Ctx *c) {
+    if (!maxwell_fp16_snap || c->stage != STAGE_FRAGMENT || !c->body.buf) return;
+    static const char pre[] = " = as_type<uint>((in.pos[";
+    char *b = c->body.buf;
+    Str o = {0};
+    size_t done = 0;
+    int snapped = 0, mixed = 0;
+    for (char *p = strstr(b, pre); p; p = strstr(p + 1, pre)) {
+        char *r = p;  // "rN" before p
+        while (r > b && r[-1] >= '0' && r[-1] <= '9') r--;
+        if (r == p || r == b || r[-1] != 'r' || (r - 1 > b && (isalnum((unsigned char)r[-2]) || r[-2] == '_'))) continue;
+        int reg = atoi(r);
+        char *expr = p + 3 + strlen("as_type<uint>(");  // at "(in.pos["
+        char *semi = strchr(expr, ';');
+        if (!semi || semi - expr < 4 || semi[-1] != ')') continue;
+        size_t elen = (size_t)(semi - 1 - expr);  // "(in.pos[C] - rscale[0][O]) / rscale[0][S]"
+        char name[16], def[20], use[24];
+        snprintf(name, sizeof name, "r%d", reg);
+        snprintf(def, sizeof def, "r%d = ", reg);
+        snprintf(use, sizeof use, "hx(r%d,", reg);
+        size_t nl = strlen(name);
+        // the register's uses up to its next assignment (and that assignment's own right-hand side)
+        char *end = NULL;
+        for (char *q = strstr(semi, def); q && !end; q = strstr(q + 1, def))
+            if (q == b || !(isalnum((unsigned char)q[-1]) || q[-1] == '_')) end = q;
+        char *scan_end = end ? strchr(end, ';') : NULL;
+        if (!scan_end) scan_end = b + c->body.len;
+        int half = 0, other = 0;
+        for (char *q = strstr(semi, name); q && q < scan_end; q = strstr(q + 1, name)) {
+            if (!reg_token_at(b, q, name, nl)) continue;
+            if (q == end) continue;  // (the next assignment's target)
+            // (hpack's old value, read only when merging into one half: not a use for the H1_H0 / F32 forms)
+            if (q >= b + 6 && (!strncmp(q - 6, ", 0u, ", 6) || !strncmp(q - 6, ", 1u, ", 6)) && q[nl] == ')') continue;
+            if (q >= b + 3 && !strncmp(q - 3, "hx(", 3) && !strncmp(q, use + 3, strlen(use) - 3)) half++;
+            else other++;
+        }
+        if (!half) continue;
+        if (other && maxwell_fp16_snap == 1) { mixed++; continue; }
+        sp(&o, "%.*s(floor(%.*s) + 0.25f)", (int)(expr - (b + done)), b + done, (int)elen, expr);
+        done = (size_t)(semi - 1 - b);
+        snapped++;
+    }
+    if (snapped || mixed)
+        LOG("[fp16snap] fs %016llx: %d position load(s) snapped, %d left (also used outside half math)\n",
+            (unsigned long long)c->info->scf_hash, snapped, mixed);
+    if (!o.buf) return;
+    sp(&o, "%s", b + done);
+    free(c->body.buf);
+    c->body = o;
+}
+
 // Declarations + entry point around the (rewritten) body; mirrors the MSL assembly in maxwell_translate.
 static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     ShaderInfo *info = c->info;
     const ShaderKey *key = c->key;
     int stage = c->stage;
     Str body = {0};
+    snap_fp16_fragcoord(c);
     glsl_rewrite(c, &body, c->body.buf ? c->body.buf : "");
     if (info->uses_gmem && (info->cbuf_mask & (1u << GMEM_BUFFER_INDEX))) fail(c, "cbuf %d clashes with gmem", GMEM_BUFFER_INDEX);
     if (info->cbuf_mask >> 18) fail(c, "cbuf index out of range");
@@ -2886,6 +2965,7 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     sp(&s, "static inline uint bfi(uint ins, uint ctl, uint base) { uint pos = ctl & 0xFFu, len = (ctl >> 8) & 0xFFu; if (len == 0u || pos >= 32u) return base; return insert_bits(base, ins, pos, min(len, 32u - pos)); }\n");
     sp(&s, "static inline float fswzadd(float a, float b, uint swz, uint lane) { uint m = (swz >> ((lane & 3u) * 2u)) & 3u; float ma = m == 1u ? -1.0f : (m == 3u ? 0.0f : 1.0f); float mb = m == 2u ? -1.0f : 1.0f; return a * ma + b * mb; }\n");
     sp(&s, "static inline uint2 rsc(uint2 c, float4 s) { return (s.x == 1.0f && s.y == 1.0f) ? c : uint2(floor((float2(c) + 0.5f) * s.xy)); }\n");
+    sp(&s, "static inline uint2 rscf(uint2 c, float4 s, float2 f) { return (s.x == 1.0f && s.y == 1.0f) ? c : uint2(floor((float2(c) + (s.z == 1.0f ? fract(f) : float2(0.5f))) * s.xy)); }\n");
     sp(&s, "static inline float2 hx(uint v, uint swz) { if (swz == 1u) return float2(as_type<float>(v)); float2 h = float2(as_type<half2>(v)); return swz == 2u ? h.xx : swz == 3u ? h.yy : h; }\n");
     // merges on half2 lanes rather than with integer masks: on an M1 (macOS 15.0.1) the Metal compiler miscompiled
     // (old & 0xFFFF0000u) | lo in Link's body shader - the merged low half read back as a constant 512.0 and Link

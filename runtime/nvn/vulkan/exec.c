@@ -1065,6 +1065,9 @@ void vk_exec_init(void) {
     maxwell_gmem_lazy = g_vk.gmem_lazy;
     maxwell_discard_terminate = !(getenv("LARECOMP_KIL_DEMOTE") && atoi(getenv("LARECOMP_KIL_DEMOTE")));
     maxwell_tex_lod0 = getenv("LARECOMP_TEX_LOD0") && atoi(getenv("LARECOMP_TEX_LOD0"));
+    if (getenv("LARECOMP_FP16_SNAP")) maxwell_fp16_snap = atoi(getenv("LARECOMP_FP16_SNAP"));
+    LOG("[shader] fragment positions into half math: %s\n", maxwell_fp16_snap == 0 ? "as is (LARECOMP_FP16_SNAP=0)" :
+        maxwell_fp16_snap == 1 ? "snapped where only half math uses them" : "snapped wherever half math uses them (LARECOMP_FP16_SNAP=2)");
     if (maxwell_tex_lod0) LOG("[shader] LARECOMP_TEX_LOD0: fragment shaders read textures at full detail, no derivatives\n");
     if (g_vk.gmem_lazy) LOG("[vk] guest heap for shaders: chunks imported as the game uses them%s\n",
                             getenv("LARECOMP_VK_GMEM_LAZY") ? " (LARECOMP_VK_GMEM_LAZY)" : "");
@@ -1495,6 +1498,7 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     if (maxwell_gmem_lazy) scf = (scf ^ 0x47434855ull) * 0x100000001B3ull;  // (the heap in chunks: the GLSL differs)
     if (!maxwell_discard_terminate) scf = (scf ^ 0x4B494C4Cull) * 0x100000001B3ull;  // (LARECOMP_KIL_DEMOTE)
     if (maxwell_tex_lod0) scf = (scf ^ 0x4C4F4430ull) * 0x100000001B3ull;  // (LARECOMP_TEX_LOD0)
+    if (maxwell_fp16_snap != 1) scf = (scf ^ (0x46503136ull + (uint64_t)maxwell_fp16_snap)) * 0x100000001B3ull;  // (LARECOMP_FP16_SNAP)
     uint64_t stats = maxwell_stats_all ? 1 : 0;  // (LARECOMP_SHADER_STATS: all, and which shaders)
     for (int i = 0; i < maxwell_stats_nonly; i++) stats = (stats ^ maxwell_stats_only[i]) * 0x100000001B3ull;
     uint64_t g[6] = {(uint64_t)stage | (uint64_t)maxwell_glsl_warp64 << 8, maxwell_glsl_denorm_preserve, maxwell_gmem_base,
@@ -3394,6 +3398,24 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
             bi[n] = ubo_span(vk_transient_copy(gmap_tab, sizeof gmap_tab, 256), sizeof gmap_tab);
         } else if (b->binding == 18) {
             for (int t = 0; t < si->ntex && t < 64; t++) { rs[1 + t][0] = tex_sc[sg][t][0]; rs[1 + t][1] = tex_sc[sg][t][1]; }
+            // .z = 1: a scaled texture with the render target's guest size and scale. Its texel fetches follow the
+            // fragment inside the scaled block (translate.c rscf), so full-screen passes keep the internal resolution.
+            // LARECOMP_RSCF=0 off; (debug) LARECOMP_RSCF_MASK=<hex>: only those texture slots. By ImJacksLackOfBeetus.
+            static int rscf_on = -1;
+            static uint64_t rscf_mask = ~0ull;
+            if (rscf_on < 0) {
+                rscf_on = !getenv("LARECOMP_RSCF") || atoi(getenv("LARECOMP_RSCF")) != 0;
+                if (getenv("LARECOMP_RSCF_MASK")) rscf_mask = strtoull(getenv("LARECOMP_RSCF_MASK"), NULL, 16);
+                LOG("[vk] full-screen passes read the texel under each pixel: %s\n", rscf_on ? "on" : "off (LARECOMP_RSCF=0)");
+            }
+            if (stage == 1 && rscale_row0 && rscf_on) {
+                const NvnTexture *rt0 = st.rt.ncolor && st.rt.color[0] ? st.rt.color[0] : st.rt.depth;
+                for (int t = 0; rt0 && t < si->ntex && t < 64; t++)
+                    if ((tex_sc[sg][t][0] != 1 || tex_sc[sg][t][1] != 1) && tex_wh[sg][t][0] == rt0->width &&
+                        tex_wh[sg][t][1] == rt0->height && fabsf(tex_sc[sg][t][0] - rs[0][0]) < 1e-4f &&
+                        fabsf(tex_sc[sg][t][1] - rs[0][1]) < 1e-4f && ((rscf_mask >> t) & 1))
+                        rs[1 + t][2] = 1;
+            }
             for (int t = 0; t < si->ntex && t < 32; t++) {  // buffer textures (bfetch): heap byte offset, count | format << 24
                 if (si->tex[t].type != TEXTYPE_1D) continue;
                 NvnTexture *bt = shader_texture_object(stage, &si->tex[t]);
