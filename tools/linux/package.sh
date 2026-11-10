@@ -1,12 +1,13 @@
 #!/bin/bash
 # tools/linux/package.sh <x86_64|aarch64> (inside the amd64 build container, tools/linux/appimage.sh): the game built
-# against build/linux/<arch>/deps and the seed generator helper (tools/linux/rando_helper.sh) put together
-# as an AppDir and packed by appimagetool: build/dist/LAS Recomp-<version>-linux-<arch>.AppImage
-# (named like the macOS / Windows releases; GitHub shows it as LAS.Recomp-<version>-linux-<arch>.AppImage).
-# Shipped next to the executable (usr/bin, where runtime/paths.c rt_resource looks): rando-gen/, what the start screen
-# builds the game code with on the player's machine (runtime/gamebuild.c: lasgen/, zig/ from tools/fetch_zig.sh,
-# gamelib-src/), the window icon, the start screen font. No game code: that's built from the player's own files. usr/lib: the libraries from deps/ only - glibc, libstdc++, the Vulkan loader and the
-# GPU drivers are the system's (a bundled loader would not find the user's drivers). No game files or fonts.
+# against build/linux/<arch>/deps and the game code generator helper (tools/linux/gen_helper.sh) put together as an
+# AppDir and packed by appimagetool: build/dist/FE3H-Recomp-<version>-linux-<arch>.AppImage
+# (named like the macOS / Windows releases).
+# Shipped next to the executable (usr/bin, where runtime/paths.c rt_resource looks): what the start screen builds the
+# game code with on the player's machine (runtime/gamebuild.c: lasgen/, zig/ from tools/fetch_zig.sh, gamelib-src/),
+# the window icon, the start screen font. No game code: that's built from the player's own files. usr/lib: the
+# libraries from deps/ only - glibc, libstdc++, the Vulkan loader and the GPU drivers are the system's (a bundled
+# loader would not find the user's drivers). No game files or fonts.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ARCH=$1
@@ -14,8 +15,9 @@ L=$PWD/build/linux/$ARCH
 P=$L/deps
 B=$L/game
 APPDIR=$L/AppDir
-VERSION=$(sed -n 's/^#define LARECOMP_VERSION "\(.*\)"/\1/p' runtime/ui/launcher.mm)
-OUT="build/dist/LAS Recomp-$VERSION-linux-$ARCH.AppImage"
+VERSION=$(sed -n 's/^#define FE3H_VERSION "\(.*\)"/\1/p' runtime/ui/launcher.mm)
+[ -n "$VERSION" ] || { echo "package: no FE3H_VERSION in runtime/ui/launcher.mm"; exit 1; }
+OUT="build/dist/FE3H-Recomp-$VERSION-linux-$ARCH.AppImage"
 JOBS=$(nproc)
 
 tools/linux/build_deps.sh "$ARCH"
@@ -42,18 +44,16 @@ cp docs/icon/icon_1024.png "$APPDIR/usr/bin/icon.png"
 cp third_party/fonts/Baloo2/Baloo2-SemiBold.ttf "$APPDIR/usr/bin/"  # (start screen font, OFL)
 cp third_party/fonts/Baloo2/OFL.txt "$APPDIR/usr/bin/Baloo2-OFL.txt"
 cp README.md LICENSE "$APPDIR/usr/bin/"  # (licenses and source links of the bundled components: README "License")
-[ -d "$L/helper/rando-gen" ] || { echo "no seed generator helper: tools/linux/rando_helper.sh $ARCH first"; exit 1; }
-cp -R "$L/helper/rando-gen" "$APPDIR/usr/bin/"
-[ -d "$L/helper/lasgen" ] || { echo "no game code generator helper: tools/linux/rando_helper.sh $ARCH first"; exit 1; }
+[ -d "$L/helper/lasgen" ] || { echo "no game code generator helper: tools/linux/gen_helper.sh $ARCH first"; exit 1; }
 cp -R "$L/helper/lasgen" build/zig "$APPDIR/usr/bin/"
 mkdir "$APPDIR/usr/bin/gamelib-src"
 cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gamelib_entry.c runtime/hle/hle_symbols.txt \
    "$APPDIR/usr/bin/gamelib-src/"
 cp tools/linux/AppRun "$APPDIR/" && chmod +x "$APPDIR/AppRun"
-cp tools/linux/lasrecomp.desktop "$APPDIR/"
-cp docs/icon/icon_1024.png "$APPDIR/lasrecomp.png" && ln -sf lasrecomp.png "$APPDIR/.DirIcon"
+cp tools/linux/fe3hrecomp.desktop "$APPDIR/"
+cp docs/icon/icon_1024.png "$APPDIR/fe3hrecomp.png" && ln -sf fe3hrecomp.png "$APPDIR/.DirIcon"
 
-# libraries: what lasrecomp needs (DT_NEEDED, recursively) that deps/ provides; anything else must be a system one
+# libraries: what fe3hrecomp needs (DT_NEEDED, recursively) that deps/ provides; anything else must be a system one
 needed() { readelf -d "$1" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'; }
 SYSTEM_LIBS='^(libc|libm|libdl|libpthread|librt|libresolv|libstdc\+\+|libgcc_s|libvulkan)\.so|^ld-linux'
 todo=("$APPDIR/usr/bin/fe3hrecomp")
