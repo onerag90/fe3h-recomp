@@ -1,6 +1,8 @@
 # your own game files and what's made from them (building from source puts them here)
 input/
 extracted/
+# (also a symlink to a dump: symlinks don't match the directory rule, and `make smoketest` uses one)
+extracted
 generated/
 generated-*/
 /rando/
