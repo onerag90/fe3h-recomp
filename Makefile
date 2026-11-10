@@ -328,7 +328,7 @@ appimages:
 smoketest:
 	tools/linux/smoketest.sh
 
-.PHONY: dmg all gen gen-main gen-helper gen-objs runtime-objs deps deps-windows app dist rando-helper appimage appimages smoketest test-scf
+.PHONY: dmg all gen gen-main gen-helper gen-objs runtime-objs deps deps-windows app dist rando-helper appimage appimages smoketest test-scf test-mods
 
 build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h
 	clang -O1 -fobjc-arc -framework Metal -framework Foundation -o $@ tools/test_shaders.m runtime/nvn/maxwell/translate.c
@@ -344,3 +344,10 @@ test-scf:
 	$(CC_HOST) -std=c11 -O1 -Wall -Wextra -Iruntime/nvn/maxwell -o build/test_scf_sim tools/test_scf_sim.c $(SCF_SRC)
 	$(CC_HOST) -std=c11 -O1 -Wall -Wextra -Iruntime/nvn/maxwell -o build/test_scf_build tools/test_scf_build.c $(SCF_SRC)
 	build/test_scf_dom && build/test_scf_sim && build/test_scf_build 5000
+
+# Mods (runtime/mods.c): stacking mod folders over the game's romfs and merging their update indexes, on made-up folders
+test-mods:
+	@mkdir -p build
+	$(CC_HOST) -std=gnu11 -O1 -Wall -Wextra -Wno-format-truncation -D_FILE_OFFSET_BITS=64 -Iruntime -o build/test_mods \
+		tools/test_mods.c runtime/mods.c runtime/romfs_build.c
+	build/test_mods

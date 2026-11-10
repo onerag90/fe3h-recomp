@@ -28,6 +28,7 @@ typedef struct {
     uint64_t size, data_off;
     uint32_t off;  // entry offset in the file table
     Dir *parent;
+    int layer;     // (romfs_layout_stack) the folder it comes from
 } File;
 struct Dir {
     char *name, *path;
@@ -158,15 +159,91 @@ uint64_t romfs_dir_bytes(const char *dir) {
     return n;
 }
 
+// ---- stacking (mods): the tree of a later folder merged into the tree so far
+typedef struct { int layer; RomfsStackNote note; void *ctx; } Stack;
+
+static void set_layer(Dir *d, int layer) {
+    for (int i = 0; i < d->nfiles; i++) d->files[i]->layer = layer;
+    for (int i = 0; i < d->ndirs; i++) set_layer(d->dirs[i], layer);
+}
+
+static void note_new(Dir *d, const char *rel, const Stack *s) {  // (a whole folder new to the image)
+    char p[1024];
+    for (int i = 0; i < d->nfiles; i++) {
+        snprintf(p, sizeof p, "%s%s%s", rel, rel[0] ? "/" : "", d->files[i]->name);
+        s->note(s->ctx, s->layer, p, -1);
+    }
+    for (int i = 0; i < d->ndirs; i++) {
+        snprintf(p, sizeof p, "%s%s%s", rel, rel[0] ? "/" : "", d->dirs[i]->name);
+        note_new(d->dirs[i], p, s);
+    }
+}
+
+// Moves src's contents into dst (src is left empty, to be freed).
+static void merge_tree(Dir *dst, Dir *src, const char *rel, const Stack *s) {
+    char p[1024];
+    for (int i = 0; i < src->nfiles; i++) {
+        File *f = src->files[i];
+        snprintf(p, sizeof p, "%s%s%s", rel, rel[0] ? "/" : "", f->name);
+        File *old = NULL;
+        for (int k = 0; k < dst->nfiles && !old; k++)
+            if (!strcmp(dst->files[k]->name, f->name)) old = dst->files[k];
+        if (s->note) s->note(s->ctx, s->layer, p, old ? old->layer : -1);
+        if (old) {  // replaced: the entry keeps its place, its data comes from the later folder
+            free(old->path);
+            old->path = f->path, old->size = f->size, old->layer = f->layer;
+            free(f->name), free(f);
+        } else {
+            f->parent = dst;
+            dst->files = realloc(dst->files, sizeof *dst->files * (dst->nfiles + 1));
+            dst->files[dst->nfiles++] = f;
+        }
+    }
+    src->nfiles = 0;
+    for (int i = 0; i < src->ndirs; i++) {
+        Dir *d = src->dirs[i];
+        snprintf(p, sizeof p, "%s%s%s", rel, rel[0] ? "/" : "", d->name);
+        Dir *old = NULL;
+        for (int k = 0; k < dst->ndirs && !old; k++)
+            if (!strcmp(dst->dirs[k]->name, d->name)) old = dst->dirs[k];
+        if (old) {
+            merge_tree(old, d, p, s);
+            free_tree(d);
+        } else {
+            if (s->note) note_new(d, p, s);
+            d->parent = dst;
+            dst->dirs = realloc(dst->dirs, sizeof *dst->dirs * (dst->ndirs + 1));
+            dst->dirs[dst->ndirs++] = d;
+        }
+    }
+    src->ndirs = 0;
+    if (dst->ndirs) qsort(dst->dirs, dst->ndirs, sizeof *dst->dirs, by_name_dir);
+    if (dst->nfiles) qsort(dst->files, dst->nfiles, sizeof *dst->files, by_name_file);
+}
+
 bool romfs_layout(const char *dir, RomfsLayout *out, char *why, size_t why_size) {
+    return romfs_layout_stack(&dir, 1, out, NULL, NULL, why, why_size);
+}
+
+bool romfs_layout_stack(const char *const *dirs, int ndirs, RomfsLayout *out, RomfsStackNote note, void *ctx,
+                        char *why, size_t why_size) {
     #define FAIL(...) do { if (why) snprintf(why, why_size, __VA_ARGS__); goto fail; } while (0)
     bool ok = false;
     uint8_t *dtab = NULL, *ftab = NULL;
     uint32_t *dbuckets = NULL, *fbuckets = NULL;
     Lists l = {0};
     memset(out, 0, sizeof *out);
+    const char *dir = dirs[0];
     Dir *root = scan(dir, "", NULL, 0);
     if (!root) FAIL("can't read %s", dir);
+    for (int k = 1; k < ndirs; k++) {
+        Dir *top = scan(dirs[k], "", NULL, 0);
+        if (!top) FAIL("can't read %s", dirs[k]);
+        set_layer(top, k);
+        Stack s = {k, note, ctx};
+        merge_tree(root, top, "", &s);
+        free_tree(top);
+    }
     // table order: root, then each directory's subdirectories as flatten() lists them; files likewise
     if (l.nd == l.cd) l.dirs = realloc(l.dirs, sizeof *l.dirs * (l.cd = 64));
     l.dirs[l.nd++] = root;

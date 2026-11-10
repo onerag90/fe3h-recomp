@@ -23,6 +23,14 @@ typedef struct {
 
 // Lays out the RomFS image of the folder `dir`. false = failed (why: a short message).
 bool romfs_layout(const char *dir, RomfsLayout *out, char *why, size_t why_size);
+
+// Lays out one RomFS image from a stack of folders (mods: runtime/mods.c): dirs[0] first (the game's romfs), each
+// later folder on top of the ones before - a file at the same path replaces the earlier one, new files and folders
+// are added. note (optional) is told of each file a later folder brings: its folder's index, its path in the image
+// ("a/b/c") and the index of the folder whose file it replaces (-1: a new file). false = failed (why).
+typedef void (*RomfsStackNote)(void *ctx, int dir, const char *rel, int replaced);
+bool romfs_layout_stack(const char *const *dirs, int ndirs, RomfsLayout *out, RomfsStackNote note, void *ctx,
+                        char *why, size_t why_size);
 void romfs_layout_free(RomfsLayout *l);
 
 // Bytes of file data under dir (the image is about this plus its tables).

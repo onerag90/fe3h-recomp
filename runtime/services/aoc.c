@@ -19,6 +19,7 @@
 
 #include "../hle.h"
 #include "../ipc.h"
+#include "../mods.h"
 #include "../romfs_build.h"
 
 #define MAX_DLC 64
@@ -136,7 +137,13 @@ static bool dlc_open(Dlc *x) {
     snprintf(src, sizeof src, "%s/romfs", x->dir);
     struct stat sb;
     if (stat(src, &sb) == 0) {
-        if (!romfs_layout(src, &x->lay, why, sizeof why)) { LOG("[aoc] %s: %s\n", src, why); return false; }
+        const char *const *stack;
+        int n = mods_dlc_stack(src, x->id, &stack);  // (the pack's romfs, then enabled mods' files for it)
+        if (!romfs_layout_stack(stack, n, &x->lay, NULL, NULL, why, sizeof why)) {
+            LOG("[aoc] %s: %s\n", src, why);
+            if (n == 1 || !romfs_layout(src, &x->lay, why, sizeof why)) return false;
+            LOG("[aoc] %s: without mods\n", src);
+        }
         x->size = x->lay.size;
     } else {
         snprintf(bin, sizeof bin, "%s/romfs.bin", x->dir);

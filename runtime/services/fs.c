@@ -17,6 +17,7 @@
 #include "../hle.h"
 #include "../rando.h"
 #include "../ipc.h"
+#include "../mods.h"
 #include "../romfs_build.h"
 
 #define FS_PATH_NOT_FOUND MAKE_RESULT(2, 1)
@@ -108,9 +109,20 @@ static void base_open(void) {
     if (g_base_open) return;
     char path[1100], why[256] = "";
     struct stat sb;
-    if (stat(g_romfs_dir, &sb) == 0 && S_ISDIR(sb.st_mode) && romfs_layout(g_romfs_dir, &g_base, why, sizeof why)) {
+    const char *const *stack = NULL;
+    int nstack = 0;
+    if (stat(g_romfs_dir, &sb) == 0 && S_ISDIR(sb.st_mode))
+        nstack = mods_romfs_stack(g_romfs_dir, &stack);  // (the game's romfs, then enabled mods: runtime/mods.c)
+    bool laid = nstack && romfs_layout_stack(stack, nstack, &g_base, mods_note_file, NULL, why, sizeof why);
+    if (!laid && nstack > 1) {  // (a mod folder that can't be read: the game without mods rather than no game)
+        LOG("[mods] %s: starting without mods\n", why);
+        nstack = 1;
+        laid = romfs_layout_stack(stack, 1, &g_base, NULL, NULL, why, sizeof why);
+    }
+    if (laid) {
         LOG("[fs] romfs: %d files served from %s\n", g_base.nfiles, g_romfs_dir);
-        char dirty[200];
+        if (nstack > 1) mods_report();
+        char dirty[200];  // (the game's own folder: mods live beside it)
         if (!romfs_check_clean(g_romfs_dir, dirty, sizeof dirty))
             LOG("[fs] WARNING: the game files aren't a clean 1.2.0 copy (%s). Mods or edited files there can crash "
                 "the game: set up a clean copy if it does.\n", dirty);
