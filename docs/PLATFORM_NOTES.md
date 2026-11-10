@@ -55,11 +55,12 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
     scene, most visible in dark interiors; windowed hides it (the image is shrunk to the window). The present pass
     is 1:1 with a full crop there, not the cause. Tester results (2026-11-10): still there with anti-aliasing off (not
     our SMAA); slightly thinner at 2x but still there, so it scales with the render resolution (likely the edge of the
-    game image itself, or a pass sampling past it). Next: reproduce on the RTX 3050 Ti laptop at 1080p fullscreen.
+    game image itself, or a pass sampling past it). Parked until reproduced on the RTX 3050 Ti laptop at 1080p
+    fullscreen.
   - Startup crash on an RTX 5070 Ti, DLC off too: base romfs had 3,794 files (clean: 3,696); the crash is in the
     game's code about 256 romfs reads in. Asked for a clean re-extract (1.2.0, no mods) and which extraction tool.
-  - DLC user who put `.nsp` files in the romfs folders: told to extract each pack's romfs and restore a clean base
-    `romfs` (he had edited DATA0.BIN / DATA1.BIN). No confirmation yet.
+  - MR !2 (nvanadium1): native Linux x86-64 build packaged as an AppImage (`make appimage`); the player's PC builds
+    `fe3hgame.so` from their own files. Data folder moves to `~/.local/share/fe3hrecomp`. Under review.
 - **Open, parked:** NVIDIA 2x2 blocky units (see the driver table for what's ruled out). Next step: a RenderDoc
   capture on the NVIDIA laptop of one blocky frame, to find the draw that produces the blocks.
 - **Next up: mod support** (translations requested often; they ship as mods). Plan: a romfs overlay,
