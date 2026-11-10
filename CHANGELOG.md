@@ -4,10 +4,20 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
 ## Unreleased
 
+### Mods
+- **Data mods load from their own folders.** Put a mod in `mods/<name>/romfs/` next to the game files (the same
+  layout as Yuzu / Ryujinx mods; a mod's files for a DLC pack in `mods/<name>/dlc/<content id>/romfs/`) and list its
+  folder name in `mods/load_order.txt`, one per line, later lines winning. The game files themselves stay untouched.
+  Mods that each ship their own update index are merged, and the log names conflicts between mods. Code mods (exefs)
+  can't apply to the recompiled game. Tested with Fodlan Reborn (and its DLC patch) and a Russian translation.
+- **Warning when the game files aren't a clean 1.2.0 copy** (extra or edited files, e.g. a mod installed into them),
+  on the start screen and in the log. Mods belong in the mods folder instead.
+
 ### Performance
 - **The frame limiter no longer keeps a CPU core at 100%.** The game waits for each frame by yielding in a loop, which
-  kept one core fully busy. It now sleeps until just before the frame is due. On Linux this took two PCs from the
-  high 30s / mid 40s to a steady 60 fps at 2x; on Windows frame rates are unchanged. `LARECOMP_LIMITER_SPIN=1` brings
+  kept one core fully busy. It now sleeps until just before the frame is due. On two Linux PCs crast1 reports a steady
+  60 fps at 2x instead of the high 30s / mid 40s; on Windows (already at 60) frame rates are unchanged.
+  `LARECOMP_LIMITER_SPIN=1` brings
   back the old wait. (MR !4, crast1)
 
 ### Linux

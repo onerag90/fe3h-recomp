@@ -28,7 +28,7 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
 - Post-processing: SMAA, FSR1 upscale / area downscale, RCAS sharpening.
 - NVN window origin mode 1 (upper-left): `SR_Y_DIRECTION` is +1 there (the battle-map paths fix).
 
-## Mods (design, 2026-11-10; not built yet)
+## Mods (built 2026-11-10: load order file, no start-screen UI yet)
 Studied: Fodlan Reborn (overhaul) + its DLC patch, and a Russian translation (1.0.4). All three are data only (`romfs`,
 no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **How FE3H mods work:** the game's own update system. Each `romfs/patchN/` has an index, `INFO0.bin` (entries of
@@ -39,19 +39,25 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   keeps every base entry and redirects / adds entries to their own files under `romfs/mods/`. Fodlan: 21 entries
   changed, 75 added; the Russian translation: 57 changed (the main text files among them), 1,845 added; no entry ids in
   common. The Fodlan DLC patch replaces DLC 004's whole (small) `DATA0` / `DATA1.bin`.
-- **Plan:** `mods/<name>/romfs/` (the Yuzu / Ryujinx layout, so emulator mod folders copy over unchanged) and
+- **Built (runtime/mods.c, romfs_layout_stack; `make test-mods`):** `mods/<name>/romfs/` (the Yuzu / Ryujinx layout, so emulator mod folders copy over unchanged) and
   `mods/<name>/dlc/<content id>/romfs/`, enabled and ordered by a settings list; a file opened by the game is looked
   up in the enabled mods first, then `extracted/romfs` (kept clean). Since every mod ships a full patch4 index, the
   runtime builds one merged index at startup: base, then each mod's differences from base, lowest priority first, and
   the new count in INFO2. Each merged entry points at its own mod's file (two mods may both have `mods/0`). The log
   (later the Mods tab) names entries / files changed by more than one enabled mod; order decides.
-- **Language:** mods replace one language's text (Fodlan requires American English). Our language setting "Auto"
-  follows the PC's language, so a German PC gets German text and the mod's text changes don't show. A mod should
-  state its language; the start screen warns or switches.
-- **To check when building it:** Fodlan's index keeps the base size for `msgdata.bin` but ships a larger file (does
-  the game read the index size or the file size?); INFO2's second number.
-- **First step:** the overlay + merged index without UI; test each mod alone, then Fodlan + the Russian translation.
-  Then a Mods tab on the start screen.
+- **Tested (RX 9070, 2026-11-10):** Fodlan Reborn + its DLC patch (`dlc/010055D009F79004`): works. The Russian
+  translation: works with Language set to Russian. Both: loads, the log names the two conflicts (Russian's index
+  takes `msgdata.bin` / `scrdata.bin`, so Fodlan's copies aren't used); Fodlan's documentation says most mods don't
+  combine with it, as expected.
+- **Language and region:** mods replace one language's text of one region. The Russian translation replaces the
+  European English text (`ENG_E` folders); our "English" is US English (`ENG_U`), so its text didn't show until
+  Language was set to Russian (the game falls back to European English for it). Fodlan wants American English.
+  "Auto" follows the PC's language on Linux only; on Windows / macOS it's US English. Planned: an "English (UK)"
+  language (`en-GB`); a mod states its language and region, and the Mods tab warns when the game would read
+  another.
+- **Open:** Fodlan's index keeps the base size for `msgdata.bin` but ships a larger file (does the game read the
+  index size or the file size?); INFO2's second number; the per-mod counts in the log include the INFO files.
+- **Next:** a Mods tab on the start screen (list, on / off, order, conflict and language warnings), English (UK).
 
 ## Driver quirks met so far
 | Driver | Quirk | What we do |
