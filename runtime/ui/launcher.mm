@@ -211,6 +211,8 @@ static int count_files(const std::string &dir, int limit) {
     return n;
 }
 
+static std::string g_romfs_dirty;  // (check_copied_files) what isn't clean in the romfs, "" = clean: a warning only
+
 static std::string check_copied_files(const std::string &root) {
     if (!file_exists(root + "/exefs/main")) return "No game files";
     uint64_t id = npdm_program_id(root + "/exefs/main.npdm");
@@ -228,6 +230,12 @@ static std::string check_copied_files(const std::string &root) {
         if (root != c_root || (long long)st.st_mtime != c_mtime || (long long)st.st_size != c_size) {
             c_root = root, c_mtime = (long long)st.st_mtime, c_size = (long long)st.st_size;
             c_full = count_files(root + "/romfs", ROMFS_MIN_FILES) >= ROMFS_MIN_FILES;
+            g_romfs_dirty.clear();
+            char dirty[200];
+            if (c_full && !romfs_check_clean((root + "/romfs").c_str(), dirty, sizeof dirty)) {
+                g_romfs_dirty = dirty;
+                fprintf(stderr, "[launcher] game files aren't a clean 1.2.0 copy: %s\n", dirty);
+            }
         }
         if (!c_full) return "Only the update's game data";
     }
@@ -1611,6 +1619,13 @@ extern "C" void launcher_run(const char *root) {
                 }
                 if (ndlc) ImGui::TextColored(ImVec4(0.66f, 0.76f, 0.98f, 1), "Nintendo Switch  \xc2\xb7  v1.2.0  \xc2\xb7  %d DLC pack%s", ndlc, ndlc == 1 ? "" : "s");
                 else ImGui::TextColored(ImVec4(0.66f, 0.76f, 0.98f, 1), "Nintendo Switch  \xc2\xb7  v1.2.0");
+                if (!g_romfs_dirty.empty()) {  // (mods or edited files in the game files: a crash risk, not a blocker)
+                    ImGui::SetCursorPosX(x0);
+                    ImGui::TextColored(ImVec4(1, 0.72f, 0.4f, 1), "!  Not a clean 1.2.0 copy: %s", g_romfs_dirty.c_str());
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Mods or edited files in the game files can crash the game.\n"
+                                          "If it crashes, set up a clean copy of the base game with the 1.2.0 update.");
+                }
             } else {
                 ImGui::TextColored(ImVec4(1, 0.72f, 0.4f, 1), "!  %s", busy ? "Setting up the game files..." : status.c_str());
                 ImGui::SetCursorPosX(x0);

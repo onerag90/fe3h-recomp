@@ -28,6 +28,14 @@ void romfs_layout_free(RomfsLayout *l);
 // Bytes of file data under dir (the image is about this plus its tables).
 uint64_t romfs_dir_bytes(const char *dir);
 
+// Whether dir looks like a clean copy of FE3H 1.2.0's romfs (the base game with the update applied, no mods or edited
+// files): its file count and the sizes of DATA0.bin, DATA1.bin and patch4/INFO0.bin, as in a clean dump. Mods
+// installed into the game files change them (a mod's own patch4/INFO0.bin, its files under mods/); a mismatch can
+// crash the game. false = not clean (why: what differs, for the log and the start screen). A warning only: the game
+// still starts.
+#define ROMFS_CLEAN_FILES 3696
+bool romfs_check_clean(const char *dir, char *why, size_t why_size);
+
 // Copies the folder tree src to dst (hard links where the file system allows: no second copy of 6 GB). progress as
 // above. false = failed.
 bool romfs_copy_tree(const char *src, const char *dst, void (*progress)(uint64_t done, uint64_t total));

@@ -110,6 +110,10 @@ static void base_open(void) {
     struct stat sb;
     if (stat(g_romfs_dir, &sb) == 0 && S_ISDIR(sb.st_mode) && romfs_layout(g_romfs_dir, &g_base, why, sizeof why)) {
         LOG("[fs] romfs: %d files served from %s\n", g_base.nfiles, g_romfs_dir);
+        char dirty[200];
+        if (!romfs_check_clean(g_romfs_dir, dirty, sizeof dirty))
+            LOG("[fs] WARNING: the game files aren't a clean 1.2.0 copy (%s). Mods or edited files there can crash "
+                "the game: set up a clean copy if it does.\n", dirty);
     } else {
         snprintf(path, sizeof path, "%s.bin", g_romfs_dir);  // (an older version's image)
         g_base_fd = open(path, O_RDONLY);
