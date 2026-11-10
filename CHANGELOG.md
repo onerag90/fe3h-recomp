@@ -2,7 +2,7 @@
 
 Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
-## Unreleased
+## 0.1.9 (2026-11-10)
 
 ### Mods
 - **Data mods load from their own folders.** Put a mod in `mods/<name>/romfs/` next to the game files (the same
@@ -22,8 +22,7 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 - **The frame limiter no longer keeps a CPU core at 100%.** The game waits for each frame by yielding in a loop, which
   kept one core fully busy. It now sleeps until just before the frame is due. On two Linux PCs crast1 reports a steady
   60 fps at 2x instead of the high 30s / mid 40s; on Windows (already at 60) frame rates are unchanged.
-  `LARECOMP_LIMITER_SPIN=1` brings
-  back the old wait. (MR !4, crast1)
+  `LARECOMP_LIMITER_SPIN=1` brings back the old wait. (MR !4, crast1)
 
 ### Linux
 - **Sound effects no longer sound metallic on PipeWire.** PipeWire takes audio in large chunks, so the audio renderer

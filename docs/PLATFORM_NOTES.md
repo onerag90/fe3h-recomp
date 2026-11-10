@@ -81,8 +81,9 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - On NVIDIA and the Steam Deck, a battle effect can miss a layer (large shaders skipped).
 
 ## Current state (2026-11-10)
-- **Released:** 0.1.8 (NVIDIA memory fix; DLC setup checks). The maintainer is taking a break from active development.
-- **Merged since 0.1.8 (unreleased, in CHANGELOG):** MR !1 (crast1, PipeWire audio pacing: only when the device
+- **Released:** 0.1.9 (2026-11-10: mods with Settings > Mods, English (UK), clean-copy warning, crast1's frame
+  limiter, Linux audio and movies). Before it 0.1.8 (NVIDIA memory fix; DLC setup checks).
+- **In 0.1.9:** MR !1 (crast1, PipeWire audio pacing: only when the device
   period is over two renderer frames; Windows / Proton at 480 unpaced, `paced 0` in the log), MR !3 (crast1, movie
   file names on Linux via process_vm_readv), MR !4 (crast1, the frame limiter sleeps instead of spinning on
   YieldThread at its one call site; `LARECOMP_LIMITER_SPIN=1` = old). !4 tested on Windows (RX 9070, RTX 3050 Ti):
