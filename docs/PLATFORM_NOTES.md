@@ -44,19 +44,31 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
 - Thin vertical line in dialogue boxes above 1x: in the game's art, low priority.
 - On NVIDIA and the Steam Deck, a battle effect can miss a layer (large shaders skipped).
 
-## Current state (2026-11-09)
+## Current state (2026-11-10)
 - **Released:** 0.1.8 (NVIDIA memory fix; DLC setup checks). The maintainer is taking a break from active development.
+- **Merged since 0.1.8 (unreleased, in CHANGELOG):** MR !1 (crast1, PipeWire audio pacing: only when the device
+  period is over two renderer frames; Windows / Proton at 480 unpaced, `paced 0` in the log), MR !3 (crast1, movie
+  file names on Linux via process_vm_readv), MR !4 (crast1, the frame limiter sleeps instead of spinning on
+  YieldThread at its one call site; `LARECOMP_LIMITER_SPIN=1` = old). !4 tested on Windows (RX 9070, RTX 3050 Ti):
+  60 fps either way there, no regressions.
 - **Waiting on others:**
-  - MR !1 (crast1): audio renderer pacing for PipeWire (sound effects metallic on Linux: 1024-frame device periods
-    made the renderer burst ~5 frames, so the game's aux effect returns were read a lap stale). Reviewed: logic sound,
-    no game code. Asked to pace only when the device period is over two renderer frames (PipeWire's 1024), so Windows /
-    Proton (480) keep the current path, and to log which path runs. Then one Windows session before merging.
+  - MR !5 (crast1): half to float with `unpackHalf2x16` (one monastery shader ~7 ms on a 6900 XT with the integer
+    version); NVIDIA stays on integer ops (its driver turned the hardware conversion into fp16 math: foliage slashes).
+    Tested on Windows: AMD proprietary (hardware path) and NVIDIA (integer) fine. Asked: hardware path by default only
+    on AMD drivers (RADV, AMD proprietary, AMDVLK), Intel / others integer; log text "integer ops" without "(NVIDIA)".
+    Switch: `LARECOMP_H2F=hw|soft`.
+  - Reddit user's fix for blocky 3D at higher internal resolutions (`rscf()` + `snap_fp16_fragcoord()` in translate.c,
+    flag per texture in exec.c): full-screen passes fetch the G-buffer texel under the fragment, not one per scaled
+    block; fragment positions going through fp16 snapped to pixel + 0.25 (packHalf2x16 rounds to nearest on NVIDIA,
+    toward zero on AMD: likely our NVIDIA blocky units). Reviewed; planned changes: snap only when every use is a half
+    conversion (log mixed shaders), and a switch for the snap in the shader cache key. Asked them: GPU / driver,
+    monitor and internal resolution of their before / after, and permission to include it, credited.
   - Thin grey line along the right and bottom edges (RTX 3060 laptop, 1080p fullscreen, 1x, SMAA): one pixel, in every
     scene, most visible in dark interiors; windowed hides it (the image is shrunk to the window). The present pass
     is 1:1 with a full crop there, not the cause. Tester results (2026-11-10): still there with anti-aliasing off (not
     our SMAA); slightly thinner at 2x but still there, so it scales with the render resolution (likely the edge of the
     game image itself, or a pass sampling past it). Parked until reproduced on the RTX 3050 Ti laptop at 1080p
-    fullscreen.
+    fullscreen (planned for 2026-11-10).
   - Startup crash on an RTX 5070 Ti, DLC off too: base romfs had 3,794 files (clean: 3,696); the crash is in the
     game's code about 256 romfs reads in. Asked for a clean re-extract (1.2.0, no mods) and which extraction tool.
   - MR !2 (nvanadium1): native Linux x86-64 build packaged as an AppImage (`make appimage`); the player's PC builds
@@ -64,8 +76,9 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
     Windows / Proton path untouched. Asked: delete `tools/linux/rando_helper.sh`, keep the Controllers and ARM-report
     sections of `docs/linux.md`, no hardcoded version in its commands. Decision: ship the AppImage, labelled
     community-maintained with no support promised; only tested by the author (AMD RX 9060 XT, to the title screen).
-- **Open, parked:** NVIDIA 2x2 blocky units (see the driver table for what's ruled out). Next step: a RenderDoc
-  capture on the NVIDIA laptop of one blocky frame, to find the draw that produces the blocks.
+    Needs a rebase (MR !1 also changed `docs/linux.md`); a Steam Deck tester to try it before release.
+- **Open, parked:** NVIDIA 2x2 blocky units (see the driver table for what's ruled out). Likely candidate now: the
+  Reddit user's fix above; test it on the RTX 3050 Ti at 1x and 2x before a RenderDoc capture.
 - **Next up: mod support** (translations requested often; they ship as mods). Plan: a romfs overlay,
   `mods/<name>/romfs/` read before `extracted/romfs/`, with order and on/off, keeping the base romfs clean. exefs / IPS
   code mods can't apply (the code is precompiled); small ones are cheats. First: look at a real translation mod's
@@ -80,4 +93,4 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
   - A "no DLC found" warning / DLC picker on the start screen; reading .nsp / .xci directly (needs prod.keys and
     update patching: about 1.5-2 weeks, tabled); porting more of upstream LAS's fixes by topic.
 - **Diagnostic switches in the build** (for testers): `LARECOMP_KIL_DEMOTE`, `LARECOMP_TEX_LOD0`, `LARECOMP_NO_A2C`,
-  `LARECOMP_VK_D24=0`, `LARECOMP_NAN_SCRUB=0`, `LARECOMP_VK_BIG_CS`, `LARECOMP_VK_GMEM_LAZY`.
+  `LARECOMP_VK_D24=0`, `LARECOMP_NAN_SCRUB=0`, `LARECOMP_VK_BIG_CS`, `LARECOMP_VK_GMEM_LAZY`, `LARECOMP_LIMITER_SPIN=1`.

@@ -2,6 +2,21 @@
 
 Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 
+## Unreleased
+
+### Performance
+- **The frame limiter no longer keeps a CPU core at 100%.** The game waits for each frame by yielding in a loop, which
+  kept one core fully busy. It now sleeps until just before the frame is due. On Linux this took two PCs from the
+  high 30s / mid 40s to a steady 60 fps at 2x; on Windows frame rates are unchanged. `LARECOMP_LIMITER_SPIN=1` brings
+  back the old wait. (MR !4, crast1)
+
+### Linux
+- **Sound effects no longer sound metallic on PipeWire.** PipeWire takes audio in large chunks, so the audio renderer
+  made several frames at once and the game's own effects (echo, reverb) read their input a frame too late. With such
+  devices, frames are now made at the audio clock; Windows and Proton are unchanged. The log's `[audren] device` line
+  says which way is used (`paced 0` / `paced 1`). (MR !1, crast1)
+- **Movies play.** Linux couldn't read a movie's file name, so every movie was skipped. (MR !3, crast1)
+
 ## 0.1.8 (2026-11-07)
 
 ### Fixes
