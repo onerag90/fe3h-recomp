@@ -28,7 +28,7 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
 - Post-processing: SMAA, FSR1 upscale / area downscale, RCAS sharpening.
 - NVN window origin mode 1 (upper-left): `SR_Y_DIRECTION` is +1 there (the battle-map paths fix).
 
-## Mods (built 2026-11-10: load order file, no start-screen UI yet)
+## Mods (built 2026-11-10; Settings > Mods on the start screen)
 Studied: Fodlan Reborn (overhaul) + its DLC patch, and a Russian translation (1.0.4). All three are data only (`romfs`,
 no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **How FE3H mods work:** the game's own update system. Each `romfs/patchN/` has an index, `INFO0.bin` (entries of
@@ -57,7 +57,12 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   and the Mods tab warns when the game would read another.
 - **Open:** Fodlan's index keeps the base size for `msgdata.bin` but ships a larger file (does the game read the
   index size or the file size?); INFO2's second number; the per-mod counts in the log include the INFO files.
-- **Next:** a Mods tab on the start screen (list, on / off, order, conflict and language warnings).
+- **Mods tab (start screen, launcher.mm `launcher_mods_tab`):** one row per folder in `mods/` (left / right: off or a
+  place in the load order; saved to `load_order.txt`), the description pane says what the mod changes (new /
+  replaced files, index entries, DLC packs, exefs, US / European English text), a Conflicts row lists conflicts
+  between the mods that are on (`mods_check_conflicts`: the same checks as at startup, nothing written), a Language
+  row when the mods on need the other English, Add a mod (copies a folder holding romfs/, or a romfs folder) and
+  Open mods folder. A mod may bring only DLC files (no romfs). English text detection: `ENG_E` / `ENG_U` in paths.
 
 ## Driver quirks met so far
 | Driver | Quirk | What we do |

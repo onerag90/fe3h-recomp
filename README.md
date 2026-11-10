@@ -48,6 +48,8 @@ Added for *Three Houses*:
   launch, so areas and battle effects you've seen draw at once instead of popping in or stuttering.
 - **Cheats:** Atmosphere-format cheat codes from a `cheats.txt` of your own, switched on and off in the menu's Game
   tab, including the ones that patch the game's code (see [Cheats](#cheats) below).
+- **Mods:** data mods (translations, overhauls) in a `mods` folder, switched on and ordered on the start screen (see
+  [Mods](#mods) below). Code mods (exefs) can't apply.
 
 The start screen and the in-game menu (F1) are FE3H's own: Video, Audio, Controls and Game settings in slate
 and gold. LAS's Link's Awakening features (its randomizer, cheats, cosmetics, warps) are still in the code,
@@ -131,6 +133,23 @@ cheats) can't be applied to an already-recompiled game at run time, so their pat
 beside the originals: after adding or changing those, run `make gen-main` and then `make`. The menu marks any cheat
 still waiting on that. Switching a cheat off puts back any code it changed; values it already wrote stay. Cheats
 that patch the same instruction (Exp x2 / x4 / x8, say) exclude each other: switching one on turns the others off.
+
+### Mods
+
+Data mods go in a `mods` folder next to the game files (`extracted/mods`), one folder per mod, laid out as for Yuzu
+or Ryujinx:
+```
+extracted/mods/<mod>/romfs/...
+extracted/mods/<mod>/dlc/010055D009F79004/romfs/...   (a mod's files for a DLC pack, if it has any)
+```
+On the start screen, **Settings > Mods** lists them: left / right turns a mod off or gives its place in the load
+order (where two mods change the same thing, the later one wins), **Add a mod** copies a mod's folder in, and the
+page names conflicts between the mods that are on. The choice is kept in `extracted/mods/load_order.txt` (one
+folder name per line) and applies when the game starts. The game files themselves are never changed.
+
+Translation mods replace one English text: the US one (Settings > Game > Language: English (US)) or the European one
+(English (UK)); the Mods page offers to switch when a mod needs the other. Mods that change the game's code (an
+`exefs` folder, IPS patches) can't apply to the recompiled game; only their data is used.
 
 ### Settings and logs
 

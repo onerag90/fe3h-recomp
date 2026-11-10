@@ -14,6 +14,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <string.h>
+#include <strings.h>
 #include <pthread.h>
 #include <string>
 #include <sys/stat.h>
@@ -43,6 +44,7 @@ extern "C" {
 #include "gamebuild.h"
 #include "gamelib.h"
 #include "romfs_build.h"
+#include "mods.h"
 #include "settings.h"
 #include "input_bind.h"
 void controls_bindings_draw(float scale);  // ui/controls_ui.mm
@@ -1003,6 +1005,259 @@ static void prelaunch_tab(float sc) {
     if (fs || fe) {
         ImGui::SameLine();
         if (ImGui::Button("Use substitute font")) remove_fonts();
+    }
+}
+
+// ------------------------------------------------------------------ Settings > Mods (start screen only)
+// The folders in <game files>/mods (runtime/mods.h): each row turns a mod off or gives its place in the load order
+// (mods/load_order.txt, which the game reads when it starts). Adding a mod copies its folder in.
+static std::vector<ModInfo> g_mod_list;
+static std::vector<std::string> g_mod_desc, g_mod_conflicts;
+static std::atomic<bool> g_mods_dirty{true};  // (the add thread sets it)
+static std::string g_mod_pick, g_mod_added, g_mod_msg;  // (g_lock) a folder picked to add / the mod just added / result
+static bool g_mod_msg_bad;
+static int g_mod_conflict_count;
+static std::atomic<bool> g_mod_copying{false};
+
+static void SDLCALL picked_mod(void *, const char *const *files, int) {
+    if (!files || !files[0]) return;
+    pthread_mutex_lock(&g_lock);
+    g_mod_pick = files[0];
+    pthread_mutex_unlock(&g_lock);
+}
+
+static void mod_message(const std::string &m, bool bad) {
+    pthread_mutex_lock(&g_lock);
+    g_mod_msg = m, g_mod_msg_bad = bad;
+    pthread_mutex_unlock(&g_lock);
+}
+
+// Copies a picked mod folder into mods/: the folder holding romfs/ (and dlc/, exefs/), or a romfs folder itself (the
+// mod's name: the folder above it).
+static void *add_mod_thread(void *arg) {
+    std::string src = *(std::string *)arg;
+    delete (std::string *)arg;
+    while (src.size() > 1 && (src.back() == '/' || src.back() == '\\')) src.pop_back();
+    size_t cut = src.find_last_of("/\\");
+    std::string base = cut == std::string::npos ? src : src.substr(cut + 1), low = base;
+    for (auto &c : low) c = (char)tolower((unsigned char)c);
+    std::string name, from = src, mods = g_root + "/mods", to;
+    if (is_dir(src + "/romfs") || is_dir(src + "/dlc")) {
+        name = base, to = mods + "/" + name;
+    } else if (low == "romfs" && cut != std::string::npos) {
+        std::string up = src.substr(0, cut);
+        size_t c2 = up.find_last_of("/\\");
+        name = c2 == std::string::npos ? up : up.substr(c2 + 1), to = mods + "/" + name + "/romfs";
+    } else {
+        mod_message("No romfs folder in " + base + ". Choose the mod's own folder: the one holding its romfs folder.", true);
+        g_mod_copying = false;
+        return NULL;
+    }
+    struct stat big;  // (the game's DATA1.bin is ~7 GB; a mod's own DATA1.bin for a DLC pack is small)
+    if (file_exists(src + "/exefs/main") || (stat((src + "/romfs/DATA1.bin").c_str(), &big) == 0 && big.st_size > 1000000000LL) ||
+        (stat((src + "/DATA1.bin").c_str(), &big) == 0 && big.st_size > 1000000000LL)) {
+        mod_message("That's the game's own files, not a mod. Choose the mod's folder (the one holding its romfs folder).", true);
+        g_mod_copying = false;
+        return NULL;
+    }
+    if (name.empty() || name[0] == '.' || is_dir(mods + "/" + name)) {
+        mod_message(name.empty() || name[0] == '.' ? "That folder can't be a mod's name." :
+                    "There's already a mod named " + name + " in the mods folder.", true);
+        g_mod_copying = false;
+        return NULL;
+    }
+    mkdir(mods.c_str(), 0755);
+    if (to != mods + "/" + name) mkdir((mods + "/" + name).c_str(), 0755);
+    mod_message("Adding " + name + "...", false);
+    if (romfs_copy_tree(from.c_str(), to.c_str(), NULL)) {
+        mod_message("Added " + name + ": it's on, last in the load order.", false);
+        pthread_mutex_lock(&g_lock);
+        g_mod_added = name;
+        pthread_mutex_unlock(&g_lock);
+    } else {
+        mod_message("Couldn't copy " + base + " into the mods folder. Delete what got copied (mods/" + name +
+                    ", Open mods folder) before trying again.", true);
+    }
+    g_mods_dirty = true;
+    g_mod_copying = false;
+    return NULL;
+}
+
+static void mods_sort() {
+    std::stable_sort(g_mod_list.begin(), g_mod_list.end(), [](const ModInfo &a, const ModInfo &b) {
+        if (a.place && b.place) return a.place < b.place;
+        if (a.place || b.place) return a.place != 0;
+        return strcasecmp(a.name, b.name) < 0;
+    });
+}
+
+// The rows' descriptions and the conflicts between the mods that are on
+static void mods_describe() {
+    g_mod_desc.clear();
+    for (auto &m : g_mod_list) {
+        std::string d;
+        if (!m.has_romfs && !m.dlc_packs) {
+            d = "No romfs or dlc folder in it: not a mod this can load.";
+        } else {
+            char b[512];
+            if (m.has_romfs) {
+                snprintf(b, sizeof b, "Files: %d new, %d replacing the game's.", m.new_files, m.replaced_files);
+                d += b;
+                if (m.index_changed || m.index_added) {
+                    snprintf(b, sizeof b, " Update index: %d entr%s changed, %d added.", m.index_changed,
+                             m.index_changed == 1 ? "y" : "ies", m.index_added);
+                    d += b;
+                }
+            }
+            if (m.dlc_packs) {
+                snprintf(b, sizeof b, "%sFiles for %d DLC pack%s.", d.empty() ? "" : " ", m.dlc_packs, m.dlc_packs == 1 ? "" : "s");
+                d += b;
+            }
+            if (m.text & MOD_TEXT_EU) d += "\n\nChanges the European English text: set Language to English (UK) to see it.";
+            if (m.text & MOD_TEXT_US) d += "\n\nChanges the US English text: set Language to English (US) to see it.";
+            if (m.has_exefs) d += "\n\nAlso has code changes (an exefs folder): those can't apply to " RT_APP_NAME ", only "
+                                  "its data is used.";
+        }
+        d += "\n\nLeft / right: off, or its place in the load order. Where two mods change the same thing, the later one "
+             "wins. Applies when the game starts.";
+        g_mod_desc.push_back(d);
+    }
+    g_mod_conflicts.clear();
+    int n = mods_check_conflicts(g_root.c_str(), g_mod_list.data(), (int)g_mod_list.size(), [](void *ctx, const char *t) {
+        auto *v = (std::vector<std::string> *)ctx;
+        if (v->size() < 40) v->push_back(t);  // (the first ones: a long list helps no one)
+    }, &g_mod_conflicts);
+    if (n > (int)g_mod_conflicts.size())
+        g_mod_conflicts.push_back("... and " + std::to_string(n - (int)g_mod_conflicts.size()) + " more (the log lists "
+                                  "the first ones when the game starts).");
+    g_mod_conflict_count = n;
+}
+
+static void mods_changed() {  // (after a place changed) saved, re-sorted, described again
+    if (!mods_save_order(g_root.c_str(), g_mod_list.data(), (int)g_mod_list.size()))
+        mod_message("Couldn't save the load order (mods/load_order.txt).", true);
+    mods_sort();
+    mods_describe();
+}
+
+void launcher_mods_tab(float sc) {
+    static int last_frame = -10;  // (shown again after a while: scanned again, for mods added outside)
+    if (ImGui::GetFrameCount() - last_frame > 2) g_mods_dirty = true;
+    last_frame = ImGui::GetFrameCount();
+    pthread_mutex_lock(&g_lock);
+    std::string pick, added;
+    pick.swap(g_mod_pick);
+    if (!g_mod_copying) added.swap(g_mod_added);  // (taken with the scan below, once the copy is done)
+    std::string msg = g_mod_msg;
+    bool msg_bad = g_mod_msg_bad;
+    pthread_mutex_unlock(&g_lock);
+    if (!pick.empty() && !g_mod_copying) {
+        g_mod_copying = true;
+        pthread_t t;
+        std::string *arg = new std::string(pick);
+        if (pthread_create(&t, NULL, add_mod_thread, arg) == 0) pthread_detach(t);
+        else delete arg, g_mod_copying = false, mod_message("Couldn't start copying the mod.", true);
+    }
+    if (g_mods_dirty && !g_mod_copying) {
+        g_mods_dirty = false;
+        static ModInfo buf[64];
+        int n = mods_scan(g_root.c_str(), buf, 64);
+        g_mod_list.assign(buf, buf + n);
+        if (!added.empty()) {  // (a mod just added: on, last)
+            int last = 0;
+            for (auto &m : g_mod_list) last = std::max(last, m.place);
+            for (auto &m : g_mod_list)
+                if (added == m.name && !m.place) m.place = last + 1;
+            mods_changed();
+        } else {
+            mods_describe();
+        }
+    }
+
+    opt_begin("##mods", sc);
+    int on = 0;
+    for (auto &m : g_mod_list) on += m.place != 0;
+    opt_section("Mods");
+    if (g_mod_list.empty())
+        opt_action("No mods yet", "", "Mods change the game's data: translations, overhauls. Each goes in its own folder in "
+                   "the mods folder, as for Yuzu / Ryujinx: <mod>/romfs/..., and <mod>/dlc/<content id>/romfs/... for a "
+                   "DLC pack's files. Use Add a mod below, or put them there yourself.");
+    for (size_t i = 0; i < g_mod_list.size(); i++) {
+        ModInfo &m = g_mod_list[i];
+        int places = on + (m.place ? 0 : 1);
+        static std::vector<std::string> labels;
+        labels.assign(1, "Off");
+        for (int k = 1; k <= places; k++) labels.push_back("On  \xc2\xb7  " + std::to_string(k));
+        std::vector<const char *> names;
+        for (auto &l : labels) names.push_back(l.c_str());
+        int v = m.place;
+        if (!m.has_romfs && !m.dlc_packs) opt_disable_next();
+        if (opt_choice(m.name, &v, names.data(), (int)names.size(), 0, g_mod_desc[i].c_str(), false) && v != m.place) {
+            int old = m.place;
+            for (auto &o : g_mod_list) {  // (out of its old place, into the new one)
+                if (&o == &m) continue;
+                if (old && o.place > old) o.place--;
+            }
+            for (auto &o : g_mod_list) {
+                if (&o == &m) continue;
+                if (v && o.place >= v) o.place++;
+            }
+            m.place = v;
+            mods_changed();
+            break;  // (the list was re-sorted: drawn again next frame)
+        }
+    }
+    // English: the text a mod changes is the US or the European one; the game reads the one its language picks
+    int need = 0;
+    for (auto &m : g_mod_list)
+        if (m.place) need |= m.text;
+    const char *lang = settings_language();
+    if (need == MOD_TEXT_EU || need == MOD_TEXT_US) {
+        const char *want = need == MOD_TEXT_EU ? "en-GB" : "en-US";
+        if (strcmp(lang, want)) {
+            opt_section("Language");
+            if (opt_action(need == MOD_TEXT_EU ? "Use English (UK)" : "Use English (US)", settings_language_name(),
+                           need == MOD_TEXT_EU ? "A mod that's on changes the European English text, which the game "
+                           "reads with Language set to English (UK). Sets it (Settings > Game > Language)."
+                           : "A mod that's on changes the US English text, which the game reads with Language set to "
+                           "English (US). Sets it (Settings > Game > Language).")) {
+                for (int i = 1; i < N_LANGUAGES; i++)
+                    if (!strcmp(g_language_codes[i], want)) g_settings.language = i;
+                settings_save();
+            }
+        }
+    } else if (need == (MOD_TEXT_EU | MOD_TEXT_US)) {
+        opt_section("Language");
+        opt_disable_next();
+        opt_action("Mixed English", "", "Mods that are on change both the US and the European English text: the game "
+                   "shows one of them (Language: English (US) or English (UK)).");
+    }
+    if (!g_mod_conflicts.empty()) {
+        opt_section("Conflicts");
+        std::string all;
+        for (auto &c : g_mod_conflicts) all += (all.empty() ? "" : "\n\n") + c;
+        char nb[32];
+        snprintf(nb, sizeof nb, "%d", g_mod_conflict_count);
+        opt_action("Between mods that are on", nb, all.c_str());
+    }
+    opt_section("Mods folder");
+    if (g_mod_copying) opt_disable_next();
+    if (opt_action("Add a mod", g_mod_copying ? "Adding..." : "", "Copies a mod's folder (the one holding its romfs folder) "
+                   "into the mods folder, and turns it on. A mod's separate files for a DLC pack go in by hand: "
+                   "<mod>/dlc/<content id>/romfs (Open mods folder).")) {
+        mod_message("", false);
+        SDL_ShowOpenFolderDialog(picked_mod, NULL, g_launcher_win, NULL, false);
+    }
+    if (opt_action("Open mods folder", "", "Mods can also be put there by hand: one folder per mod. Turn them on here.")) {
+        mkdir((g_root + "/mods").c_str(), 0755);
+        reveal_folder(g_root + "/mods");
+    }
+    opt_end();
+    if (!msg.empty()) {
+        ImGui::Dummy(ImVec2(0, 10 * sc));
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(msg_bad ? ImVec4(1, 0.5f, 0.4f, 1) : ImVec4(0.45f, 0.95f, 0.55f, 1), "%s", msg.c_str());
+        ImGui::PopTextWrapPos();
     }
 }
 

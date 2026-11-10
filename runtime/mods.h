@@ -29,6 +29,28 @@ void mods_note_file(void *ctx, int dir, const char *rel, int replaced);
 // After the layout: what each mod brought, for the log.
 void mods_report(void);
 
+// ---- the start screen's Mods tab (runtime/ui/launcher.mm)
+enum { MOD_TEXT_NONE = 0, MOD_TEXT_US = 1, MOD_TEXT_EU = 2 };  // (bits) the English text a mod changes: US / European
+typedef struct {
+    char name[256];               // its folder in <game files>/mods
+    int place;                    // 0: off; else its place in the load order (1 first; later ones win)
+    bool has_romfs, has_exefs;    // (exefs: code changes, which can't apply)
+    int dlc_packs;                // DLC packs it has files for
+    int new_files, replaced_files;    // romfs files: new / at the game's own paths
+    int index_changed, index_added;   // update index entries changed / added against the game's
+    int text;                     // MOD_TEXT_* bits
+} ModInfo;
+
+// The folders in <game_root>/mods, with their places from load_order.txt and what each changes. Sorted: the ones on
+// in load order, then the ones off by name. Returns the count (at most max).
+int mods_scan(const char *game_root, ModInfo *out, int max);
+// Writes load_order.txt from the places in mods (0: off). false: couldn't write it.
+bool mods_save_order(const char *game_root, const ModInfo *mods, int n);
+// The conflicts between the mods that are on (places in mods), one line each to line(); nothing written. Returns
+// the count.
+int mods_check_conflicts(const char *game_root, const ModInfo *mods, int n, void (*line)(void *ctx, const char *text),
+                         void *ctx);
+
 #ifdef __cplusplus
 }
 #endif

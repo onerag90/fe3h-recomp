@@ -11,7 +11,10 @@
 
 #include "platform.h"  // (Windows: POSIX mkdir)
 
+#include <ctype.h>
+#include <dirent.h>
 #include <stdarg.h>
+#include <strings.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,17 +32,22 @@
 typedef struct {
     char name[256];
     char romfs[1400];  // <game files>/mods/<name>/romfs
+    bool has_romfs;    // (false: only files for DLC packs)
     int new_files, replaced_game, replaced_mod;
 } Mod;
 
 static char g_root[1024];       // the game files folder
-static char g_base[1024];       // its romfs
+static char g_base[1100];       // its romfs
 static char g_merged[1200];     // <game files>/mods/.merged/romfs
 static Mod g_mods[MAX_MODS];
 static int g_nmods;
 static bool g_has_merged;
 static const char *g_stack[MAX_MODS + 2];
+static int g_stack_mod[MAX_MODS + 2];  // the mod each folder of the stack is (-1: the game's, the merged indexes)
 static int g_conflicts;         // conflicts logged (the rest only counted)
+static void (*g_sink)(void *ctx, const char *line);  // (mods_check_conflicts) conflicts go here instead of the log
+static void *g_sink_ctx;
+static bool g_quiet;            // (mods_check_conflicts) no log lines, nothing written
 
 static bool is_dir(const char *p) {
     struct stat st;
@@ -85,41 +93,66 @@ static bool write_all(const char *path, const void *data, size_t n) {
 }
 
 // ------------------------------------------------------------------ load order
-static void load_order(void) {
+// The folder names listed in <root>/mods/load_order.txt, in order (no duplicates, nothing that isn't a folder name).
+static int read_order(const char *root, char (*names)[256], int max) {
     char path[1200], line[256];
-    snprintf(path, sizeof path, "%s/mods/load_order.txt", g_root);
+    snprintf(path, sizeof path, "%s/mods/load_order.txt", root);
     FILE *f = fopen(path, "rb");
-    if (!f) return;
+    if (!f) return 0;
     bool first = true;
+    int n = 0;
     while (fgets(line, sizeof line, f)) {
         char *s = line;
         if (first && (uint8_t)s[0] == 0xEF && (uint8_t)s[1] == 0xBB && (uint8_t)s[2] == 0xBF) s += 3;  // (UTF-8 mark)
         first = false;
         while (*s == ' ' || *s == '\t') s++;
-        size_t n = strlen(s);
-        while (n && (s[n - 1] == '\n' || s[n - 1] == '\r' || s[n - 1] == ' ' || s[n - 1] == '\t')) s[--n] = 0;
-        if (!n || s[0] == '#') continue;
-        if (s[0] == '.' || strchr(s, '/') || strchr(s, '\\')) { LOG("[mods] \"%s\": not a mod folder name, skipped\n", s); continue; }
+        size_t l = strlen(s);
+        while (l && (s[l - 1] == '\n' || s[l - 1] == '\r' || s[l - 1] == ' ' || s[l - 1] == '\t')) s[--l] = 0;
+        if (!l || s[0] == '#') continue;
+        if (s[0] == '.' || strchr(s, '/') || strchr(s, '\\')) {
+            if (!g_quiet) LOG("[mods] \"%s\": not a mod folder name, skipped\n", s);
+            continue;
+        }
         bool dup = false;
-        for (int i = 0; i < g_nmods; i++) dup |= !strcmp(g_mods[i].name, s);
+        for (int i = 0; i < n; i++) dup |= !strcmp(names[i], s);
         if (dup) continue;
-        if (g_nmods == MAX_MODS) { LOG("[mods] more than %d mods listed: the rest are skipped\n", MAX_MODS); break; }
+        if (n == max) {
+            if (!g_quiet) LOG("[mods] more than %d mods listed: the rest are skipped\n", max);
+            break;
+        }
+        strlcpy(names[n++], s, 256);
+    }
+    fclose(f);
+    return n;
+}
+
+// g_mods from a list of folder names (those that are mods: a romfs or a dlc folder)
+static void set_mods(char (*names)[256], int n) {
+    g_nmods = 0;
+    for (int i = 0; i < n; i++) {
+        const char *s = names[i];
         Mod *m = &g_mods[g_nmods];
         memset(m, 0, sizeof *m);
         strlcpy(m->name, s, sizeof m->name);
         snprintf(m->romfs, sizeof m->romfs, "%s/mods/%s/romfs", g_root, s);
-        if (!is_dir(m->romfs)) {
-            LOG("[mods] %s: no romfs folder in mods/%s, skipped\n", s, s);
+        m->has_romfs = is_dir(m->romfs);
+        char sub[1400];
+        snprintf(sub, sizeof sub, "%s/mods/%s/dlc", g_root, s);
+        if (!m->has_romfs && !is_dir(sub)) {
+            if (!g_quiet) LOG("[mods] %s: no romfs or dlc folder in mods/%s, skipped\n", s, s);
             continue;
         }
-        char exefs[1400];
-        snprintf(exefs, sizeof exefs, "%s/mods/%s/exefs", g_root, s);
-        if (is_dir(exefs))
+        snprintf(sub, sizeof sub, "%s/mods/%s/exefs", g_root, s);
+        if (is_dir(sub) && !g_quiet)
             LOG("[mods] %s: has an exefs folder (code changes): those can't apply to the recompiled game, only its data "
                 "is used\n", s);
         g_nmods++;
     }
-    fclose(f);
+}
+
+static void load_order(void) {
+    static char names[MAX_MODS][256];
+    set_mods(names, read_order(g_root, names, MAX_MODS));
 }
 
 // ------------------------------------------------------------------ merged update indexes
@@ -133,6 +166,16 @@ static int by_id(const void *a, const void *b) {
 static uint64_t rec_id(const uint8_t *r) { uint64_t v; memcpy(&v, r, 8); return v; }
 
 static void conflict(const char *fmt, ...) {
+    if (g_sink) {
+        char line[1024];
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(line, sizeof line, fmt, ap);
+        va_end(ap);
+        g_conflicts++;
+        g_sink(g_sink_ctx, line);
+        return;
+    }
     if (g_conflicts++ < MAX_CONFLICT_LOG) {
         va_list ap;
         va_start(ap, fmt);
@@ -155,17 +198,17 @@ static bool merge_index(int pn) {
     int nidx = 0;
     for (int i = 0; i < g_nmods; i++) {
         snprintf(path, sizeof path, "%s/patch%d/INFO0.bin", g_mods[i].romfs, pn);
-        if (!is_file(path)) continue;
+        if (!g_mods[i].has_romfs || !is_file(path)) continue;
         mod_idx[i] = read_all(path, &mod_size[i]);
         if (!mod_idx[i] || mod_size[i] % REC) {
-            LOG("[mods] %s: patch%d/INFO0.bin isn't an index (%zu bytes), not merged\n", g_mods[i].name, pn, mod_size[i]);
+            if (!g_quiet) LOG("[mods] %s: patch%d/INFO0.bin isn't an index (%zu bytes), not merged\n", g_mods[i].name, pn, mod_size[i]);
             free(mod_idx[i]), mod_idx[i] = NULL;
             continue;
         }
         nidx++;
     }
     if (!nidx) {  // (a merged index from an earlier start, for mods no longer on: not in the stack, removed anyway)
-        remove(merged0), remove(merged2);
+        if (!g_quiet) remove(merged0), remove(merged2);
         return false;
     }
     size_t bsize = 0;
@@ -200,7 +243,7 @@ static bool merge_index(int pn) {
             }
         }
         qsort(e, n, sizeof *e, by_id);
-        LOG("[mods] %s: patch%d index: %d entr%s changed, %d added\n", g_mods[m].name, pn, changed, changed == 1 ? "y" : "ies", added);
+        if (!g_quiet) LOG("[mods] %s: patch%d index: %d entr%s changed, %d added\n", g_mods[m].name, pn, changed, changed == 1 ? "y" : "ies", added);
     }
 
     // A mod that points an entry at its own file hides another mod's replacement of the game's file for that entry.
@@ -211,7 +254,7 @@ static bool merge_index(int pn) {
         rel[0x100] = 0;
         if (strncmp(rel, "rom:/", 5)) continue;
         for (int m = 0; m < g_nmods; m++) {
-            if (m == e[i].owner) continue;
+            if (m == e[i].owner || !g_mods[m].has_romfs) continue;
             snprintf(path, sizeof path, "%s/%s", g_mods[m].romfs, rel + 5);
             if (is_file(path))
                 conflict("%s: %s changes this entry of the update index, so %s's copy of the file isn't used",
@@ -219,6 +262,11 @@ static bool merge_index(int pn) {
         }
     }
 
+    if (g_quiet) {  // (a check only)
+        free(e), free(base);
+        for (int i = 0; i < g_nmods; i++) free(mod_idx[i]);
+        return true;
+    }
     uint8_t *out = malloc(n * REC + 1);
     for (size_t i = 0; i < n; i++) memcpy(out + i * REC, e[i].rec, REC);
     uint8_t info2[16] = {0};
@@ -226,6 +274,7 @@ static bool merge_index(int pn) {
     snprintf(path, sizeof path, "%s/patch%d/INFO2.bin", g_base, pn);
     uint8_t *b2 = read_all(path, &s2);
     for (int m = g_nmods - 1; !b2 && m >= 0; m--) {  // (the game has none for this folder: the last mod's)
+        if (!g_mods[m].has_romfs) continue;
         snprintf(path, sizeof path, "%s/patch%d/INFO2.bin", g_mods[m].romfs, pn);
         b2 = read_all(path, &s2);
     }
@@ -244,18 +293,24 @@ static bool merge_index(int pn) {
 }
 
 // ------------------------------------------------------------------ the stack
+static void set_root(const char *root) {
+    strlcpy(g_root, root && root[0] ? root : ".", sizeof g_root);
+    snprintf(g_base, sizeof g_base, "%s/romfs", g_root);
+    snprintf(g_merged, sizeof g_merged, "%s/mods/.merged/romfs", g_root);
+}
+
 int mods_romfs_stack(const char *romfs_dir, const char *const **dirs) {
     g_nmods = 0, g_has_merged = false, g_conflicts = 0;
+    char root[1024];
+    strlcpy(root, romfs_dir, sizeof root);
+    size_t cut = strlen(root);
+    while (cut && root[cut - 1] != '/' && root[cut - 1] != '\\') cut--;  // (drop the last component, "romfs")
+    root[cut ? cut - 1 : 0] = 0;
+    set_root(root);
     strlcpy(g_base, romfs_dir, sizeof g_base);
-    strlcpy(g_root, romfs_dir, sizeof g_root);
-    size_t cut = strlen(g_root);
-    while (cut && g_root[cut - 1] != '/' && g_root[cut - 1] != '\\') cut--;  // (drop the last component, "romfs")
-    g_root[cut ? cut - 1 : 0] = 0;
-    if (!g_root[0]) strlcpy(g_root, ".", sizeof g_root);
-    snprintf(g_merged, sizeof g_merged, "%s/mods/.merged/romfs", g_root);
 
     int n = 0;
-    g_stack[n++] = g_base;
+    g_stack_mod[n] = -1, g_stack[n++] = g_base;
     load_order();
     if (g_nmods) {
         char list[2048] = "";
@@ -264,9 +319,10 @@ int mods_romfs_stack(const char *romfs_dir, const char *const **dirs) {
             strlcat(list, g_mods[i].name, sizeof list);
         }
         LOG("[mods] load order (later wins): %s\n", list);
-        for (int i = 0; i < g_nmods; i++) g_stack[n++] = g_mods[i].romfs;
+        for (int i = 0; i < g_nmods; i++)
+            if (g_mods[i].has_romfs) g_stack_mod[n] = i, g_stack[n++] = g_mods[i].romfs;
         for (int pn = 1; pn <= MAX_PATCH; pn++) g_has_merged |= merge_index(pn);
-        if (g_has_merged) g_stack[n++] = g_merged;
+        if (g_has_merged) g_stack_mod[n] = -1, g_stack[n++] = g_merged;
     }
     *dirs = g_stack;
     return n;
@@ -291,18 +347,21 @@ int mods_dlc_stack(const char *dlc_romfs, uint64_t id, const char *const **dirs)
     return n;
 }
 
+static bool is_index(const char *rel) {  // patchN/INFO0.bin, patchN/INFO2.bin (merged, not laid over each other)
+    const char *slash = strrchr(rel, '/');
+    return slash && !strncmp(rel, "patch", 5) && (!strcmp(slash, "/INFO0.bin") || !strcmp(slash, "/INFO2.bin"));
+}
+
 void mods_note_file(void *ctx, int dir, const char *rel, int replaced) {
     (void)ctx;
-    if (dir < 1 || dir > g_nmods) return;  // (the merged indexes)
-    Mod *m = &g_mods[dir - 1];
+    if (dir < 1 || dir > MAX_MODS + 1 || g_stack_mod[dir] < 0) return;  // (the merged indexes)
+    if (is_index(rel)) return;  // (counted in the index lines instead)
+    Mod *m = &g_mods[g_stack_mod[dir]];
     if (replaced < 0) m->new_files++;
-    else if (replaced == 0) m->replaced_game++;
+    else if (replaced == 0 || g_stack_mod[replaced] < 0) m->replaced_game++;
     else {
         m->replaced_mod++;
-        const char *slash = strrchr(rel, '/');
-        bool index = slash && (!strcmp(slash, "/INFO0.bin") || !strcmp(slash, "/INFO2.bin"));
-        if (!(index && g_has_merged))  // (the indexes are merged instead)
-            conflict("%s: in %s and in %s (later in the load order: used)", rel, g_mods[replaced - 1].name, m->name);
+        conflict("%s: in %s and in %s (later in the load order: used)", rel, g_mods[g_stack_mod[replaced]].name, m->name);
     }
 }
 
@@ -314,4 +373,217 @@ void mods_report(void) {
         LOG("\n");
     }
     if (g_conflicts) LOG("[mods] %d conflict%s between enabled mods (see above)\n", g_conflicts, g_conflicts == 1 ? "" : "s");
+}
+
+// ------------------------------------------------------------------ for the start screen's Mods tab
+typedef void (*WalkFn)(void *ctx, const char *rel, const char *host);
+
+static void walk(const char *dir, const char *rel, WalkFn fn, void *ctx, int depth) {
+    if (depth > 32) return;
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;  // (as the layout: ".", "..", hidden files)
+        char host[1600], r[1024];
+        snprintf(host, sizeof host, "%s/%s", dir, e->d_name);
+        snprintf(r, sizeof r, "%s%s%s", rel, rel[0] ? "/" : "", e->d_name);
+        struct stat st;
+        if (stat(host, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) walk(host, r, fn, ctx, depth + 1);
+        else if (S_ISREG(st.st_mode)) fn(ctx, r, host);
+    }
+    closedir(d);
+}
+
+static int english_of(const char *s) {  // the English text a path belongs to: MOD_TEXT_US / _EU / NONE
+    return strstr(s, "ENG_E") ? MOD_TEXT_EU : strstr(s, "ENG_U") ? MOD_TEXT_US : MOD_TEXT_NONE;
+}
+
+static void count_file(void *ctx, const char *rel, const char *host) {
+    (void)host;
+    ModInfo *m = ctx;
+    if (is_index(rel)) return;
+    char base[1600];
+    snprintf(base, sizeof base, "%s/%s", g_base, rel);
+    if (is_file(base)) m->replaced_files++;
+    else m->new_files++;
+    m->text |= english_of(rel);
+}
+
+// The mod's update-index changes against the game's (counts, and the English text the changed entries point at)
+static void count_index(ModInfo *m, const char *romfs) {
+    char path[2000];
+    for (int pn = 1; pn <= MAX_PATCH; pn++) {
+        size_t ms = 0, bs = 0;
+        snprintf(path, sizeof path, "%s/patch%d/INFO0.bin", romfs, pn);
+        uint8_t *mi = read_all(path, &ms);
+        if (!mi) continue;
+        snprintf(path, sizeof path, "%s/patch%d/INFO0.bin", g_base, pn);
+        uint8_t *bi = read_all(path, &bs);
+        size_t nb = bs / REC;
+        Entry *e = malloc(sizeof *e * (nb + 1));
+        for (size_t i = 0; i < nb; i++) e[i] = (Entry){rec_id(bi + i * REC), bi + i * REC, bi + i * REC, -1};
+        qsort(e, nb, sizeof *e, by_id);
+        for (size_t r = 0; r + REC <= ms; r += REC) {
+            Entry key = {rec_id(mi + r), NULL, NULL, 0};
+            Entry *x = bsearch(&key, e, nb, sizeof *e, by_id);
+            if (x && !memcmp(x->base, mi + r, REC)) continue;
+            if (x) m->index_changed++;
+            else m->index_added++;
+            char p[0x101];
+            memcpy(p, mi + r + 0x20, 0x100), p[0x100] = 0;
+            m->text |= english_of(p);
+            if (x) {
+                memcpy(p, x->base + 0x20, 0x100), p[0x100] = 0;
+                m->text |= english_of(p);
+            }
+        }
+        free(e), free(mi), free(bi);
+    }
+}
+
+static int by_order(const void *a, const void *b) {  // on (by place) first, then off (by name)
+    const ModInfo *x = a, *y = b;
+    if (x->place && y->place) return x->place - y->place;
+    if (x->place || y->place) return x->place ? -1 : 1;
+    return strcasecmp(x->name, y->name);
+}
+
+int mods_scan(const char *game_root, ModInfo *out, int max) {
+    set_root(game_root);
+    static char order[MAX_MODS][256];
+    g_quiet = true;
+    int norder = read_order(g_root, order, MAX_MODS);
+    g_quiet = false;
+    char dir[1200];
+    snprintf(dir, sizeof dir, "%s/mods", g_root);
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) && n < max) {
+        if (e->d_name[0] == '.') continue;  // (.merged)
+        char p[1500];
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (!is_dir(p)) continue;  // (load_order.txt)
+        ModInfo *m = &out[n];
+        memset(m, 0, sizeof *m);
+        strlcpy(m->name, e->d_name, sizeof m->name);
+        for (int i = 0; i < norder; i++)
+            if (!strcmp(order[i], m->name)) m->place = i + 1;
+        char romfs[1600];
+        snprintf(romfs, sizeof romfs, "%s/romfs", p);
+        m->has_romfs = is_dir(romfs);
+        snprintf(romfs + strlen(p), sizeof romfs - strlen(p), "/exefs");
+        m->has_exefs = is_dir(romfs);
+        snprintf(romfs, sizeof romfs, "%s/dlc", p);
+        DIR *dd = opendir(romfs);
+        if (dd) {
+            struct dirent *pk;
+            while ((pk = readdir(dd))) {
+                char pr[1900];
+                snprintf(pr, sizeof pr, "%s/%s/romfs", romfs, pk->d_name);
+                if (pk->d_name[0] != '.' && is_dir(pr)) m->dlc_packs++;
+            }
+            closedir(dd);
+        }
+        if (m->has_romfs) {
+            snprintf(romfs, sizeof romfs, "%s/romfs", p);
+            walk(romfs, "", count_file, m, 0);
+            count_index(m, romfs);
+        }
+        n++;
+    }
+    closedir(d);
+    qsort(out, n, sizeof *out, by_order);
+    int place = 0;  // (places 1, 2, 3... with no gaps: names listed but missing are dropped)
+    for (int i = 0; i < n; i++)
+        if (out[i].place) out[i].place = ++place;
+    return n;
+}
+
+bool mods_save_order(const char *game_root, const ModInfo *mods, int n) {
+    set_root(game_root);
+    char path[1200];
+    snprintf(path, sizeof path, "%s/mods", g_root);
+    mkdirs(path);
+    snprintf(path, sizeof path, "%s/mods/load_order.txt", g_root);
+    FILE *f = fopen(path, "wb");
+    if (!f) return false;
+    fprintf(f, "# Mods that are on, one folder name per line. Where two change the same thing, the later one wins.\n"
+               "# (The start screen's Settings > Mods writes this file.)\n");
+    for (int place = 1; place <= n; place++)
+        for (int i = 0; i < n; i++)
+            if (mods[i].place == place) fprintf(f, "%s\n", mods[i].name);
+    return fclose(f) == 0;
+}
+
+typedef struct { const char *rel; int mod; } Owned;
+typedef struct { Owned *v; int n, cap, mod; const char *prefix; } OwnedList;
+
+static void own_file(void *ctx, const char *rel, const char *host) {
+    (void)host;
+    OwnedList *l = ctx;
+    if (!l->prefix[0] && is_index(rel)) return;  // (merged)
+    if (l->n == l->cap) l->v = realloc(l->v, sizeof *l->v * (l->cap = l->cap ? l->cap * 2 : 1024));
+    char *r = malloc(strlen(l->prefix) + strlen(rel) + 1);
+    strcpy(r, l->prefix), strcat(r, rel);
+    l->v[l->n++] = (Owned){r, l->mod};
+}
+
+static int by_rel(const void *a, const void *b) {
+    const Owned *x = a, *y = b;
+    int c = strcmp(x->rel, y->rel);
+    return c ? c : x->mod - y->mod;
+}
+
+int mods_check_conflicts(const char *game_root, const ModInfo *mods, int n, void (*line)(void *ctx, const char *text),
+                         void *ctx) {
+    set_root(game_root);
+    static char names[MAX_MODS][256];
+    int k = 0;
+    for (int place = 1; place <= n && k < MAX_MODS; place++)
+        for (int i = 0; i < n; i++)
+            if (mods[i].place == place) strlcpy(names[k++], mods[i].name, 256);
+    g_quiet = true, g_sink = line, g_sink_ctx = ctx, g_conflicts = 0;
+    set_mods(names, k);
+    for (int pn = 1; pn <= MAX_PATCH; pn++) merge_index(pn);
+    // the same file in two mods (the game's data, and each DLC pack's)
+    OwnedList l = {0};
+    for (int m = 0; m < g_nmods; m++) {
+        char p[1400];
+        l.mod = m, l.prefix = "";
+        if (g_mods[m].has_romfs) walk(g_mods[m].romfs, "", own_file, &l, 0);
+        snprintf(p, sizeof p, "%s/mods/%.255s/dlc", g_root, g_mods[m].name);
+        DIR *dd = opendir(p);
+        if (dd) {
+            struct dirent *pk;
+            while ((pk = readdir(dd))) {
+                if (pk->d_name[0] == '.') continue;
+                char pr[1700], pre[300];
+                snprintf(pr, sizeof pr, "%s/%s/romfs", p, pk->d_name);
+                snprintf(pre, sizeof pre, "DLC %s: ", pk->d_name);
+                for (char *c = pre; *c; c++) *c = (char)toupper((unsigned char)*c);
+                l.prefix = pre;
+                walk(pr, "", own_file, &l, 0);
+            }
+            closedir(dd);
+        }
+        l.prefix = "";
+    }
+    qsort(l.v, l.n, sizeof *l.v, by_rel);
+    for (int i = 0; i < l.n; i++) {
+        int j = i;
+        while (j + 1 < l.n && !strcmp(l.v[j + 1].rel, l.v[i].rel)) j++;
+        if (j > i)  // (in load order: the last one is used)
+            conflict("%s: in %s and in %s (later in the load order: used)", l.v[i].rel, g_mods[l.v[j - 1].mod].name,
+                     g_mods[l.v[j].mod].name);
+        i = j;
+    }
+    for (int i = 0; i < l.n; i++) free((char *)l.v[i].rel);
+    free(l.v);
+    int found = g_conflicts;
+    g_quiet = false, g_sink = NULL, g_sink_ctx = NULL, g_conflicts = 0, g_nmods = 0;
+    return found;
 }

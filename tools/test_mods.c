@@ -86,6 +86,11 @@ static const char *lookup(const RomfsLayout *L, const char *path) {
     return NULL;
 }
 
+static void count_line(void *ctx, const char *text) {
+    (*(int *)ctx)++;
+    fprintf(stderr, "  conflict line: %s\n", text);
+}
+
 static int ends(const char *s, const char *t) { return s && strlen(s) >= strlen(t) && !strcmp(s + strlen(s) - strlen(t), t); }
 
 int main(void) {
@@ -207,6 +212,41 @@ int main(void) {
     CHECK(a.size == b.size && a.tables_size == b.tables_size && !memcmp(a.tables, b.tables, a.tables_size) &&
           !memcmp(a.header, b.header, sizeof a.header), "one folder: the same image as before");
     romfs_layout_free(&a), romfs_layout_free(&b);
+
+    // ---- the Mods tab's view: scan, save, conflicts
+    puts_("mods/Mod B/romfs/nx/event/text/ENG_E/TEXT_1.bin", "B eu text");
+    mk("mods/.merged/x");  // (not a mod)
+    ModInfo mi[8];
+    n = mods_scan(T, mi, 8);
+    CHECK(n == 2, "scan: %d mods", n);
+    if (n == 2) {
+        CHECK(!strcmp(mi[0].name, "Mod B") && mi[0].place == 1 && !strcmp(mi[1].name, "Mod A") && mi[1].place == 0,
+              "scan order: on first (%s %d, %s %d)", mi[0].name, mi[0].place, mi[1].name, mi[1].place);
+        ModInfo *a = &mi[1], *bm = &mi[0];
+        CHECK(a->has_romfs && a->has_exefs && a->dlc_packs == 1, "A: romfs %d exefs %d dlc %d", a->has_romfs, a->has_exefs, a->dlc_packs);
+        CHECK(a->replaced_files == 2 && a->new_files == 1, "A files: %d replaced, %d new", a->replaced_files, a->new_files);
+        CHECK(a->index_changed == 1 && a->index_added == 1 && a->text == MOD_TEXT_NONE, "A index %d/%d text %d",
+              a->index_changed, a->index_added, a->text);
+        CHECK(bm->new_files == 4 && bm->replaced_files == 0 && bm->index_changed == 1 && bm->index_added == 1,
+              "B: %d new %d replaced, index %d/%d", bm->new_files, bm->replaced_files, bm->index_changed, bm->index_added);
+        CHECK(bm->text == MOD_TEXT_EU, "B text %d (European English)", bm->text);
+        // both on, A first: saved, read back
+        mi[1].place = 1, mi[0].place = 2;
+        CHECK(mods_save_order(T, mi, n), "save");
+        ModInfo again[8];
+        int m2 = mods_scan(T, again, 8);
+        CHECK(m2 == 2 && !strcmp(again[0].name, "Mod A") && again[0].place == 1 && again[1].place == 2, "saved order");
+        int lines = 0;
+        int c = mods_check_conflicts(T, again, m2, count_line, &lines);
+        CHECK(c == 2 && lines == 2, "conflicts: %d (%d lines)", c, lines);
+        // the game reads the same order
+        n = mods_romfs_stack(base, &dirs);
+        CHECK(n == 4 && strstr(dirs[1], "Mod A") && strstr(dirs[2], "Mod B"), "stack from the saved order");
+        // B off: no conflicts
+        again[1].place = 0;
+        lines = 0;
+        CHECK(mods_check_conflicts(T, again, m2, count_line, &lines) == 0, "one mod: no conflicts");
+    }
 
     if (system(cmd)) {}
     fprintf(stderr, fails ? "test_mods: %d FAILED\n" : "test_mods: passed\n", fails);

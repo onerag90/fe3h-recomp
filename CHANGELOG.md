@@ -8,6 +8,8 @@ Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
 - **Data mods load from their own folders.** Put a mod in `mods/<name>/romfs/` next to the game files (the same
   layout as Yuzu / Ryujinx mods; a mod's files for a DLC pack in `mods/<name>/dlc/<content id>/romfs/`) and list its
   folder name in `mods/load_order.txt`, one per line, later lines winning. The game files themselves stay untouched.
+  On the start screen, **Settings > Mods** lists the mods, turns them on and off, orders them, adds a mod's folder,
+  names conflicts, and offers the English (US / UK) a translation needs.
   Mods that each ship their own update index are merged, and the log names conflicts between mods. Code mods (exefs)
   can't apply to the recompiled game. Tested with Fodlan Reborn (and its DLC patch) and a Russian translation.
 - **English (UK) language.** The game has US and European English text; Settings > Language now offers both
