@@ -1214,8 +1214,15 @@ extern "C" void launcher_mods_tab(float sc) {  // (menu.mm declares it inside ex
     const char *lang = settings_language();
     if (need == MOD_TEXT_EU || need == MOD_TEXT_US) {
         const char *want = need == MOD_TEXT_EU ? "en-GB" : "en-US";
-        if (strcmp(lang, want)) {
-            opt_section("Language");
+        opt_section("Language");
+        if (!strcmp(lang, want)) {  // (already right: said so, nothing to do)
+            opt_disable_next();
+            opt_action("Language", settings_language_name(), need == MOD_TEXT_EU ?
+                       "The mods that are on change the European English text, which the game reads with Language set "
+                       "to English (UK), as it is now." :
+                       "The mods that are on change the US English text, which the game reads with Language set to "
+                       "English (US), as it is now.");
+        } else {
             if (opt_action(need == MOD_TEXT_EU ? "Use English (UK)" : "Use English (US)", settings_language_name(),
                            need == MOD_TEXT_EU ? "A mod that's on changes the European English text, which the game "
                            "reads with Language set to English (UK). Sets it (Settings > Game > Language)."
@@ -1241,10 +1248,14 @@ extern "C" void launcher_mods_tab(float sc) {  // (menu.mm declares it inside ex
         opt_action("Between mods that are on", nb, all.c_str());
     }
     opt_section("Mods folder");
+    // (the result goes in this row - its value and description - where it's seen: below the rows it was out of view)
+    std::string add_desc = "Copies a mod's folder (the one holding its romfs folder) into the mods folder, and turns it "
+                           "on. A mod's separate files for a DLC pack go in by hand: <mod>/dlc/<content id>/romfs (Open "
+                           "mods folder).";
+    if (!msg.empty()) add_desc = msg + "\n\n" + add_desc;
     if (g_mod_copying) opt_disable_next();
-    if (opt_action("Add a mod", g_mod_copying ? "Adding..." : "", "Copies a mod's folder (the one holding its romfs folder) "
-                   "into the mods folder, and turns it on. A mod's separate files for a DLC pack go in by hand: "
-                   "<mod>/dlc/<content id>/romfs (Open mods folder).")) {
+    if (opt_action("Add a mod", g_mod_copying ? "Adding..." : msg.empty() ? "" : msg_bad ? "Not added" : "Added",
+                   add_desc.c_str())) {
         mod_message("", false);
         SDL_ShowOpenFolderDialog(picked_mod, NULL, g_launcher_win, NULL, false);
     }
@@ -1253,12 +1264,6 @@ extern "C" void launcher_mods_tab(float sc) {  // (menu.mm declares it inside ex
         reveal_folder(g_root + "/mods");
     }
     opt_end();
-    if (!msg.empty()) {
-        ImGui::Dummy(ImVec2(0, 10 * sc));
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(msg_bad ? ImVec4(1, 0.5f, 0.4f, 1) : ImVec4(0.45f, 0.95f, 0.55f, 1), "%s", msg.c_str());
-        ImGui::PopTextWrapPos();
-    }
 }
 
 extern "C" void launcher_run(const char *root) {
