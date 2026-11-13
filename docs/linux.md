@@ -74,7 +74,10 @@ keeps its own `generated-aarch64/` and `build/aarch64/`. Distributions that name
 
 ## AppImages
 
-Needs podman, and for aarch64 QEMU user emulation with binfmt (`sudo apt install podman qemu-user qemu-user-binfmt`).
+Needs git, make and podman, and for aarch64 QEMU user emulation with binfmt (`sudo apt install git make podman
+qemu-user qemu-user-binfmt`). Everything else is built in the containers. On Windows, WSL2 with Ubuntu 24.04 works
+the same way (`wsl --install -d Ubuntu-24.04`); clone into the Linux home folder, not `/mnt/c` (slow, and Windows Git
+may turn the scripts' line endings into CRLF). Step by step: README, "Making the Linux AppImage".
 
     make appimage                # this machine's arch -> build/dist/FE3H-Recomp-<version>-linux-<arch>.AppImage
     make appimage ARCH=aarch64   # cross-compiled from x86-64

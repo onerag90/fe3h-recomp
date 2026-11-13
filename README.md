@@ -181,6 +181,31 @@ no game code: each player's PC recompiles the game from their own files. `make d
 by itself when `tools/` changed. If `py` isn't on the MSYS2 shell's PATH, give the Python for the helper as
 `GEN_PY=/c/Users/<you>/AppData/Local/Programs/Python/Python312/python.exe`.
 
+### Making the Linux AppImage
+
+The AppImage is built on Linux (or in WSL2 on Windows, see below) inside Ubuntu 22.04 containers, so it runs on most
+distributions from 2022 on. You need `git`, `make` and `podman`; everything else (compilers, SDL3, FFmpeg, shaderc,
+Python, Zig) is downloaded and built inside the container. Like the Windows zip, it holds no game code.
+
+    sudo apt install git make podman            # Ubuntu / Debian; other distributions: the same three packages
+    git clone https://git.onerag90.de/recomps/fe3h-recomp.git
+    cd fe3h-recomp
+    make appimage
+
+The result is `build/dist/FE3H-Recomp-<version>-linux-x86_64.AppImage`. The first build takes a while (it builds the
+container and the libraries once, then caches them); later ones are much quicker. `make appimage ARCH=aarch64`
+cross-compiles the experimental ARM build (it also needs `qemu-user-binfmt`).
+
+**From Windows (WSL2):** in PowerShell, `wsl --install -d Ubuntu-24.04` (restart if asked, then pick a user name and
+password). Open **Ubuntu** from the Start menu and run the four commands above there. Clone inside Ubuntu's own home
+folder (as above), not under `/mnt/c`: Windows folders are slow from WSL and Windows Git can turn the scripts' line
+endings into CRLF, which breaks them. Copy the result to Windows with
+`cp build/dist/*.AppImage /mnt/c/fe3h/`.
+
+`make smoketest` (the start screen and the game on this machine) needs a real Linux PC with a GPU and your own
+`extracted/` in the checkout. More detail, running the AppImage and building from source:
+[docs/linux.md](docs/linux.md).
+
 ## Hurdles along the way
 
 Some of what it took to get from Link's Awakening's recompiler to a playable *Three Houses*, in case it helps anyone
