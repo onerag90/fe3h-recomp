@@ -199,6 +199,7 @@ static void mouse_to_stick(void) {
 // (Upstream LAS Recomp 88d141a.)
 static _Atomic uint64_t press_unseen;  // pressed (events), not yet in a state the game polled
 static _Atomic uint64_t tap_buttons;   // released while unseen: the game's next poll gets them
+static bool trig_on[2];                // the triggers past half way, as the last events had them (UI thread)
 static uint64_t pad_bits(int host) {   // the game buttons bound to host button `host` (SDL button / PADB_*TRIGGER)
     uint64_t b = 0;
     for (int i = 0; i < BIND_PAD_COUNT; i++)
@@ -215,7 +216,7 @@ static void note_press(uint64_t down, uint64_t up) {
 
 // Forget held keys (the menu took focus); the gamepad is re-read on its next event.
 void input_reset(void) {
-    press_unseen = 0, tap_buttons = 0;
+    press_unseen = 0, tap_buttons = 0, trig_on[0] = trig_on[1] = false;
     memset(keys_down, 0, sizeof keys_down);
     recompute_keyboard();
     mouse_buttons = 0;
@@ -308,6 +309,7 @@ void input_handle_event(const SDL_Event *e) {
         break;
     case SDL_EVENT_GAMEPAD_REMOVED:
         if (pad && SDL_GetGamepadID(pad) == e->gdevice.which) { SDL_CloseGamepad(pad); pad = NULL; note_family(); }
+        trig_on[0] = trig_on[1] = false;  // (a trigger held as the pad went: not stuck "on" for the next one)
         recompute_pad();
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
@@ -320,13 +322,12 @@ void input_handle_event(const SDL_Event *e) {
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
         if ((e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) &&
             !host_test) {  // (the triggers as buttons: past half way, as recompute_pad)
-            static bool trig[2];
             int t = e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
             bool on = e->gaxis.value > 16000;
-            if (on != trig[t]) {
+            if (on != trig_on[t]) {
                 uint64_t b = pad_bits(PADB_LTRIGGER + t);
                 note_press(on ? b : 0, on ? 0 : b);
-                trig[t] = on;
+                trig_on[t] = on;
             }
         }
         recompute_pad();
