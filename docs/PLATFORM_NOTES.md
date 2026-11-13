@@ -110,7 +110,17 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   box's width; keep popups off the logo; trim headings and the DLC section. Check the in-game F1 overlay too.
 
   Before / after screenshots at 1080p, 1440p, 4K and on the Steam Deck.
+  **Done (session 05, 0004-0006):** ui_scale (launcher.mm; 1 at 1080 lines, half the growth above, body text 27 px,
+  `LARECOMP_UI_SCALE`), shared popup helpers, descriptions at body size, headings / DLC trimmed, bindings rows, F1
+  menu on the same scale. Seen on the RX 9070 at 1440p ("much better"). Steam Deck (800 lines: body ~20 px, was 29)
+  and 4K not checked yet.
 - **Batch 2** of the upstream sweep (below). The sweep's commit lists are kept outside the repo (C:\fe3h\upstream-sweep-2026-11-13).
+  **Ported (session 05), implemented, not yet tested:** fence sequences 37b7ff6, quick taps 88d141a, restart wait
+  968da34 (not for the updater's restart), generator without CFG 2aae01f, upload ring fallback + memory heaps log
+  (ce34064 5024f72 519dfe1 7069cc5 da0bd09 c8501c7), pipeline cache saved every 3 min (5e6e0c3 / 086a205, no tags),
+  Linux zig -target 7d6c9d6, Linux write tracking f502242 (opt-in: `LARECOMP_WRITE_TRACKING=1`). To check on the
+  RX 9070: the ring stays device-local (no "new chunks in system memory" line); "[vk] pipeline cache: saved" after
+  3 min; menus with quick taps. NVIDIA without ReBAR: the RTX 3050 Ti laptop (does it have ReBAR?).
 - Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
   the temporal upscalers (asked 2026-11-13: full source, SDK versions, how DLSS reaches the driver, licence).
 
@@ -180,4 +190,6 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   - A "no DLC found" warning / DLC picker on the start screen; reading .nsp / .xci directly (needs prod.keys and
     update patching: about 1.5-2 weeks, tabled); porting more of upstream LAS's fixes by topic.
 - **Diagnostic switches in the build** (for testers): `LARECOMP_KIL_DEMOTE`, `LARECOMP_TEX_LOD0`, `LARECOMP_NO_A2C`,
-  `LARECOMP_VK_D24=0`, `LARECOMP_NAN_SCRUB=0`, `LARECOMP_VK_BIG_CS`, `LARECOMP_VK_GMEM_LAZY`, `LARECOMP_LIMITER_SPIN=1`.
+  `LARECOMP_VK_D24=0`, `LARECOMP_NAN_SCRUB=0`, `LARECOMP_VK_BIG_CS`, `LARECOMP_VK_GMEM_LAZY`, `LARECOMP_LIMITER_SPIN=1`,
+  `LARECOMP_UI_SCALE`, `LARECOMP_VK_RING_BAR=1` / `LARECOMP_VK_RING_SYSMEM=1` (the upload ring's memory),
+  `LARECOMP_WRITE_TRACKING=1` (Linux), `LARECOMP_INPUT` (logs short presses too).

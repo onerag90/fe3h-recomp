@@ -2,6 +2,40 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Start screen and menu
+- **Sized for desktop resolutions.** Settings, Game Files, the update window and the in-game menu (F1) were about
+  twice the size they needed at 1440p and above. Text is now a comfortable size at 1080p and grows more gently above
+  it. `LARECOMP_UI_SCALE` (e.g. `0.85` or `1.15`) makes it smaller or larger.
+- **Update window:** its buttons fit the box again, it sits clear of the title, and its heading names the new version.
+- Option descriptions are the same size as the options; headings no longer repeat the tab's name; the DLC section is
+  one line (hover it for the content IDs); the button binding table's rows are shorter.
+
+### Fixes
+- **A quick tap on a controller button or key always reaches the game.** Very short presses (common with Bluetooth
+  controllers) were sometimes missed, so a menu needed a second press.
+- **Steam and launchers:** when FE3H Recomp has to restart itself at launch (Windows now and then puts something in
+  the memory range the game needs), the first process now waits for the game instead of ending, so Steam no longer
+  thinks the game closed. The log says why it restarted.
+- **Game files setup on PCs with Control Flow Guard forced on** (Windows Security > Exploit protection): the tool that
+  builds the game code is now started with it off, instead of stopping at about 10%. If Windows still stops it, the
+  start screen says so instead of asking for free space.
+- **GPUs without resizable BAR** (many NVIDIA cards, older AMD ones): uploads move to system memory when the GPU's
+  small shared window fills up, instead of stopping the game with an out-of-memory error.
+- **Shader cache:** the driver's pipeline cache is saved every few minutes while you play, not only when the game
+  closes normally, so a crash no longer throws away the shaders built in that session.
+- A rare hang waiting on the GPU (a fence that could name work that was never submitted) is fixed.
+
+### For testers
+- The log lists each GPU memory heap (size, budget, use) at start, a minute in and every 10 minutes, and when an
+  allocation fails; and "[vk] pipeline cache: loaded / saved".
+- Linux: `LARECOMP_WRITE_TRACKING=1` turns on page write tracking (Linux 6.7+; the vertex cache and faster texture
+  checks); untested with FE3H so far. The game code setup on Linux no longer needs the system's C library headers
+  (SteamOS).
+
+Several of these come from LAS Recomp; thanks to peiikai and its contributors (huangjianqin, Maganra).
+
 ## 0.2.2 (2026-11-13)
 
 ### Fixes
