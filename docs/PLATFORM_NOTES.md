@@ -10,11 +10,18 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
 - **Repo:** git.onerag90.de/recomps/fe3h-recomp (self-hosted Forgejo). Changes arrive as patches: `git am <name>.patch`, then
   `make -j$(nproc)` in the MSYS2 UCRT64 shell.
 - **Release:** bump `FE3H_VERSION` (runtime/ui/launcher.mm), date the CHANGELOG section, `make dist`, push, tag
-  `vX.Y.Z`, release on git.onerag90.de with notes and `build/dist/FE3H-Recomp-X.Y.Z-windows.zip`.
+  `vX.Y.Z`, release on git.onerag90.de with notes, `build/dist/FE3H-Recomp-X.Y.Z-windows.zip` **and its `.sha256`**
+  (the updater downloads `releases/download/vX.Y.Z/<zip>` and `<zip>.sha256`; without the `.sha256` the update
+  fails safely). Mark test builds as pre-releases: `releases/latest`, which the updater asks, skips them.
+- **Updater (0.2.1, runtime/updater.c):** asked once on the start screen (`update_check` in the ini); checks
+  `api/v1/repos/recomps/fe3h-recomp/releases/latest`; installs only in a release folder (`files.txt` next to
+  `fe3hrecomp.exe`, written by `make dist`). Swaps the program's own top-level entries to `<name>.old`, deleted at the
+  next start (`.update-old.txt`). Test without a release: `LARECOMP_UPDATE_BASE=file:///D:/updtest/` plus
+  `make-update-test.sh` (not in the repo). Tested end to end on the RX 9070 (2026-11-13).
 - **Test hardware:** AMD RX 9070 desktop (1440p), NVIDIA RTX 3050 Ti laptop, plus testers on the Steam Deck (Proton)
   and NVIDIA RTX 3060 / 4060 Ti.
-- **Logs:** `fe3hrecomp.log` in the program folder (release builds), or `run.log` when run from the shell with
-  `--play > run.log 2>&1`. The log never contains game code.
+- **Logs:** `fe3hrecomp.log` in the program folder (release builds; the previous three kept as `.1` to `.3`), or
+  `run.log` when run from the shell with `--play > run.log 2>&1`. The log never contains game code.
 
 ## Game data
 - Game version 1.2.0, the player's own dump: `extracted/exefs` and `extracted/romfs` (3,696 files in a clean copy).
@@ -74,12 +81,43 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 | NVIDIA | Battle-map units / ground / water in 2x2-pixel blocks right of x = 1024 (guest pixels). The game passes fragment positions through half math (`hx()` → `hpack`/`packHalf2x16`); halves keep no fraction from 1024 up and NVIDIA rounds x + 0.5 to even where AMD truncates. | **Fixed in 0.2.0** (ImJacksLackOfBeetus's `snap_fp16_fragcoord`, translate.c): positions going into half math become floor + 0.25. `LARECOMP_FP16_SNAP` = 2 (default: wherever half math uses the position), 1 (only where every use is half math: left the unit shaders unsnapped and blocky on the RTX 3050 Ti), 0 off; in the translation cache key. Seen fixed: RTX 3050 Ti 1080p 1x; RX 9070 1x / 2x unchanged. 2x on NVIDIA not tested by us (the author tested 2x on an RTX 4090). |
 | AMD integrated (Windows) | Faults on one import of the whole heap (upstream finding). | Heap chunks there too. |
 | Proton (Wine) write watch | Page write tracking makes submissions very slow. | Tracking turns itself off when submissions are slow. |
+| Windows (winpthreads) | A thread's stack size is passed as its commit size: 256 MiB committed per game thread, 0xC000012D (commit limit) on a 16 GB PC after a while. | **Fixed in 0.2.1**: `_beginthreadex` with `STACK_SIZE_PARAM_IS_A_RESERVATION` (upstream 517a19f). Commit size halved on the RX 9070 PC; reporter (RX 9060 XT, 16 GB) to confirm. |
 
 ## Known open issues
-- Thin vertical line in dialogue boxes above 1x: in the game's art, low priority.
 - On NVIDIA and the Steam Deck, a battle effect can miss a layer (large shaders skipped).
+- Commit size is still large after the 0.2.1 thread-stack fix (about half of before); what's left is not yet
+  broken down (guest heap import 3.2 GB, caches, GPU uploads). Watch for more 16 GB reports.
 
-## Current state (2026-11-13)
+## Current state (2026-11-13, session 04)
+- **Releasing 0.2.1** (2026-11-13): upstream sweep Batch 1, the updater, the dialogue-box line fix and Smooth
+  portrait edges (both ImJacksLackOfBeetus, rebuilt from his write-ups), the thread-stack commit fix.
+  - Batch 1 (from upstream LAS Recomp, by topic): pipeline key colour formats past ncolor (3921201; old warm.bin
+    records cleaned on load), texture pool slots emptied when a texture is finalized (1d50e96; FE3H finalizes
+    textures still in hundreds of slots; a small lock, slot read once), licence notices in the package
+    (THIRD-PARTY-NOTICES.txt, FFmpeg's LGPL), settings.ini CRLF / BOM, one write per log line + cached getenv
+    (9026f36), no abort() box (bc26a48), last three logs kept, UTF-8 code page manifest (bcf999a). All seen working on
+    the RX 9070.
+  - Edge clamp (`ecl`, translate.c; flag in rscale[slot + 1].w, exec.c binding 18; `LARECOMP_EDGE_CLAMP=0`):
+    translator change, every shader translated once again. Line gone at 2x on the RX 9070; `wait` per 2 s unchanged
+    with it off (~825 ms at 2x either way).
+  - Smooth portrait edges: Video tab, off by default (an enhancement: the Switch has the steps too). Seen working by
+    pixel diff (only the diamond's edge changes); hard to see at 1440p.
+- **Upstream sweep (session 04):** fork point 466fee6 (2026-10-22); 553 upstream commits since, sorted into ~75
+  topics by two helper reports (kept outside the repo). Batch 1 done (above). Batch 2 next: upload ring sysmem
+  fallback + memory budget log (NVIDIA without ReBAR), quick taps lost, restarted-process exit code (Steam), CFG on the
+  generator spawn, fence-sequence fix 37b7ff6, periodic pipeline-cache save, Linux zig `-target` + write tracking.
+  Batch 3: rumble, several gamepads, confirm/back convention (Deck), plain-words crash dialog, failed saves don't
+  crash, movie leaks, nfp stub; libc HLE + MXCSR rounding change the game code (one release). Big projects (each a
+  decision): render / recorder threads, dynamic-resolution rework, dynamic vertex input, CPU/GPU overlap, build cache.
+  Not taken: upstream's per-file game-data table (hashes of publisher files).
+- **Held back from Batch 1:** draws that store to the heap marking it GPU-written (ed211a7, one line): goes with the
+  next translator change.
+- **Temporal upscalers (DLSS / FSR 3 / FSR 4, ImJacksLackOfBeetus):** write-up received, code not yet (his tree has
+  no git; `upscale.c` only in excerpts). Before shipping: DLSS SDK licence check (it calls the driver's NGX exports
+  directly, signatures probed), a safe fallback to FSR 1 if a driver changes them, review, AMD (FSR) and NVIDIA
+  (DLSS) tests. Experimental build after 0.2.1.
+
+## Before session 04 (2026-11-13)
 - **Released:** 0.2.0 (2026-11-13): NVIDIA blocky units fixed (fp16 snap) and full-screen passes at the internal
   resolution (`rscf`, `LARECOMP_RSCF=0` off; texture flagged in exec.c binding 18 when it has the render target's
   size and scale), both by ImJacksLackOfBeetus (credited); `[settings] language:` log line; repo links moved to
@@ -100,8 +138,8 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   - Startup crash on an RTX 5070 Ti: base romfs had 3,794 files (clean: 3,696). Asked for a clean re-extract.
   - Russian translation report (2026-11-11): the mod loaded fine in the player's log; told to use English (UK).
     Consider making the Mods tab's Language row harder to miss.
-- **Small cleanups:** the `[fp16snap]` line can print hash 0000000000000000 (scf_hash not set yet for that shader);
-  launcher.mm still holds LAS's unused update check (`update_thread`, RELEASES_URL), never started.
+- **Small cleanups:** the `[fp16snap]` line can print hash 0000000000000000 (scf_hash not set yet for that shader).
+  (LAS's unused update check was replaced by the updater in 0.2.1.)
 - **Ideas, not started:**
   - Non-AVX2 fallback (player request): the game code builds with `GENARCH=-march=x86-64-v3`; the lifted code is
     portable C, so v2 works in principle, but FMA becomes software `fma()`. Measure fps with

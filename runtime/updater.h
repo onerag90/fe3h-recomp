@@ -29,7 +29,7 @@ typedef struct {
 } UpdStatus;
 
 void updater_startup(void);                 // at start: removes what a finished update left (old files, .update/)
-void updater_check(const char *current);    // in the background: the newest release vs this version ("0.2.0")
+void updater_check(const char *current);    // in the background: the newest release vs this version ("0.2.1")
 void updater_install(void);                 // in the background, from UPD_AVAILABLE: download, verify, swap the files
 void updater_status(UpdStatus *out);
 bool updater_can_install(void);             // Windows, run from a release folder (files.txt next to fe3hrecomp.exe)

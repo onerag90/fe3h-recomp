@@ -64,10 +64,6 @@ The start screen shows your own picture if you put one in the game files folder 
 
 - The first time you see an area or a battle effect on a PC, its shaders are built while it plays: some pop-in or
   stutter, and once in a while an effect drawn incompletely (a cut-in as outlines). Only the first time.
-- Above 1x internal resolution, a thin vertical line can show in dialogue boxes, where two pieces of the box meet. It's
-  in the game's art: emulators show it too at higher resolutions.
-- On NVIDIA GPUs some units on the battle map (and patches of ground or water) can look blocky, in 2x2-pixel steps,
-  depending on the camera angle. AMD GPUs and the Steam Deck show them smooth. We're still looking for the cause.
 - On NVIDIA GPUs and the Steam Deck, the very large battle-effect shaders are skipped (their drivers take too long and
   too much memory over them), so a battle effect can be missing a layer there.
 - Experience multiplier cheats can overflow the EXP bar on the results screen for some classes (archers); the game
@@ -85,6 +81,10 @@ about 15 GB free for the game files and the build.
 3. Wait. The setup copies the game files, then recompiles the game's code on your PC. That's a one-time job and takes
    a while (about 6 minutes on a Ryzen 7 / 12 threads; longer with fewer cores).
 4. Click **Play**.
+
+**Updating:** from 0.2.1 on, the start screen can check for new versions and install them for you (it asks once;
+**Settings > Game files > Updates** changes it). To update by hand, unzip the new release over the old folder: your
+game files, saves and settings stay.
 
 **DLC:** if your game files folder has a `dlc` folder laid out as in [DLC](#dlc), the setup copies it too. To add
 DLC later, put it in `extracted/dlc` in the program's folder the same way.
@@ -166,7 +166,8 @@ Translation mods replace one English text: the US one (Settings > Game > Languag
   the camera with the mouse, or set **Controls > Mouse camera** to Always (cursor hidden, right click = B). Every key
   can be changed in the Controls tab.
 - Saves are in `save/`, settings in `fe3hrecomp.ini` (an older `larecomp.ini` is renamed to it once).
-- `run.log` is the first place to look when something goes wrong. `LARECOMP_*` environment variables turn on extra
+- `fe3hrecomp.log` in the program folder (or `run.log` when started from a shell) is the first place to look when
+  something goes wrong; the three before it are kept as `fe3hrecomp.1.log` to `.3.log`. `LARECOMP_*` environment variables turn on extra
   logging for specific systems (audio, textures, shaders); they're documented where they're read in `runtime/`.
 
 ### Making a release package
@@ -174,7 +175,8 @@ Translation mods replace one English text: the US one (Settings > Game > Languag
 From the MSYS2 UCRT64 shell, once: `make deps-windows` (an LGPL build of FFmpeg: releases can't ship MSYS2's GPL one),
 `tools/fetch_zig.sh` (the compiler players' PCs build the game with) and `make gen-helper` (the game code generator
 as a standalone program; needs the python.org Python 3.12 the setup script installs). Then `make dist` builds
-`build/dist/FE3H-Recomp-<version>-windows.zip` (the version is `FE3H_VERSION` in `runtime/ui/launcher.mm`). It holds
+`build/dist/FE3H-Recomp-<version>-windows.zip` and its `.sha256` (the version is `FE3H_VERSION` in
+`runtime/ui/launcher.mm`). Attach both to the release: the updater checks every download against the `.sha256`. It holds
 no game code: each player's PC recompiles the game from their own files. `make dist` rebuilds the generator helper
 by itself when `tools/` changed. If `py` isn't on the MSYS2 shell's PATH, give the Python for the helper as
 `GEN_PY=/c/Users/<you>/AppData/Local/Programs/Python/Python312/python.exe`.

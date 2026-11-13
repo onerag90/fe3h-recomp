@@ -2,6 +2,46 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## 0.2.1 (2026-11-13)
+
+### Updates
+- **Updates from the start screen.** On first start, FE3H Recomp asks whether to check for new versions. If you say
+  yes, it looks for the newest release each time it starts (only that request is sent, which carries your IP address
+  and the version number) and offers it in the lower right corner. **Update now** downloads it, checks it against its
+  published checksum, replaces the program files and restarts. Your game files, mods, saves, settings and cheats stay
+  as they are. Change it any time in **Settings > Game files > Updates** (with **Check now**). From this version on;
+  0.2.0 has to be updated by hand once.
+
+### Fixes
+- **"The application was unable to start correctly (0xC000012D)" after playing a while on PCs with 16 GB of RAM.**
+  Every game thread reserved 256 MB of Windows' memory commit up front; with 40+ threads that filled the limit. Thread
+  stacks now take memory only as they use it (commit size about half of before). Thanks to the player who reported
+  it with a log and screenshots.
+- **No more thin vertical line in dialogue boxes above 1x.** UI art at the edge of its texture picked up a colour
+  from the texture's opposite edge at higher resolutions. `LARECOMP_EDGE_CLAMP=0` turns the fix off. Found and
+  written by ImJacksLackOfBeetus.
+- **Fewer repeated shader builds.** Pipelines for depth-only passes were built again for each earlier pass's colour
+  formats, and the shader prewarm couldn't match them. Your existing shader cache is cleaned up once on first start.
+- **Possible crashes or wrong textures after scene changes.** When the game freed a texture that was still listed in
+  its texture tables, those entries pointed at freed memory. They're now emptied.
+- **Folders with non-Latin names** (Cyrillic, CJK, some accents) for the game files or the program now work on Windows.
+- **`fe3hrecomp.ini` edited in Notepad** now keeps its text settings (language, anti-aliasing...): Windows line
+  endings broke them.
+- **One crash dialog instead of two:** Windows' own "abort() has been called" box no longer follows ours.
+- **The last three logs are kept** (`fe3hrecomp.1.log` to `.3.log`), so starting again doesn't overwrite the log of a
+  problem.
+- A small hitch every 2 seconds on Windows from writing the log is gone.
+
+### Video
+- **Smooth portrait edges** (Video tab, off by default): the diamond-shaped unit portraits on the battle map get a
+  smooth edge instead of the small steps the game's own mask leaves (also on the Switch). Subtle; easiest to see at
+  4K. Found and written by ImJacksLackOfBeetus.
+
+### Other
+- The release package now includes the licence notices of the code built into it (Ryujinx, FSR 1, SMAA, Dear ImGui)
+  and FFmpeg's licence.
+- Several of these fixes come from upstream LAS Recomp (peiikai and contributors).
+
 ## 0.2.0 (2026-11-13)
 
 ### Fixes
