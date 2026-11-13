@@ -97,74 +97,114 @@ static void save_png(id<MTLTexture> tex, const char *path) {
 // This fork's own release version (the Makefile's release file names, the start screen's corner)
 #define FE3H_VERSION "0.2.2"
 
+// ------------------------------------------------------------------ UI size
+static ImFont *g_font_title, *g_font_menu, *g_font_small, *g_font_serif;
+// Windows, popups and the Settings / Game Files pages (the title page's art follows the window's height instead): 1 at
+// 1080 lines, then half the growth (1440p 1.17, 4K 1.5); below 1080 with the window. Until 0.2.2 they grew with the
+// height from 720 lines up and were about twice the size they needed at 1440p. LARECOMP_UI_SCALE=<0.5..3> multiplies it.
+static float ui_scale(float h) {
+    static float user = -1;
+    if (user < 0) {
+        const char *e = getenv("LARECOMP_UI_SCALE");
+        user = e && *e ? (float)atof(e) : 1;
+        if (!(user >= 0.5f && user <= 3)) user = 1;
+    }
+    float u = h / 1080.0f;
+    return (u > 1 ? 1 + (u - 1) * 0.5f : u) * user;
+}
+// io.FontGlobalScale that makes the small font (body text) 27 px at ui_scale 1
+static float ui_font(float h) { return 27.0f * ui_scale(h) / (g_font_small ? g_font_small->FontSize : 13.0f); }
+
+// A start-screen popup (the update question and window, the first PLAY's questions): width w at ui_scale 1, centred a
+// little below the middle (clear of the title), text at the body size. popup_end closes it.
+static bool popup_begin(const char *id, float w) {
+    ImVec2 ds = ImGui::GetIO().DisplaySize;
+    float u = ui_scale(ds.y);
+    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.6f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.9f, w * u), 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(32 * u, 24 * u));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14 * u);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.03f, 0.04f, 0.05f, 0.94f));
+    bool open = ImGui::BeginPopupModal(id, NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+    if (open) {
+        ImGui::SetWindowFontScale(ui_font(ds.y) / ImGui::GetIO().FontGlobalScale);  // (the title page's scale differs)
+        ImGui::PushTextWrapPos(0);
+    }
+    return open;
+}
+static void popup_end(void) {
+    ImGui::PopTextWrapPos();
+    ImGui::EndPopup();
+}
+// A row of buttons sharing the popup's width (a single one: a third of it), centred, the first one the controller's
+// default. Returns the one pressed, or -1. (In 0.2.1 they had fixed widths: three didn't fit the update window.)
+static int popup_buttons(const char *const *labels, int n) {
+    float u = ui_scale(ImGui::GetIO().DisplaySize.y), gap = 16 * u, avail = ImGui::GetContentRegionAvail().x;
+    float bw = n > 1 ? (avail - (n - 1) * gap) / n : avail / 3, bh = ImGui::GetFrameHeight() + 12 * u;
+    ImGui::Dummy(ImVec2(0, 10 * u));
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - n * bw - (n - 1) * gap) * 0.5f);
+    int hit = -1;
+    for (int i = 0; i < n; i++) {
+        if (i) ImGui::SameLine(0, gap);
+        if (ImGui::Button(labels[i], ImVec2(bw, bh))) hit = i;
+        if (!i) ImGui::SetItemDefaultFocus();
+    }
+    return hit;
+}
+
 // ------------------------------------------------------------------ updates (runtime/updater.c)
 // Asked once on the start screen (Settings > Game files changes it); when on, the newest release is looked up as the
 // start screen opens, and a newer one offered in the lower right corner: "Update now" downloads, checks and installs
 // it (Windows release folders), then restarts.
 static bool g_update_popup;  // (the corner link was clicked: open the update window)
 
-static void update_window(float s, bool ask) {  // ask: the one-time question too (the main page)
+static void update_window(bool ask) {  // ask: the one-time question too (the main page)
     if (g_update_popup) ImGui::OpenPopup("##update"), g_update_popup = false;
     static bool test_run = getenv("LARECOMP_LAUNCHER_SHOT") || getenv("LARECOMP_LAUNCHER_AUTOPLAY");  // (no question in tests)
     if (ask && g_settings.update_check == UPDATE_ASK && !test_run && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
         ImGui::OpenPopup("##updask");
-    ImVec2 ds = ImGui::GetIO().DisplaySize;
-    auto begin = [&](const char *id) {
-        ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.8f, 820 * s), 0));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36 * s, 28 * s));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16 * s);
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.03f, 0.04f, 0.05f, 0.94f));
-        bool open = ImGui::BeginPopupModal(id, NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                                           ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar(2);
-        if (open) ImGui::SetWindowFontScale(1.25f), ImGui::PushTextWrapPos(0);
-        return open;
-    };
-    auto end = [&]() { ImGui::PopTextWrapPos(); ImGui::EndPopup(); };
-    float bw = 300 * s, gap = 20 * s;
-    if (begin("##updask")) {  // the one-time question
-        ImGui::TextUnformatted("Check for updates?");
+    if (popup_begin("##updask", 820)) {  // the one-time question
+        ImGui::TextColored(THEME_GOLD, "Check for updates?");
         ImGui::Spacing();
         ImGui::TextUnformatted(RT_APP_NAME " can look for a new version each time it starts, and install it for you.");
         ImGui::TextDisabled("It asks git.onerag90.de which version is the newest. That request carries your IP address and "
                             "this version number, as any download does; nothing else is sent. You can change this any time "
                             "in Settings > Game files.");
-        ImGui::Dummy(ImVec2(0, 14 * s));
-        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 2 * bw - gap) * 0.5f);
-        ImGui::SetItemDefaultFocus();
-        int pick = -1;
-        if (ImGui::Button("Yes, check for updates", ImVec2(bw, 44 * s))) pick = UPDATE_ON;
-        ImGui::SameLine(0, gap);
-        if (ImGui::Button("No thanks", ImVec2(bw, 44 * s))) pick = UPDATE_OFF;
+        static const char *const b[] = {"Yes, check for updates", "No thanks"};
+        int hit = popup_buttons(b, 2), pick = hit == 0 ? UPDATE_ON : hit == 1 ? UPDATE_OFF : -1;
         if (pick >= 0) {
             g_settings.update_check = pick;
             settings_save();
             if (pick == UPDATE_ON) updater_check(FE3H_VERSION);
             ImGui::CloseCurrentPopup();
         }
-        end();
+        popup_end();
     }
-    if (begin("##update")) {  // a newer release: install, release notes, later
+    if (popup_begin("##update", 820)) {  // a newer release: install, release notes, later
         UpdStatus u;
         updater_status(&u);
         bool busy = u.state == UPD_DOWNLOADING || u.state == UPD_VERIFYING || u.state == UPD_INSTALLING || u.state == UPD_READY;
-        ImGui::Text("Version %s", u.version);
-        ImGui::Spacing();
-        if (u.state == UPD_AVAILABLE) {
-            ImGui::Text("A new version of " RT_APP_NAME " is available (this is %s).", FE3H_VERSION);
+        if (u.state == UPD_AVAILABLE) {  // (the heading says what's new; 0.2.1 said it twice)
+            ImGui::TextColored(THEME_GOLD, "Version %s is available", u.version);
+            ImGui::Spacing();
             if (updater_can_install())
-                ImGui::TextDisabled("Update now downloads it and replaces the program files, then restarts. Your game files, "
-                                    "mods, saves, settings and cheats stay as they are.");
+                ImGui::TextDisabled("You have %s. Update now downloads the new version and replaces the program files, then "
+                                    "restarts. Your game files, mods, saves, settings and cheats stay as they are.", FE3H_VERSION);
             else
-                ImGui::TextDisabled("This copy can't update itself (not a Windows release folder): download it from the "
-                                    "release page.");
-        } else if (u.state == UPD_DOWNLOADING) {
-            ImGui::TextUnformatted("Downloading...");
-            ImGui::ProgressBar(u.progress >= 0 ? u.progress : -1.0f * (float)ImGui::GetTime(), ImVec2(-1, 0));
-        } else if (busy || u.state == UPD_FAILED || u.state == UPD_BROKEN) {
-            ImGui::TextUnformatted(u.msg);
+                ImGui::TextDisabled("You have %s. This copy can't update itself (not a Windows release folder): download "
+                                    "the new version from the release page.", FE3H_VERSION);
+        } else {
+            ImGui::TextColored(THEME_GOLD, "Version %s", u.version);
+            ImGui::Spacing();
+            if (u.state == UPD_DOWNLOADING) {
+                ImGui::TextUnformatted("Downloading...");
+                ImGui::ProgressBar(u.progress >= 0 ? u.progress : -1.0f * (float)ImGui::GetTime(), ImVec2(-1, 0));
+            } else if (busy || u.state == UPD_FAILED || u.state == UPD_BROKEN) {
+                ImGui::TextUnformatted(u.msg);
+            }
         }
         bool blocked = updater_blocked();
         if (blocked && (u.state == UPD_AVAILABLE || u.state == UPD_FAILED))
@@ -174,23 +214,23 @@ static void update_window(float s, bool ask) {  // ask: the one-time question to
             static bool restarted;
             if (++frames > 2 && !restarted) restarted = true, updater_restart();
         }
-        ImGui::Dummy(ImVec2(0, 14 * s));
         if (!busy) {
             bool can = updater_can_install() && !blocked && (u.state == UPD_AVAILABLE || u.state == UPD_FAILED);
-            int nb = can ? 3 : 2;
-            ImGui::SetCursorPosX((ImGui::GetWindowWidth() - nb * bw - (nb - 1) * gap) * 0.5f);
-            if (can) {
-                ImGui::SetItemDefaultFocus();
-                if (ImGui::Button(u.state == UPD_FAILED ? "Try again" : "Update now", ImVec2(bw, 44 * s))) updater_install();
-                ImGui::SameLine(0, gap);
-            }
-            if (ImGui::Button("What's new", ImVec2(bw, 44 * s))) SDL_OpenURL(updater_release_page());
-            ImGui::SameLine(0, gap);
-            if (ImGui::Button("Later", ImVec2(bw, 44 * s)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+            const char *b[3];
+            int n = 0, i_install = -1;
+            if (can) i_install = n, b[n++] = u.state == UPD_FAILED ? "Try again" : "Update now";
+            int i_notes = n;
+            b[n++] = "What's new";
+            int i_later = n;
+            b[n++] = "Later";
+            int hit = popup_buttons(b, n);
+            if (hit >= 0 && hit == i_install) updater_install();
+            if (hit == i_notes) SDL_OpenURL(updater_release_page());
+            if (hit == i_later || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
                 ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
                 ImGui::CloseCurrentPopup();
         }
-        end();
+        popup_end();
     }
 }
 
@@ -633,7 +673,6 @@ static std::vector<std::string> list_seeds() {
 }
 
 // ------------------------------------------------------------------ screen
-static ImFont *g_font_title, *g_font_menu, *g_font_small, *g_font_serif;
 enum Page { MAIN, SETTINGS, SETUP };  // SETTINGS: the in-game menu's tabs (runtime/ui/menu.mm)
 static int g_refocus = MAIN;  // back on the main page: select the item of the page we came from (controllers)
 
@@ -657,33 +696,14 @@ static float g_menu_gap = 0.35f;  // space under each item, in line heights
 // OK starts the game. Returns true once OK is pressed.
 static bool g_tip_test;  // (LARECOMP_LAUNCHER_SHOT=<frame>:tip)
 // First PLAY ever, before the menu note: authentic 16:9 or the unlocked (fill the window) aspect ratio.
-static bool aspect_prompt(float s) {
+static bool aspect_prompt(void) {
     bool done = false;
-    ImVec2 ds = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.8f, 760 * s), 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36 * s, 28 * s));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16 * s);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.03f, 0.04f, 0.05f, 0.94f));
-    bool open = ImGui::BeginPopupModal("##aspect", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
-    if (open) {
-        ImGui::SetWindowFontScale(1.25f);
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextUnformatted("How would you like to play?");
+    if (popup_begin("##aspect", 760)) {
+        ImGui::TextColored(THEME_GOLD, "How would you like to play?");
         ImGui::Spacing();
         ImGui::TextDisabled("You can change this any time in Settings.");
-        ImGui::PopTextWrapPos();
-        ImGui::Dummy(ImVec2(0, 14 * s));
-        float bw = 300 * s, gap = 20 * s;
-        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 2 * bw - gap) * 0.5f);
-        int pick = -1;
-        ImGui::SetItemDefaultFocus();
-        if (ImGui::Button("Authentic 16:9", ImVec2(bw, 44 * s))) pick = ASPECT_ORIGINAL;
-        ImGui::SameLine(0, gap);
-        if (ImGui::Button("Unlocked (fill the screen)", ImVec2(bw, 44 * s))) pick = ASPECT_UNLOCKED;
+        static const char *const b[] = {"Authentic 16:9", "Unlocked (fill the screen)"};
+        int hit = popup_buttons(b, 2), pick = hit == 0 ? ASPECT_ORIGINAL : hit == 1 ? ASPECT_UNLOCKED : -1;
         if (pick >= 0) {
             g_settings.aspect = pick;
             g_settings.aspect_asked = true;
@@ -691,45 +711,29 @@ static bool aspect_prompt(float s) {
             ImGui::CloseCurrentPopup();
             done = true;
         }
-        ImGui::EndPopup();
+        popup_end();
     }
     return done;
 }
 
-static bool menu_tip(float s) {
+static bool menu_tip(void) {
     bool go = false;
-    ImVec2 ds = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.8f, 760 * s), 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36 * s, 28 * s));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16 * s);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.03f, 0.04f, 0.05f, 0.94f));
-    bool open = ImGui::BeginPopupModal("##menutip", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
-    if (open) {
-        ImGui::SetWindowFontScale(1.25f);
+    if (popup_begin("##menutip", 760)) {
         // the controller's home button first (what players reach for: the PS button on a DualSense), the combo second
         static const char *const home[] = {"Home button", "Xbox button", "PlayStation button"};  // (bind_label_family)
         static const char *const pad[] = {"Minus + Plus", "View + Menu", "Create + Options"};
-        ImGui::PushTextWrapPos(0);
         ImGui::TextUnformatted(RT_APP_NAME " has its own menu for settings: video, audio, controls and more.");
         ImGui::Spacing();
         int fam = bind_label_family() % 3;
         ImGui::Text("Open it in game with F1 or Esc, or on a controller with the %s (or %s together).", home[fam], pad[fam]);
-        ImGui::PopTextWrapPos();
-        ImGui::Dummy(ImVec2(0, 14 * s));
-        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 180 * s) * 0.5f);
-        ImGui::SetItemDefaultFocus();
-        if (ImGui::Button("OK", ImVec2(180 * s, 44 * s)) || ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown)) {
+        static const char *const ok[] = {"OK"};
+        if (popup_buttons(ok, 1) == 0 || ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown)) {
             g_settings.menu_tip_seen = true;
             settings_save();
             ImGui::CloseCurrentPopup();
             go = true;
         }
-        ImGui::EndPopup();
+        popup_end();
     }
     return go;
 }
@@ -1042,7 +1046,7 @@ static void prelaunch_tab(float sc) {
                             "and this version number). Updating replaces the program files only: game files, mods, saves, "
                             "settings and cheats stay as they are.");
         ImGui::PopTextWrapPos();
-        update_window(sc, false);
+        update_window(false);
     }
     // (no "Game font" section: Three Houses has its own fonts and never asks for the console's shared ones, pl.c)
     if (!kSystemFonts) return;
@@ -1539,8 +1543,9 @@ extern "C" void launcher_run(const char *root) {
             ImGui::NewFrame();
 
             ImVec2 ds = io.DisplaySize;
-            float s = ds.y / 720.0f;  // layout scale (fonts are built for ~2x)
-            ImGui::GetIO().FontGlobalScale = s * 0.5f;
+            float s = ds.y / 720.0f;  // the title page's layout scale (fonts are built for ~2x)
+            // (Settings / Game Files: ui_scale's text size)
+            ImGui::GetIO().FontGlobalScale = page == MAIN ? s * 0.5f : ui_font(ds.y);
             ImDrawList *bg = ImGui::GetBackgroundDrawList();
             float ia = g_bg ? (float)g_bg_w / g_bg_h : 1, wa = ds.x / ds.y;
             if (g_bg && ia > wa * 1.15f) {  // a banner (wider than the window): the full width, centred, fading into the dark
@@ -1664,12 +1669,12 @@ extern "C" void launcher_run(const char *root) {
                     else play = true;
                 }
                 if (g_tip_test) ImGui::OpenPopup(g_settings.aspect_asked ? "##menutip" : "##aspect"), g_tip_test = false;
-                if (aspect_prompt(s)) {
+                if (aspect_prompt()) {
                     if (g_settings.menu_tip_seen) play = true;
                     else ImGui::OpenPopup("##menutip");
                 }
-                if (menu_tip(s)) play = true;
-                update_window(s, true);  // (the one-time update question; a newer release's window)
+                if (menu_tip()) play = true;
+                update_window(true);  // (the one-time update question; a newer release's window)
                 if (hov && status.empty()) {
                     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft))
                         choice = (choice + (int)choices.size() - 1) % (int)choices.size();
@@ -1700,7 +1705,7 @@ extern "C" void launcher_run(const char *root) {
             } else if (page == SETTINGS) {
                 // the in-game menu's tabs (runtime/ui/menu.mm), in a window like the in-game one; tabs that need a
                 // loaded game say so
-                float sc = ds.y / 1080.0f, w = fminf(ds.x * 0.9f, 1500 * sc), h = ds.y - 2 * 18 * sc;  // (all the height: a slim margin)
+                float sc = ui_scale(ds.y), w = fminf(ds.x * 0.9f, 1500 * sc), h = ds.y - 2 * 18 * sc;  // (all the height: a slim margin)
                 ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetWindowPos(), ImVec2(ImGui::GetWindowPos().x + ds.x,
                                                           ImGui::GetWindowPos().y + ds.y), IM_COL32(0, 0, 0, 110));
                 ImVec2 wp = ImGui::GetWindowPos();
@@ -1750,7 +1755,7 @@ extern "C" void launcher_run(const char *root) {
             } else {
                 // SETUP: the game files, in a window like Settings (option rows: runtime/ui/option_rows.h) - choose the
                 // folder with the game files, set up; once set up, delete. Each row's explanation on the right.
-                float sc = ds.y / 1080.0f, w = fminf(ds.x * 0.9f, 1500 * sc), h = ds.y - 2 * 18 * sc;
+                float sc = ui_scale(ds.y), w = fminf(ds.x * 0.9f, 1500 * sc), h = ds.y - 2 * 18 * sc;
                 ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetWindowPos(), ImVec2(ImGui::GetWindowPos().x + ds.x,
                                                           ImGui::GetWindowPos().y + ds.y), IM_COL32(0, 0, 0, 110));
                 ImVec2 wp = ImGui::GetWindowPos();
@@ -1898,7 +1903,8 @@ extern "C" void launcher_run(const char *root) {
                     const char *title = recompiling ? "Recompiling the game" : "Setting up the game files";
                     static const char *const notes[] = {"This only needs to be done once and may take a while."};
                     int nnotes = recompiling ? 1 : 0;
-                    float tfs = g_font_menu->FontSize * 0.75f, sfs = g_font_small->FontSize * 0.85f;
+                    float fgs = ImGui::GetIO().FontGlobalScale;  // (drawn text isn't scaled by it: the page's text size, as the rest)
+                    float tfs = g_font_menu->FontSize * fgs * 0.75f, sfs = g_font_small->FontSize * fgs * 0.85f;
                     ImVec2 ts = g_font_menu->CalcTextSizeA(tfs, FLT_MAX, 0, title);
                     float line_h = g_font_small->CalcTextSizeA(sfs, FLT_MAX, 0, "A").y;
                     float pw = fminf(ds.x * 0.6f, 900 * sc), bar_y = 36 * sc + ts.y + 30 * sc;

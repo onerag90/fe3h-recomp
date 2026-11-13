@@ -221,11 +221,9 @@ void opt_end(void) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * g_scale, 6 * g_scale));
     ImGui::BeginChild("##desc", ImVec2(0, avail.y), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoNav);
     ImGui::PopStyleVar();
-    ImGui::SetWindowFontScale(1.3f);  // (the description reads at a glance)
-    ImGui::PushTextWrapPos(0);
+    ImGui::PushTextWrapPos(0);  // (at the body size: 1.3x until 0.2.2, larger than the rows it explains)
     ImGui::TextUnformatted(g_desc_shown.c_str());
     ImGui::PopTextWrapPos();
-    ImGui::SetWindowFontScale(1.0f);
     ImGui::EndChild();
     ImGui::PopID();
 }
