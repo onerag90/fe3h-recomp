@@ -123,6 +123,11 @@ void settings_load(void) {
     while (fgets(line, sizeof line, f)) {
         char key[64];
         char val[128];
+        // (a file saved by a Windows editor ends its lines in \r\n: the \r and trailing spaces would stay in the value;
+        // and may start with a UTF-8 mark, which would end up in the first key)
+        if ((uint8_t)line[0] == 0xEF && (uint8_t)line[1] == 0xBB && (uint8_t)line[2] == 0xBF) memmove(line, line + 3, strlen(line + 3) + 1);
+        size_t n = strlen(line);
+        while (n && (line[n - 1] == '\n' || line[n - 1] == '\r' || line[n - 1] == ' ' || line[n - 1] == '\t')) line[--n] = 0;
         if (sscanf(line, " %63[^= ] = %127[^\n]", key, val) < 1) continue;
         if (!strcmp(key, "rando_seed")) {
             if (sscanf(line, " %63[^= ] = %127[^\n]", key, val) != 2) val[0] = 0;
