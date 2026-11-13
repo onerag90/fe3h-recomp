@@ -1067,7 +1067,7 @@ void vk_exec_init(void) {
     maxwell_tex_lod0 = getenv("LARECOMP_TEX_LOD0") && atoi(getenv("LARECOMP_TEX_LOD0"));
     if (getenv("LARECOMP_FP16_SNAP")) maxwell_fp16_snap = atoi(getenv("LARECOMP_FP16_SNAP"));
     LOG("[shader] fragment positions into half math: %s\n", maxwell_fp16_snap == 0 ? "as is (LARECOMP_FP16_SNAP=0)" :
-        maxwell_fp16_snap == 1 ? "snapped where only half math uses them" : "snapped wherever half math uses them (LARECOMP_FP16_SNAP=2)");
+        maxwell_fp16_snap == 1 ? "snapped where only half math uses them (LARECOMP_FP16_SNAP=1)" : "snapped wherever half math uses them");
     if (maxwell_tex_lod0) LOG("[shader] LARECOMP_TEX_LOD0: fragment shaders read textures at full detail, no derivatives\n");
     if (g_vk.gmem_lazy) LOG("[vk] guest heap for shaders: chunks imported as the game uses them%s\n",
                             getenv("LARECOMP_VK_GMEM_LAZY") ? " (LARECOMP_VK_GMEM_LAZY)" : "");
@@ -1498,7 +1498,7 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     if (maxwell_gmem_lazy) scf = (scf ^ 0x47434855ull) * 0x100000001B3ull;  // (the heap in chunks: the GLSL differs)
     if (!maxwell_discard_terminate) scf = (scf ^ 0x4B494C4Cull) * 0x100000001B3ull;  // (LARECOMP_KIL_DEMOTE)
     if (maxwell_tex_lod0) scf = (scf ^ 0x4C4F4430ull) * 0x100000001B3ull;  // (LARECOMP_TEX_LOD0)
-    if (maxwell_fp16_snap != 1) scf = (scf ^ (0x46503136ull + (uint64_t)maxwell_fp16_snap)) * 0x100000001B3ull;  // (LARECOMP_FP16_SNAP)
+    if (maxwell_fp16_snap != 2) scf = (scf ^ (0x46503136ull + (uint64_t)maxwell_fp16_snap)) * 0x100000001B3ull;  // (LARECOMP_FP16_SNAP)
     uint64_t stats = maxwell_stats_all ? 1 : 0;  // (LARECOMP_SHADER_STATS: all, and which shaders)
     for (int i = 0; i < maxwell_stats_nonly; i++) stats = (stats ^ maxwell_stats_only[i]) * 0x100000001B3ull;
     uint64_t g[6] = {(uint64_t)stage | (uint64_t)maxwell_glsl_warp64 << 8, maxwell_glsl_denorm_preserve, maxwell_gmem_base,

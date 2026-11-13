@@ -46,7 +46,7 @@ uint64_t maxwell_gmem_base, maxwell_gmem_size;
 bool maxwell_gmem_lazy;  // (shader.h)
 bool maxwell_discard_terminate = true;  // (shader.h)
 bool maxwell_tex_lod0;  // (shader.h)
-int maxwell_fp16_snap = 1;  // (shader.h)
+int maxwell_fp16_snap = 2;  // (shader.h)
 bool maxwell_glsl_denorm_preserve;
 bool maxwell_glsl_warp64;
 bool maxwell_scf;
@@ -2311,9 +2311,9 @@ static void st_format(Ctx *c, const char *glsl) {
 //   rN = as_type<uint>((in.pos[C] - rscale[0][O]) / rscale[0][S]);
 // becomes floor(...) + 0.25f when rN goes into half math (hx(rN, ...)) before its next assignment: pixel + 0.25 comes
 // back from a half as the same whole pixel under any rounding, up to 2048 (guest pixels: 1920 at most). The texel
-// under the fragment inside a scaled block is still chosen from the real position (rscf). Mode 1 leaves a load whose
-// register is also used some other way (one "[fp16snap]" line per shader names how many were left). After
-// ImJacksLackOfBeetus's snap_fp16_fragcoord.
+// under the fragment inside a scaled block is still chosen from the real position (rscf). Mode 1 (not the default)
+// leaves a load whose register is also used some other way ("[fp16snap]" counts them). After ImJacksLackOfBeetus's
+// snap_fp16_fragcoord.
 static bool reg_token_at(const char *b, const char *q, const char *tok, size_t n) {
     return (q == b || !(isalnum((unsigned char)q[-1]) || q[-1] == '_')) && !(isalnum((unsigned char)q[n]) || q[n] == '_') &&
            !strncmp(q, tok, n);

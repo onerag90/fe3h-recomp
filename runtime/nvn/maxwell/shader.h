@@ -112,8 +112,9 @@ extern bool maxwell_discard_terminate;
 extern bool maxwell_tex_lod0;
 // Fragment positions that a shader passes into half-precision math are snapped to pixel + 0.25 first (translate.c
 // snap_fp16_fragcoord): halves keep no fraction from 1024 up, and NVIDIA rounds x + 0.5 to the even neighbour where
-// AMD truncates - 2x2 blocks right of x = 1024. 1 (default): only where every use of the position is half math;
-// 2: wherever one use is (ImJacksLackOfBeetus's original); 0: off. LARECOMP_FP16_SNAP.
+// AMD truncates - 2x2 blocks right of x = 1024. 2 (default, ImJacksLackOfBeetus's original): wherever half math
+// uses the position; 1: only where every use is half math (left the battle-map units blocky on an RTX 3050 Ti);
+// 0: off. LARECOMP_FP16_SNAP.
 extern int maxwell_fp16_snap;
 // GLSL: keep 32-bit denormals (SPIR-V DenormPreserve). Maxwell shaders pass integers through float registers and
 // varyings (a flat input read back with floatBitsToUint); small ones are denormal bit patterns, which a GPU that
