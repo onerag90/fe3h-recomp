@@ -241,6 +241,11 @@ void plat_fatal_notice(void) {
 }
 
 void plat_init(void) {
+    // abort() (rt_fatal_trace, after our crash dialog) without the C runtime's own "abort() has been called" box and
+    // the Windows error report: the player sees only our dialog. From upstream LAS Recomp bc26a48.
+#ifdef _WRITE_ABORT_MSG  // (MinGW's stdlib.h declares it with these flags)
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
     log_to_file_without_console();
     require_cpu();
     _fmode = _O_BINARY;  // fopen/open default to binary (the runtime's "r"/"w" files are binary or LF text)
