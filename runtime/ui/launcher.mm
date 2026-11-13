@@ -335,11 +335,12 @@ static void set_job(const std::string &s, bool failed = false, const std::string
 }
 
 // Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-7>, screenshots)
-enum { FAIL_NOT_FOUND = 1, FAIL_UNUSABLE, FAIL_COPY, FAIL_VERSION, FAIL_MISSING, FAIL_BUILD, FAIL_UPDATE_ONLY };
+enum { FAIL_NOT_FOUND = 1, FAIL_UNUSABLE, FAIL_COPY, FAIL_VERSION, FAIL_MISSING, FAIL_BUILD, FAIL_UPDATE_ONLY, FAIL_CFG };
 static void set_failure(int k) {
     static const char *const head[] = {"", "No game files found in that folder", "Those files can't be used",
                                        "Setup didn't finish", "Not the right game", "Game files incomplete",
-                                       "The game code didn't build", "Only the update's files"};
+                                       "The game code didn't build", "Only the update's files",
+                                       "The game code didn't build"};
     static const char *const hint[] = {
         "",
         "Choose the folder that holds the game files.",
@@ -347,10 +348,13 @@ static void set_failure(int k) {
         "Make sure there's about 12 GB free and try again.",
         "Choose the files of Fire Emblem: Three Houses, version 1.2.0 (the game with its update applied).",
         "Some files are missing. Choose the folder again; if it happens again, copy your extracted game files again.",
-        "Make sure there's about 2 GB free and try again. If it keeps happening, report it on GitHub.",
+        "Make sure there's about 2 GB free and try again. If it keeps happening, report it on the project's issue page.",
         "Those are the files of the 1.2.0 update alone. Extract the base game with the update applied (one romfs "
-        "folder holding both) and choose that folder."};
-    if (k >= 1 && k <= 7) set_job(head[k], true, hint[k]);
+        "folder holding both) and choose that folder.",
+        "The tool that builds the game code was stopped by Windows security settings (Control Flow Guard). If you "
+        "changed Control flow guard in Exploit protection, set it back to the default and try again. If it keeps "
+        "happening, report it on the project's issue page."};
+    if (k >= 1 && k <= 8) set_job(head[k], true, hint[k]);
 }
 
 static bool is_dir(const std::string &p) {
@@ -446,7 +450,7 @@ static bool build_game_code(void) {
     bool ok = gamebuild_run(g_root.c_str(), &o, why, sizeof why);
     if (!ok) {
         fprintf(stderr, "[launcher] game code: %s\n", why);
-        set_failure(FAIL_BUILD);
+        set_failure(gamebuild_cfg_stopped() ? FAIL_CFG : FAIL_BUILD);
     }
     return ok;
 }

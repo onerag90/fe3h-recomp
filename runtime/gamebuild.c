@@ -43,13 +43,36 @@ static void end_all(void) {
     pthread_mutex_unlock(&g_plock);
 }
 
-static PlatProc spawn(char **argv, const char *log) {
+// generator: on Windows started with Control Flow Guard off, even when Exploit protection forces it on for every
+// program (unicorn's longjmp fails CFG's jump-buffer check: 0xC0000409 at ~10% of the setup; upstream 2aae01f, #337)
+static PlatProc spawn_proc(char **argv, const char *log, bool generator) {
     pthread_mutex_lock(&g_plock);
-    PlatProc p = g_quitting ? 0 : plat_spawn((const char *const *)argv, log, false);
+    PlatProc p = 0;
+    if (!g_quitting) {
+#ifdef _WIN32
+        if (generator) {
+            unsigned long error = 0;
+            p = plat_spawn_no_cfg((const char *const *)argv, log, false, &error);
+            static bool told;
+            if (p && !told) {
+                told = true;
+                if (!error) LOG("[gamebuild] generator started with Control Flow Guard off\n");
+                else LOG("[gamebuild] generator started normally: Control Flow Guard could not be turned off for it "
+                         "(error %lu)\n", error);
+            }
+        } else
+#endif
+        p = plat_spawn((const char *const *)argv, log, false);
+    }
+    (void)generator;
     if (p && g_nprocs < MAX_PROCS) g_procs[g_nprocs++] = p;
     pthread_mutex_unlock(&g_plock);
     return p;
 }
+static PlatProc spawn(char **argv, const char *log) { return spawn_proc(argv, log, false); }
+
+static bool g_cfg_stopped;  // (the last run: Windows security settings stopped the generator)
+bool gamebuild_cfg_stopped(void) { return g_cfg_stopped; }
 
 // plat_proc_wait without blocking, then forgotten once it has ended
 static int finished(PlatProc p) {
@@ -274,6 +297,7 @@ static PlatProc start_compile(const Tools *t, const Unit *u) {
 // ------------------------------------------------------------------ the build
 bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size_t why_size) {
     uint64_t t0 = plat_now_ns();
+    g_cfg_stopped = false;
     static bool registered;
     if (!registered) registered = true, atexit(end_all);
     Tools t;
@@ -339,7 +363,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         add(&a, base[i]);
         add(&a, g->out);
         if (i == 1) { add(&a, "--hle"); add(&a, t.hle); }
-        g->p = spawn(a.v, g->log);
+        g->p = spawn_proc(a.v, g->log, true);
         args_free(&a);
         if (!g->p) { snprintf(why, why_size, "the game code builder didn't start"); ok = false; }
     }
@@ -371,7 +395,9 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
                     if (r != 0) {
                         char last[300];
                         log_tail(g->log, last, sizeof last);
-                        LOG("[gamebuild] generator (%s) failed: %s\n", g->name, last);
+                        LOG("[gamebuild] generator (%s) failed: %s%s\n", g->name, last,
+                            r == PLAT_PROC_FAST_FAIL ? " (exit status 0xC0000409: a security check stopped it)" : "");
+                        if (r == PLAT_PROC_FAST_FAIL) g_cfg_stopped = true;
                         snprintf(why, why_size, "the game code couldn't be prepared");
                         ok = false;
                     }
