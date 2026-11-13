@@ -77,6 +77,10 @@ void plat_print_backtrace(void);
 // (what runs out at 0xC000012D), in bytes. false where not available (macOS, Linux).
 bool plat_memory(uint64_t *commit, uint64_t *peak, uint64_t *sys_commit, uint64_t *sys_limit);
 void plat_fatal_notice(void);  // a fatal error is about to end the process: tell the user (Windows release: message box)
+// Something the player should know that doesn't stop the game (a save that failed): the same dialog as
+// plat_fatal_notice, as a warning, from its own thread so the game keeps running. Like it, only shown when started as
+// the app (a terminal / test run has the log).
+void plat_notice(const char *text);
 void plat_crash_handler_install(void);  // per thread where the OS needs it (alternate signal stack)
 // Called by the crash handler (runtime/dispatch.c): true = fault handled (watchpoint), resume.
 bool rt_fault_watch(uint64_t fault_addr, uint64_t host_pc);

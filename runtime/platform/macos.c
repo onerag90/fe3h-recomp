@@ -93,6 +93,7 @@ const char *plat_symbol(uint64_t pc, uint64_t *offset) {
 }
 
 void plat_fatal_notice(void) {}  // (the log / terminal shows it)
+void plat_notice(const char *text) { (void)text; }  // (the log)
 
 void plat_print_backtrace(void) {
     void *bt[64];

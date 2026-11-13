@@ -285,6 +285,19 @@ void plat_fatal_notice(void) {
     MessageBoxA(NULL, text, RT_APP_NAME, MB_ICONERROR | MB_OK);
 }
 
+static DWORD WINAPI notice_thread(LPVOID text) {
+    MessageBoxA(NULL, text, RT_APP_NAME, MB_ICONWARNING | MB_OK);
+    free(text);
+    return 0;
+}
+void plat_notice(const char *text) {
+    if (!g_log_path[0]) return;
+    char *copy = _strdup(text);
+    HANDLE t = copy ? CreateThread(NULL, 0, notice_thread, copy, 0, NULL) : NULL;
+    if (t) CloseHandle(t);
+    else free(copy);
+}
+
 void plat_init(void) {
     // abort() (rt_fatal_trace, after our crash dialog) without the C runtime's own "abort() has been called" box and
     // the Windows error report: the player sees only our dialog. From upstream LAS Recomp bc26a48.
