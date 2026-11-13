@@ -2,7 +2,7 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.2.0 (2026-11-13)
 
 ### Fixes
 - **NVIDIA: blocky battle-map units and ground on the right side of the screen.** The game passes
@@ -16,9 +16,10 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - The log names the language the game is given (`[settings] language: ...`), for mod and translation reports.
 
 ### Linux
-- **AppImage packaging** (community-maintained, no support promised): `FE3H-Recomp-<version>-linux-<arch>.AppImage`.
-  The data folder is now `~/.local/share/fe3hrecomp` and the log `fe3hrecomp.log` (no longer LAS Recomp's names).
-  See docs/linux.md. (nvanadium1)
+- **AppImage packaging** (community-maintained, no support promised): `make appimage` builds
+  `FE3H-Recomp-<version>-linux-<arch>.AppImage`; this release doesn't include a download. The data folder is now
+  `~/.local/share/fe3hrecomp` and the log `fe3hrecomp.log` (no longer LAS Recomp's names). See docs/linux.md.
+  (nvanadium1)
 
 ## 0.1.9 (2026-11-10)
 
