@@ -2,7 +2,7 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.2.2 (2026-11-13)
 
 ### Fixes
 - **AMD GPUs: memory use climbing in battles, and "The application was unable to start correctly (0xC000012D)" on
@@ -10,6 +10,10 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   to ~14 GB extra within minutes of a battle). They're now skipped on every GPU, as on NVIDIA and the Steam Deck; a
   battle effect can miss a layer. `LARECOMP_VK_BIG_CS=1` builds them anyway. 0.2.1's thread fix was only part of
   this. Thanks to the player who kept reporting it with logs and screenshots.
+
+### For testers
+- On Windows the log now shows the game's memory commit every 10 seconds (`[mem]` lines), and how long each large
+  shader took to build.
 
 ## 0.2.1 (2026-11-13)
 

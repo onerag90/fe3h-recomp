@@ -82,7 +82,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 | AMD proprietary (Windows), 26.8.1 | Very large compute shaders built fresh (not from the driver's cache) never finished in a battle (280+ s); commit grew 7 -> 21 GB (RX 9070), 37 GB (RX 9060 XT, 16 GB: 0xC000012D). | Skipped by default on every GPU since 0.2.2 (`LARECOMP_VK_BIG_CS=1` builds them). Confirmed by `=0`: same battle flat at 7.4 GB (RX 9070, 2026-11-13). |
 | AMD integrated (Windows) | Faults on one import of the whole heap (upstream finding). | Heap chunks there too. |
 | Proton (Wine) write watch | Page write tracking makes submissions very slow. | Tracking turns itself off when submissions are slow. |
-| Windows (winpthreads) | A thread's stack size is passed as its commit size: 256 MiB committed per game thread, 0xC000012D (commit limit) on a 16 GB PC after a while. | **Fixed in 0.2.1**: `_beginthreadex` with `STACK_SIZE_PARAM_IS_A_RESERVATION` (upstream 517a19f). Commit size halved on the RX 9070 PC; reporter (RX 9060 XT, 16 GB) to confirm. |
+| Windows (winpthreads) | A thread's stack size is passed as its commit size: 256 MiB committed per game thread, 0xC000012D (commit limit) on a 16 GB PC after a while. | **Fixed in 0.2.1**: `_beginthreadex` with `STACK_SIZE_PARAM_IS_A_RESERVATION` (upstream 517a19f). Commit size halved on the RX 9070 PC. The reporter's remaining growth was the large compute shaders (row above, 0.2.2). |
 
 ## Known open issues
 - On every GPU (since 0.2.2; before only NVIDIA and the Steam Deck), a battle effect can miss a layer (large compute
@@ -92,7 +92,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Why the driver hangs on them now (they built in under 0.25 s around 0.1.5) is open. Ruled out: the 0.2.1 edge clamp
   (`LARECOMP_EDGE_CLAMP=0`: still stuck, still grew). Not tested: fp16 snap (only touches fragment shaders, so unlikely).
 
-## Next release (0.2.2): plan
+## Next release (0.2.3): plan
 - **Start-screen UI scaling.** At 1440p everything on the start screen is about twice the size it needs (screenshots
   2026-11-13, RX 9070):
   - Update popup: the buttons don't fit the box ("Update now" flush left, "Later" past the right edge, "What's new"
@@ -114,7 +114,14 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
   the temporal upscalers (asked 2026-11-13: full source, SDK versions, how DLSS reaches the driver, licence).
 
-## Current state (2026-11-13, session 04)
+## Current state (2026-11-13, session 05)
+- **0.2.2 (hotfix, 2026-11-13):** large compute shaders skipped on every GPU (AMD's driver hung on them in battle
+  and commit grew to 21-37 GB; see the driver table), and `[mem]` / large-build lines in the log. The 0.2.3 plan
+  (UI scaling, Batch 2) moved unchanged.
+- **Open:** why fresh builds of these shaders hang on AMD 26.8.1 when the prewarm builds them in under 0.5 s (cache?).
+  Ruled out: edge clamp. If they can be made to build, they could come back on AMD (they fix a missing battle layer).
+
+## Session 04 (2026-11-13)
 - **Released 0.2.1** (2026-11-13; the 0.2.0 → 0.2.1 update prompt seen on the RX 9070): upstream sweep Batch 1, the updater, the dialogue-box line fix and Smooth
   portrait edges (both ImJacksLackOfBeetus, rebuilt from his write-ups), the thread-stack commit fix.
   - Batch 1 (from upstream LAS Recomp, by topic): pipeline key colour formats past ncolor (3921201; old warm.bin
