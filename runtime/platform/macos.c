@@ -78,6 +78,7 @@ bool plat_exe_path(char *buf, size_t size) {
     return _NSGetExecutablePath(buf, &len) == 0;
 }
 
+void plat_exec_wait(bool on) { (void)on; }  // (exec keeps the process: nothing to wait for)
 void plat_exec(char *const argv[]) {
     if (argv) { execv(argv[0], argv); return; }
     char path[4096];

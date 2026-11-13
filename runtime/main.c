@@ -50,6 +50,7 @@ __attribute__((constructor(101))) static void reserve_guest_space(void) {
     char buf[16];
     snprintf(buf, sizeof buf, "%d", n + 1);
     setenv("LARECOMP_REEXEC", buf, 1);
+    plat_exec_wait(true);  // (Windows: Steam / a launcher watches this process: it ends when the game does)
     plat_exec(NULL);
     perror("re-exec");
     exit(1);
@@ -169,6 +170,13 @@ int main(int argc, char **argv) {
 #else
     setvbuf(stderr, NULL, _IOLBF, 0);
 #endif
+    if (getenv("LARECOMP_REEXEC")) {  // (reserve_guest_space started this process again)
+        const char *why = getenv("LARECOMP_REEXEC_WHY");
+        LOG("[boot] started again (try %s): the guest address range was in use%s%s\n", getenv("LARECOMP_REEXEC"),
+            why ? ": " : "", why ? why : "");
+        unsetenv("LARECOMP_REEXEC_WHY");  // (the reservation held: a later restart - an update - isn't one of these)
+        unsetenv("LARECOMP_REEXEC");
+    }
     const char *root = "extracted";  // (in the data root)
     bool skip_launcher = getenv("LARECOMP_NO_LAUNCHER") || getenv("LARECOMP_INPUT");  // tests boot straight in
     static char arg_root[1024];

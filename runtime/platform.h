@@ -42,6 +42,7 @@ void plat_thread_realtime(uint64_t period_ns);  // periodic timing thread (vsync
 void plat_init(void);                                // first thing in main()
 bool plat_exe_path(char *buf, size_t size);
 void plat_exec(char *const argv[]);  // replace the process (NULL = same command line); returns only on failure
+void plat_exec_wait(bool on);  // Windows: plat_exec waits for the new process and exits with its code
 #if defined(_WIN32) || defined(__linux__)
 void plat_terminate(void);  // end the process now, skipping DLL teardown (exit status 0)
 #endif
