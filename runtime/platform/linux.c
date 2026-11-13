@@ -278,7 +278,8 @@ const char *plat_symbol(uint64_t pc, uint64_t *offset) {
 void plat_fatal_notice(void) {  // (what happened in plain words: runtime/crash_explain.c)
     char text[1600];
     rt_crash_explain(text, sizeof text, g_log_path);
-    if (!g_log_path[0]) return;
+    // (with a console the details are right there; LARECOMP_TEST_CRASH shows the dialog anyway, to check it)
+    if (!g_log_path[0] && !getenv("LARECOMP_TEST_CRASH")) return;
     fflush(stderr);
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, RT_APP_NAME, text, NULL);
 }

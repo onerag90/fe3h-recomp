@@ -256,7 +256,8 @@ static void require_cpu(void) {
 void plat_fatal_notice(void) {
     char text[1600];
     rt_crash_explain(text, sizeof text, g_log_path);
-    if (!g_log_path[0]) return;
+    // (with a console the details are right there; LARECOMP_TEST_CRASH shows the dialog anyway, to check it)
+    if (!g_log_path[0] && !getenv("LARECOMP_TEST_CRASH")) return;
     fflush(stderr);
     MessageBoxA(NULL, text, RT_APP_NAME, MB_ICONERROR | MB_OK);
 }
