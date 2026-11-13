@@ -31,7 +31,8 @@ Link's Awakening*. This fork adds what *Three Houses* needs on top.
 Playable. Tested on Windows with an AMD Radeon RX 9070 and an RX 6800 XT: the opening chapters, battles (combat
 arts, gambits and their cut-ins), the monastery, cutscenes, the calendar, and the start of Cindered Shadows. It holds
 60 fps through the monastery and battles. Longer playthroughs are ongoing. Linux x86-64 builds and runs natively
-(Vulkan, no Wine or Proton); see [docs/linux.md](docs/linux.md) for the AppImage and building from source. macOS may
+(Vulkan, no Wine or Proton; community-maintained, no support promised); see [docs/linux.md](docs/linux.md) for the
+AppImage and building from source. macOS may
 build but hasn't been tried with this game.
 
 Added for *Three Houses*:

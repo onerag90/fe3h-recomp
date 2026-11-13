@@ -42,6 +42,9 @@ If the AppImage won't start with a FUSE error, install your distribution's `fuse
 **DLC:** put each pack's extracted romfs in `extracted/dlc/<content id>/romfs/` in the data folder (the same layout as
 on Windows). The start screen shows how many packs it found.
 
+**Mods:** they go in `extracted/mods/` in the data folder (`~/.local/share/fe3hrecomp/extracted/mods/` for the
+AppImage), next to the game files as on Windows; Settings > Mods on the start screen lists them.
+
 ### Audio: metallic / robotic sound effects
 Source builds from before the renderer pacing fix (see "Differences" below) can play hollow, metallic sound effects on
 PipeWire; `SDL_AUDIO_DEVICE_SAMPLE_FRAMES=256` works around it. AppImages include the fix and need nothing.

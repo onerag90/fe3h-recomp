@@ -2,6 +2,24 @@
 
 Releases: https://git.onerag90.de/onerag90/fe3h-recomp/releases
 
+## Unreleased
+
+### Fixes
+- **NVIDIA: blocky battle-map units and ground on the right side of the screen** (issues #11, #20). The game passes
+  each pixel's position through half-precision math, which keeps no fraction from x = 1024 up; NVIDIA rounds those
+  values where AMD truncates, so pairs of pixels collapsed into 2x2 blocks. Positions are now snapped
+  so every GPU lands on the right pixel. `LARECOMP_FP16_SNAP=0` turns it off. Thanks to ImJacksLackOfBeetus, who
+  found the cause and wrote the fix.
+- **Sharper full-screen effects at 2x and above.** Lighting and later full-screen passes read the texel under each
+  pixel instead of the middle of its block, so they keep the internal resolution. `LARECOMP_RSCF=0` turns it
+  off. (ImJacksLackOfBeetus)
+- The log names the language the game is given (`[settings] language: ...`), for mod and translation reports.
+
+### Linux
+- **AppImage packaging** (community-maintained, no support promised): `FE3H-Recomp-<version>-linux-<arch>.AppImage`.
+  The data folder is now `~/.local/share/fe3hrecomp` and the log `fe3hrecomp.log` (no longer LAS Recomp's names).
+  See docs/linux.md. (MR !2, nvanadium1)
+
 ## 0.1.9 (2026-11-10)
 
 ### Mods

@@ -81,7 +81,16 @@ static const char *host_language(void) {
 
 const char *settings_language(void) {
     int i = g_settings.language;
-    return i > LANG_AUTO && i < N_LANGUAGES ? g_language_codes[i] : host_language();
+    const char *c = i > LANG_AUTO && i < N_LANGUAGES ? g_language_codes[i] : host_language();
+    static const char *logged;  // (one line per change: the language the game is given, for players' logs)
+    if (c != logged) {
+        logged = c;
+        const char *name = "English";
+        for (int k = 1; k < N_LANGUAGES; k++)
+            if (!strcmp(c, g_language_codes[k])) name = g_language_names[k];
+        LOG("[settings] language: %s (%s)%s\n", name, c, i > LANG_AUTO && i < N_LANGUAGES ? "" : ", from Auto");
+    }
+    return c;
 }
 
 const char *settings_language_name(void) {
