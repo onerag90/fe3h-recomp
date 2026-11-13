@@ -95,14 +95,34 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 ## Next release (0.2.4): plan
 - Open from 0.2.3 (below): the Steam Deck with the new UI sizes; NVIDIA without resizable BAR; quick taps confirmed
   by players; Linux write tracking (opt-in).
-- **Settings window spacing** (1440p screenshots, 2026-11-13, 0.2.3):
-  - The content panel has no inner padding on the left: option rows, section labels (DISPLAY, MOUSE) and the Game
-    Files buttons sit flush on the panel's left edge, while the description pane's text is inset. Same at the bottom
-    (the panel ends ~20 px above the window's edge).
-  - Controls: the bindings table runs up to the scrollbar on the right.
-  - Two heading styles: Game Files and Controls use large gold headings with a rule (DLC, Updates, Bindings), the
-    other tabs small grey capitals (DISPLAY, SOUND). Pick one.
-- Batch 3 of the upstream sweep, if any; d92cc2a (BRX jump-table targets) as a single test for the hung AMD compute
+- **Settings window spacing** (1440p screenshots, 2026-11-13, 0.2.3): implemented in 0026 (page panel margin
+  16 x 12 scaled, panel into half the bottom padding, Controls headings as opt_section). Not seen yet.
+  - Was: rows, section labels and the Game Files buttons flush on the panel's left edge; panel ending ~20 px above
+    the window's edge; bindings table up to the scrollbar; Controls (Bindings, Menu) in large gold headings while
+    other tabs use small grey capitals.
+- **Batch 3** (session 05, patches 0020-0025; implemented, compile-checked, not validated):
+  - Movies ac3db2c + 7a6eb6e: extractor packet / decoder buffers freed (movie.c not compiled here: no ffmpeg headers).
+  - nfp:user 340031b: minimal amiibo service, "no tag".
+  - Saves 366d6a7: a failed open / write / flush / resize / commit drops that save, keeps the committed one, warns once
+    (plat_notice). Scratch copy outside the save folder when the working copy can't be made.
+  - Crash dialog: runtime/crash_explain.c (cases: another version, get_terminate, GPU driver, Vulkan, out of memory,
+    game code). Test: `LARECOMP_TEST_CRASH=<frame>:<segv|terminate|fatal>`.
+  - Rumble 5a01c37 a9efd75 72eda9e 72b2df9 d7ef1d9: HID 201/202/204/205/206/211, native handle layout, UI-thread
+    poll (250 ms effects renewed every 100 ms while frames come), off with the menu open / unfocused / host tests.
+    Setting `rumble`, `rumble_strength`. The kernel prerequisite (upstream #88, timed condvar wait returns without
+    the mutex) we have already.
+  - Several gamepads 8a0797f without its LED code: all opened, a button press switches, an axis past 24000 switches
+    only while the current pad is at rest, removal falls back.
+  - Independent review (session 05): no serious bugs. Fixed: a file held open across a Commit could mark a later
+    save failed (commit generation); fsync EINVAL / ENOTSUP counts as done; crash dialog matches driver names on the
+    module's file name only (a user folder like Sigdel contains "igd"); start screen opens each pad once; Windows
+    scratch temp file removed if it can't be opened. Known limits, left as upstream: a failed file in a multi-file
+    Commit doesn't drop the others; more than 16 files between Commits go to scratch (lost, with the warning); a
+    scratch-copied file reads back the old committed one; Handheld (0x20) vibration handles are not mounted; Linux
+    plat_notice shows its SDL box off the main thread.
+  - **Deferred:** upstream's confirm / back button convention (needs pad_nav, and the Deck is where it matters: no
+    Deck tester). Only as an opt-in if ever.
+- d92cc2a (BRX jump-table targets) as a single test for the hung AMD compute
   shaders (translator change: every shader rebuilds once).
 - Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
   the temporal upscalers (asked 2026-11-13: full source, SDK versions, how DLSS reaches the driver, licence).

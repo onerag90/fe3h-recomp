@@ -2,6 +2,34 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Controllers
+- **Rumble.** The controller vibrates when the game makes it rumble. Settings > Controls has Rumble (on by default)
+  and Rumble intensity (25 / 50 / 75 / 100%). It stops while the menu is open or the window is in the background.
+- **Several controllers:** the game follows the one you're using. Press a button on another connected controller and
+  it takes over (prompts and rumble too); unplugging it falls back to another one.
+
+### Fixes
+- **A save that can't be written no longer crashes the game.** If the save folder is read-only or the disk is full,
+  that save is skipped, your last good save is kept, and a warning says so once.
+- **Crash dialog in plain words:** it says what kind of problem it was (graphics driver, Vulkan, out of memory,
+  another version's files, the game's code) and what to try, above the details for a bug report.
+- Movies release their memory properly when one ends or is skipped.
+- amiibo: the game's amiibo check gets a proper "no amiibo" answer instead of a placeholder.
+
+### Settings
+- The pages have a margin inside their panel (rows and buttons no longer touch its left edge, the bindings table
+  stops before the scrollbar), the panel reaches closer to the bottom, and the Controls tab's headings match the
+  other tabs.
+
+### For testers
+- `LARECOMP_TEST_CRASH=<frame>:<segv|terminate|fatal>` crashes on purpose at that frame, to see the crash dialog.
+- The log: `[rumble] unavailable: ...` once when a controller can't rumble; `[input] gamepad: <name> (switched)` when
+  the game moves to another controller; `[save] SAVE FAILED ...` with the reason.
+
+From LAS Recomp; thanks to peiikai and its contributors (gitarre1234rr5, hjqcan).
+
 ## 0.2.3 (2026-11-13)
 
 ### Start screen and menu
