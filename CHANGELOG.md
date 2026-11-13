@@ -1,6 +1,6 @@
 # Changelog
 
-Releases: https://gitlab.com/onerag90/fe3h-recomp/-/releases
+Releases: https://git.onerag90.de/onerag90/fe3h-recomp/releases
 
 ## 0.1.9 (2026-11-10)
 

@@ -77,7 +77,7 @@ The start screen shows your own picture if you put one in the game files folder 
 Requirements: Windows 10 or 11 (64-bit), a CPU with AVX2 (most from 2015 on), a GPU with Vulkan 1.3 drivers, and
 about 15 GB free for the game files and the build.
 
-1. Download `FE3H-Recomp-<version>-windows.zip` from [Releases](https://gitlab.com/onerag90/fe3h-recomp/-/releases) (what changed in each: [CHANGELOG.md](CHANGELOG.md)) and unzip it anywhere you can write
+1. Download `FE3H-Recomp-<version>-windows.zip` from [Releases](https://git.onerag90.de/onerag90/fe3h-recomp/releases) (what changed in each: [CHANGELOG.md](CHANGELOG.md)) and unzip it anywhere you can write
    to (not Program Files). Everything it makes - saves, settings, caches, the game files - stays in that folder.
 2. Run `fe3hrecomp.exe`. On the start screen, open **Settings > Game Files**, choose the folder holding your own
    extracted copy of the game (version 1.2.0, `exefs` and `romfs`), and click **Set up game files**.

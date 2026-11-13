@@ -7,7 +7,7 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
 - **Base:** a fork of LAS Recomp (branch `fe3h`; upstream: github.com/peiikai/LASRecomp). It has
   drifted far from upstream; port upstream fixes selectively, by topic (as with the romfs-from-folder change), rather
   than merging.
-- **Repo:** gitlab.com/onerag90/fe3h-recomp. Changes arrive as patches: `git am <name>.patch`, then
+- **Repo:** git.onerag90.de/onerag90/fe3h-recomp (self-hosted Forgejo). Changes arrive as patches: `git am <name>.patch`, then
   `make -j$(nproc)` in the MSYS2 UCRT64 shell.
 - **Release:** bump `FE3H_VERSION` (runtime/ui/launcher.mm), date the CHANGELOG section, `make dist`, push, tag
   `vX.Y.Z`, GitLab release with notes and `build/dist/FE3H-Recomp-X.Y.Z-windows.zip`.
