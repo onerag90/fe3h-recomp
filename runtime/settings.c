@@ -36,6 +36,8 @@ Settings g_settings = {
     .mouse_cam = MOUSE_CAM_HOLD,
     .mouse_sens = 1.0f,
     .movie_audio = true,
+    .rumble = true,
+    .rumble_strength = 100,
     .show_fps = false,
     .pad_menu_combo = true,
     .inv_keys = true,
@@ -156,6 +158,8 @@ void settings_load(void) {
                                                                     !strcmp(val, "full") ? SHADER_WAIT_FULL : SHADER_WAIT_BALANCED;
         else if (!strcmp(key, "inv_keys")) g_settings.inv_keys = atoi(val) != 0;
         else if (!strcmp(key, "dpad_move")) g_settings.dpad_move = atoi(val) != 0;
+        else if (!strcmp(key, "rumble")) g_settings.rumble = atoi(val) != 0;
+        else if (!strcmp(key, "rumble_strength")) g_settings.rumble_strength = atoi(val);
         else if (!strcmp(key, "mouse_camera")) g_settings.mouse_cam = !strcmp(val, "off") ? MOUSE_CAM_OFF :
                                                                     !strcmp(val, "always") ? MOUSE_CAM_ALWAYS : MOUSE_CAM_HOLD;
         else if (!strcmp(key, "mouse_sensitivity")) {
@@ -203,6 +207,7 @@ void settings_load(void) {
     if (!res_v2 && g_settings.res_mode == RES_MATCH) g_settings.res_mode = 1;
     fe3h_settings();
     if (g_settings.volume < 0) g_settings.volume = 0;
+    if (g_settings.rumble_strength < 25 || g_settings.rumble_strength > 100) g_settings.rumble_strength = 100;
     if (g_settings.volume > 2) g_settings.volume = 2;
     LOG("[settings] loaded %s\n", SETTINGS_FILE);
 }
@@ -236,6 +241,7 @@ void settings_save(void) {
     fprintf(f, "resolution_v2 = 1\n");
     fprintf(f, "inv_keys = %d\n", g_settings.inv_keys);
     fprintf(f, "dpad_move = %d\n", g_settings.dpad_move);
+    fprintf(f, "rumble = %d\nrumble_strength = %d\n", g_settings.rumble, g_settings.rumble_strength);
     static const char *const mcams[] = {"off", "hold", "always"};
     fprintf(f, "mouse_camera = %s\nmouse_sensitivity = %.2f\nmouse_invert = %d\n", mcams[g_settings.mouse_cam % 3],
             g_settings.mouse_sens, g_settings.mouse_invert);

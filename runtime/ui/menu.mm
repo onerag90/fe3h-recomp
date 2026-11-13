@@ -646,7 +646,8 @@ static void tab_game(void) {
 static void tab_about(void) {
     // (option rows fill the height they're given: the mouse rows get just theirs, the key list follows below)
     float fs = ImGui::GetFontSize(), sc = fs / 34;
-    ImGui::BeginChild("##mousebox", ImVec2(0, fs * 10.6f + 44 * sc), ImGuiChildFlags_None,
+    float rows = g_settings.rumble ? 2 : 1;  // (Rumble, and Intensity while it's on)
+    ImGui::BeginChild("##mousebox", ImVec2(0, fs * (10.6f + 2.05f * rows) + 44 * sc), ImGuiChildFlags_None,
                       ImGuiWindowFlags_NavFlattened | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     opt_begin("##mouse", sc);
     opt_section("Mouse");
@@ -663,6 +664,14 @@ static void tab_about(void) {
                "does while L or R is held, so the game's soft reset (L + R + Start + Back) works either way. Off: only "
                "F1, Esc or the controller's Home / Xbox / PlayStation button open the menu (on a Steam Deck, keep this "
                "on, or use a keyboard key: its Steam button belongs to Steam).");
+    opt_toggle("Rumble", &g_settings.rumble, true, "The controller vibrates when the game makes it rumble.");
+    if (g_settings.rumble) {
+        static const char *const pct[] = {"25%", "50%", "75%", "100%"};
+        int i = g_settings.rumble_strength / 25 - 1;
+        if (i < 0 || i > 3) i = 3;
+        if (opt_choice("Rumble intensity", &i, pct, 4, 3, "How strongly the controller vibrates."))
+            g_settings.rumble_strength = (i + 1) * 25;
+    }
     opt_end();
     ImGui::EndChild();
     header("Bindings");  // (not "Controls": the tab)
