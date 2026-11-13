@@ -265,9 +265,11 @@ dist:
 	PATH="$(CURDIR)/build/deps-win/bin:$$PATH" ldd $(WIN_B)/fe3hrecomp.exe | awk '(/ucrt64/ || /deps-win/) && !/vulkan-1/ {print $$3}' | sort -u | \
 	    xargs -I{} cp -u {} "$(DIST)/"
 	! ls "$(DIST)" | grep -iE 'x264|x265|xvid|postproc'  # (no GPL codec libraries in the release)
+	cd "$(DIST)" && { find . -type f ! -name files.txt | sed 's|^\./||' | LC_ALL=C sort; echo files.txt; } > files.txt  # (what an update replaces: runtime/updater.c)
 	cd build/dist && if command -v zip >/dev/null; then zip -qr "FE3H-Recomp-$(VERSION)-windows.zip" "FE3H Recomp"; \
 	    else /c/Windows/System32/tar.exe -a -cf "FE3H-Recomp-$(VERSION)-windows.zip" "FE3H Recomp"; fi
-	@echo "build/dist/FE3H-Recomp-$(VERSION)-windows.zip"
+	cd build/dist && sha256sum "FE3H-Recomp-$(VERSION)-windows.zip" > "FE3H-Recomp-$(VERSION)-windows.zip.sha256"  # (attach it too)
+	@echo "build/dist/FE3H-Recomp-$(VERSION)-windows.zip (+ .sha256)"
 
 # Seed generator as a standalone helper, so players need no Python: build/helper/rando-gen/ (rando-gen[.exe] +
 # _internal/), frozen by PyInstaller from tools/rando/rando_gen.spec in its own venv (build/rando-venv). Ship the
