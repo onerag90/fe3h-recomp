@@ -17,6 +17,6 @@ Screenshots and short clips of the game in bug reports are fine.
 
 ## Reporting a problem
 
-Open an issue at https://git.onerag90.de/onerag90/fe3h-recomp/issues. The bug report template is filled in for you: it
+Open an issue at https://git.onerag90.de/recomps/fe3h-recomp/issues. The bug report template is filled in for you: it
 asks for your hardware, what happened, and `fe3hrecomp.log` from the program's folder (the session that just ended;
 attach it before playing again). For a question, pick the "Question" template instead.
