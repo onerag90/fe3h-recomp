@@ -214,7 +214,7 @@ Nothing owned by Nintendo is ever committed: no game files, no extracted or gene
 - **[LAS Recomp](https://github.com/peiikai/LASRecomp)** by Peiikai and its contributors: the recompiler, runtime,
   renderer and almost everything else here (MIT). Its README lists its full credits and third-party components.
 - **[Ryujinx](https://ryujinx.app)** (MIT): the audio renderer's reverb, I3DL2 reverb and auxiliary send / return
-  are ports of its implementation.
+  are ports of its implementation (`third_party/ryujinx/LICENSE.txt`).
 - **[EB Garamond](https://github.com/georgd/EB-Garamond)** by Georg Duffner: the start screen's title (SIL Open Font License
   1.1, `third_party/fonts/EBGaramond/OFL.txt`).
 - **[AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR)** (MIT) and

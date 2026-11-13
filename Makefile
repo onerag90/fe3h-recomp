@@ -260,6 +260,8 @@ dist:
 	cp third_party/fonts/EBGaramond/EBGaramond12-Regular.ttf "$(DIST)/"  # (menu and start screen font, OFL)
 	cp third_party/fonts/EBGaramond/OFL.txt "$(DIST)/EBGaramond-OFL.txt"
 	cp README.md CHANGELOG.md LICENSE "$(DIST)/"  # (licenses and source links of the bundled components: README "License")
+	tools/third_party_notices.sh "$(DIST)/THIRD-PARTY-NOTICES.txt"  # (MIT code built in: Ryujinx, FSR 1, SMAA, Dear ImGui)
+	cp build/deps-win/src/ffmpeg/COPYING.LGPLv2.1 "$(DIST)/FFmpeg-LGPL-2.1.txt"  # (the FFmpeg DLLs' licence)
 	PATH="$(CURDIR)/build/deps-win/bin:$$PATH" ldd $(WIN_B)/fe3hrecomp.exe | awk '(/ucrt64/ || /deps-win/) && !/vulkan-1/ {print $$3}' | sort -u | \
 	    xargs -I{} cp -u {} "$(DIST)/"
 	! ls "$(DIST)" | grep -iE 'x264|x265|xvid|postproc'  # (no GPL codec libraries in the release)
