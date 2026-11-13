@@ -2168,9 +2168,13 @@ static void warm_start(void) {
     WarmRec r;
     warm_pipes = calloc(WARM_PIPES, sizeof *warm_pipes);
     WarmRec *live = malloc(WARM_PIPES * sizeof *live);  // (records whose translations are still cached)
-    int nlive = 0, ndead = 0;
+    int nlive = 0, ndead = 0, nstale = 0;
     pthread_mutex_lock(&warm_lock);
     while (fread(&r, sizeof r, 1, f) == 1 && nwarm_pipes < WARM_PIPES) {
+        // (records from before 0.2.1 can carry an earlier pass's color formats past ncolor: cleared, the copies
+        // of one pipeline become one record and the file is rewritten without them)
+        for (uint32_t i = r.k.ncolor; i < 8; i++)
+            if (r.k.color[i]) { r.k.color[i] = VK_FORMAT_UNDEFINED; nstale++; }
         // (a translator update retires every cached translation: their records go too, rewritten below)
         bool have = warm_prog_slot(r.xh[0], r.xh[1], false) != NULL;
         if (!have) {
@@ -2200,13 +2204,15 @@ static void warm_start(void) {
         warm_insert(pp);
     }
     fclose(f);
-    if (ndead) {  // (the file without them)
+    bool capped = nwarm_pipes >= WARM_PIPES;  // (records past the cap weren't read: a rewrite would lose them)
+    if ((ndead || nstale) && !capped) {  // (the file without them)
         FILE *o = fopen("cache/warm.bin.tmp", "wb");
         bool ok = o && fwrite(hdr, sizeof hdr, 1, o) == 1 && (int)fwrite(live, sizeof *live, nlive, o) == nlive;
         if (o && fclose(o)) ok = false;
         if (ok) { remove("cache/warm.bin"); ok = !rename("cache/warm.bin.tmp", "cache/warm.bin"); }
         if (!ok) remove("cache/warm.bin.tmp");
-        LOG("[shader] prewarm: %d records dropped (their translations are from an older translator)\n", ndead);
+        if (ndead) LOG("[shader] prewarm: %d records dropped (their translations are from an older translator)\n", ndead);
+        if (nstale) LOG("[shader] prewarm: %d stale color formats cleared from older records\n", nstale);
     }
     pthread_mutex_unlock(&warm_lock);
     free(live);
@@ -3914,7 +3920,9 @@ static void draw_(CmdRec *r, bool indexed) {
     memset(&k, 0, sizeof k);
     k.prog = pr;
     k.ncolor = pass_ncolor;
-    memcpy(k.color, pass_color, sizeof k.color);
+    // (only the pass's own slots: begin_pass leaves the ones past them as an earlier pass with more targets set them,
+    // so a depth-only pass's pipelines were keyed with that pass's color formats - built again under each)
+    for (uint32_t i = 0; i < pass_ncolor && i < 8; i++) k.color[i] = pass_color[i];
     k.depth = pass_depth;
     k.stencil = pass_stencil;
     k.samples = pass_samples;
