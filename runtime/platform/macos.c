@@ -93,6 +93,12 @@ const char *plat_symbol(uint64_t pc, uint64_t *offset) {
 }
 
 void plat_fatal_notice(void) {}  // (the log / terminal shows it)
+bool plat_module_name(uint64_t pc, char *out, size_t n) {
+    Dl_info di = {0};
+    if (!dladdr((void *)(uintptr_t)pc, &di) || !di.dli_fname) return false;
+    snprintf(out, n, "%s", di.dli_fname);
+    return true;
+}
 void plat_notice(const char *text) { (void)text; }  // (the log)
 
 void plat_print_backtrace(void) {

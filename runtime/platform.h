@@ -73,6 +73,7 @@ bool plat_replace_file(const char *from, const char *to);  // rename over an exi
 // Name of the host function containing pc (guest functions are f_<addr>), NULL if unknown.
 const char *plat_symbol(uint64_t pc, uint64_t *offset);
 void plat_print_backtrace(void);
+bool plat_module_name(uint64_t pc, char *out, size_t n);  // the file of the module (exe / library / driver) holding pc
 // Memory for the log (Windows): this process's commit size and its peak, the whole system's commit and its limit
 // (what runs out at 0xC000012D), in bytes. false where not available (macOS, Linux).
 bool plat_memory(uint64_t *commit, uint64_t *peak, uint64_t *sys_commit, uint64_t *sys_limit);

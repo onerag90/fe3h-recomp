@@ -12,6 +12,8 @@
 #include "../paths.h"
 #include "../platform.h"
 
+void rt_crash_explain(char *out, size_t n, const char *log_path);  // runtime/crash_explain.c
+
 // ---- guest address space
 // The window is reserved up front and committed per region (plat_commit from the loader / kernel). Anything
 // the guest touches outside a committed region is committed on its first access by the exception handler
@@ -249,40 +251,22 @@ static void require_cpu(void) {
     ExitProcess(1);
 }
 
-// Fatal error (rt_fatal_trace): the last FATAL / exception line of the log in a message box, when there is no console.
+// Fatal error (rt_fatal_trace): what happened in plain words (runtime/crash_explain.c) in a message box, when there is
+// no console; the technical lines stay in the log. (Until 0.2.4: the last FATAL / exception line itself.)
 void plat_fatal_notice(void) {
+    char text[1600];
+    rt_crash_explain(text, sizeof text, g_log_path);
     if (!g_log_path[0]) return;
     fflush(stderr);
-    char text[1024] = RT_APP_NAME " stopped because of an error.";
-    FILE *f = fopen(g_log_path, "rb");
-    if (f) {
-        static char tail[16384];
-        fseek(f, 0, SEEK_END);
-        long sz = ftell(f), from = sz > (long)sizeof tail - 1 ? sz - (long)sizeof tail + 1 : 0;
-        fseek(f, from, SEEK_SET);
-        size_t got = fread(tail, 1, sizeof tail - 1, f);
-        tail[got] = 0;
-        fclose(f);
-        char *line = NULL;
-        for (char *p = tail; (p = strstr(p, "FATAL: ")) != NULL; p++) line = p;
-        if (!line) for (char *p = tail; (p = strstr(p, "*** ")) != NULL; p++) line = p;
-        if (line) {
-            char *end = strchr(line, '\n');
-            if (end) *end = 0;
-            snprintf(text, sizeof text, RT_APP_NAME " stopped because of an error:\n\n%.600s", line);
-            // (the driver hint only when no Vulkan 1.3 GPU or device could be had: any FATAL naming a vk call used to
-            // get it - an Intel Arc owner with a current driver was told to install one)
-            size_t l = strlen(text);
-            if (strstr(line, "vkCreateInstance") || strstr(line, "no Vulkan 1.3 device") || strstr(line, "vkCreateDevice"))
-                snprintf(text + l, sizeof text - l, "\n\n" RT_APP_NAME " needs a graphics driver with Vulkan 1.3: install the "
-                         "latest driver for your GPU (NVIDIA, AMD or Intel).");
-            else snprintf(text + l, sizeof text - l, "\n\nThis is probably a bug in " RT_APP_NAME ". If you report it, please "
-                          "attach the log file below.");
-        }
-    }
-    size_t l = strlen(text);
-    snprintf(text + l, sizeof text - l, "\n\nDetails: %s", g_log_path);
     MessageBoxA(NULL, text, RT_APP_NAME, MB_ICONERROR | MB_OK);
+}
+
+bool plat_module_name(uint64_t pc, char *out, size_t n) {
+    HMODULE m;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCSTR)(uintptr_t)pc, &m))
+        return false;
+    return GetModuleFileNameA(m, out, (DWORD)n) > 0;
 }
 
 static DWORD WINAPI notice_thread(LPVOID text) {
