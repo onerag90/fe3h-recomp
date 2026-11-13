@@ -96,11 +96,17 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Open from 0.2.3 (below): the Steam Deck with the new UI sizes; NVIDIA without resizable BAR; quick taps confirmed
   by players; Linux write tracking (opt-in).
 - **Settings window spacing** (1440p screenshots, 2026-11-13, 0.2.3): implemented in 0026 (page panel margin
-  16 x 12 scaled, panel into half the bottom padding, Controls headings as opt_section). Not seen yet.
+  16 x 12 scaled, panel into half the bottom padding, Controls headings as opt_section). Seen at 1440p on the
+  RX 9070: "much better".
   - Was: rows, section labels and the Game Files buttons flush on the panel's left edge; panel ending ~20 px above
     the window's edge; bindings table up to the scrollbar; Controls (Bindings, Menu) in large gold headings while
     other tabs use small grey capitals.
-- **Batch 3** (session 05, patches 0020-0025; implemented, compile-checked, not validated):
+- **Batch 3** (session 05, patches 0020-0025, 0028-0029; implemented and compile-checked):
+  - Validated on the RX 9070 PC (XInput controller, 1440p, 2026-11-13): rumble works; crash dialog with
+    `LARECOMP_TEST_CRASH` (segv, fatal; 0028 shows it with a console too); a 90 s run with a battle, 59.8 fps,
+    commit ~7.2 GB. The dialog came up behind the fullscreen game: 0029 minimizes our fullscreen windows first and
+    makes the box topmost (not seen yet).
+  - Not validated: several controllers (no second one here), saves failing (rare), movies' memory (no measurement).
   - Movies ac3db2c + 7a6eb6e: extractor packet / decoder buffers freed (movie.c not compiled here: no ffmpeg headers).
   - nfp:user 340031b: minimal amiibo service, "no tag".
   - Saves 366d6a7: a failed open / write / flush / resize / commit drops that save, keeps the committed one, warns once
