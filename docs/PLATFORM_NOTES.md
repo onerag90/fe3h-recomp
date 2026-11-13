@@ -102,8 +102,6 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   - Controls: the bindings table runs up to the scrollbar on the right.
   - Two heading styles: Game Files and Controls use large gold headings with a rule (DLC, Updates, Bindings), the
     other tabs small grey capitals (DISPLAY, SOUND). Pick one.
-  - Mods: the "Use English (UK)" row shows "English (US)" as its value (the current language?), which reads like a
-    contradiction; label or value to reword.
 - Batch 3 of the upstream sweep, if any; d92cc2a (BRX jump-table targets) as a single test for the hung AMD compute
   shaders (translator change: every shader rebuilds once).
 - Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
