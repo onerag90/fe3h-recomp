@@ -1,13 +1,28 @@
 // Runtime-internal declarations.
 #pragma once
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 
 #include "cpu.h"
 #include "platform.h"
 
-#define LOG(...) fprintf(stderr, __VA_ARGS__)
+// One write per line: stderr is unbuffered (crash logs aren't lost), and Windows' C runtime then wrote a formatted
+// line as dozens of separate WriteFile calls (upstream measured ~40 ms for the 2-second stats line: a hitch every 2 s)
+static inline void __attribute__((format(printf, 1, 2))) rt_log(const char *fmt, ...) {
+    char b[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(b, sizeof b, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if ((size_t)n < sizeof b) { fwrite(b, 1, (size_t)n, stderr); return; }
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);  // (longer: as before)
+    va_end(ap);
+}
+#define LOG(...) rt_log(__VA_ARGS__)
 #define FATAL(...) (fprintf(stderr, "FATAL: " __VA_ARGS__), rt_fatal_trace())
 
 // ---- address space layout (guest addresses == host addresses)
