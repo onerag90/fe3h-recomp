@@ -2,6 +2,15 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Fixes
+- **AMD GPUs: memory use climbing in battles, and "The application was unable to start correctly (0xC000012D)" on
+  16 GB PCs.** The very large battle-effect shaders made AMD's driver use more and more memory while it built them (up
+  to ~14 GB extra within minutes of a battle). They're now skipped on every GPU, as on NVIDIA and the Steam Deck; a
+  battle effect can miss a layer. `LARECOMP_VK_BIG_CS=1` builds them anyway. 0.2.1's thread fix was only part of
+  this. Thanks to the player who kept reporting it with logs and screenshots.
+
 ## 0.2.1 (2026-11-13)
 
 ### Updates

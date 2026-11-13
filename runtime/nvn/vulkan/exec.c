@@ -3729,14 +3729,17 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
     // there a 3,971-instruction one took 15.8 s in the driver, and both of a Deck's sessions ended without a word while
     // it was building 9,000 - 18,000-instruction ones. Nor on NVIDIA: on an RTX 3060 laptop (16 GB) the builds ran
     // past 10 s and the game grew to ~8 GB over 20 minutes, until Windows paged and froze on Alt+Tab; skipped, the
-    // same 2.5-hour session stayed under 1 GB. So by default only AMD's own driver builds them (an RX 9070 for hours,
-    // no growth). LARECOMP_VK_BIG_CS=1 / =0 builds / skips them on any GPU.
+    // same 2.5-hour session stayed under 1 GB. AMD's own driver (Windows) too, since 0.2.2: in a battle on an RX 9070
+    // and an RX 9060 XT (driver 26.8.1) three of them were still building after 280 s and commit grew 7 -> 21 GB
+    // (37 GB on the 9060 XT's 16 GB PC); skipped, the same battle stayed at 7.4 GB. (Prewarm builds at startup took
+    // under 0.5 s: probably the driver's cache. Not checked.) So skipped on every GPU by default.
+    // LARECOMP_VK_BIG_CS=1 / =0 builds / skips them.
     static int big = -1;
     if (big < 0) {
         const char *e = getenv("LARECOMP_VK_BIG_CS");
-        big = e && *e ? atoi(e) != 0 : g_vk.props.vendorID == 0x1002 && !g_vk.radv;
+        big = e && *e ? atoi(e) != 0 : 0;
         if (!big) LOG("[compute] very large compute shaders (over 4000 instructions) are skipped%s\n",
-                      e && *e ? " (LARECOMP_VK_BIG_CS=0)" : " on this GPU / driver (LARECOMP_VK_BIG_CS=1 builds them)");
+                      e && *e ? " (LARECOMP_VK_BIG_CS=0)" : " (LARECOMP_VK_BIG_CS=1 builds them)");
     }
     if (cp->si->num_insts > 4000 && !big) {
         static int nlog;

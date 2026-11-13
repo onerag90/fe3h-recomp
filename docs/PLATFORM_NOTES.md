@@ -79,14 +79,18 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 | RADV under Proton | Device name may lack "RADV" ("AMD VANGOGH"). | Detect by driver ID, not name. |
 | NVIDIA (Windows) | Very large compute shaders: memory grew to ~8 GB over 20 min on a 16 GB laptop. | Skipped by default; only AMD's own driver builds them. |
 | NVIDIA | Battle-map units / ground / water in 2x2-pixel blocks right of x = 1024 (guest pixels). The game passes fragment positions through half math (`hx()` → `hpack`/`packHalf2x16`); halves keep no fraction from 1024 up and NVIDIA rounds x + 0.5 to even where AMD truncates. | **Fixed in 0.2.0** (ImJacksLackOfBeetus's `snap_fp16_fragcoord`, translate.c): positions going into half math become floor + 0.25. `LARECOMP_FP16_SNAP` = 2 (default: wherever half math uses the position), 1 (only where every use is half math: left the unit shaders unsnapped and blocky on the RTX 3050 Ti), 0 off; in the translation cache key. Seen fixed: RTX 3050 Ti 1080p 1x; RX 9070 1x / 2x unchanged. 2x on NVIDIA not tested by us (the author tested 2x on an RTX 4090). |
+| AMD proprietary (Windows), 26.8.1 | Very large compute shaders built fresh (not from the driver's cache) never finished in a battle (280+ s); commit grew 7 -> 21 GB (RX 9070), 37 GB (RX 9060 XT, 16 GB: 0xC000012D). | Skipped by default on every GPU since 0.2.2 (`LARECOMP_VK_BIG_CS=1` builds them). Confirmed by `=0`: same battle flat at 7.4 GB (RX 9070, 2026-11-13). |
 | AMD integrated (Windows) | Faults on one import of the whole heap (upstream finding). | Heap chunks there too. |
 | Proton (Wine) write watch | Page write tracking makes submissions very slow. | Tracking turns itself off when submissions are slow. |
 | Windows (winpthreads) | A thread's stack size is passed as its commit size: 256 MiB committed per game thread, 0xC000012D (commit limit) on a 16 GB PC after a while. | **Fixed in 0.2.1**: `_beginthreadex` with `STACK_SIZE_PARAM_IS_A_RESERVATION` (upstream 517a19f). Commit size halved on the RX 9070 PC; reporter (RX 9060 XT, 16 GB) to confirm. |
 
 ## Known open issues
-- On NVIDIA and the Steam Deck, a battle effect can miss a layer (large shaders skipped).
-- Commit size is still large after the 0.2.1 thread-stack fix (about half of before); what's left is not yet
-  broken down (guest heap import 3.2 GB, caches, GPU uploads). Watch for more 16 GB reports.
+- On every GPU (since 0.2.2; before only NVIDIA and the Steam Deck), a battle effect can miss a layer (large compute
+  shaders skipped).
+- Commit after the big-shader skip: ~6.4 GB in the monastery, ~7.4 GB in battle (RX 9070, 2026-11-13; 3.2 GB of it
+  the guest heap import). `[mem]` lines in the log (Windows) every 10 s; `[shader] large shader built in ...` per build.
+- Why the driver hangs on them now (they built in under 0.25 s around 0.1.5) is open. Ruled out: the 0.2.1 edge clamp
+  (`LARECOMP_EDGE_CLAMP=0`: still stuck, still grew). Not tested: fp16 snap (only touches fragment shaders, so unlikely).
 
 ## Next release (0.2.2): plan
 - **Start-screen UI scaling.** At 1440p everything on the start screen is about twice the size it needs (screenshots
