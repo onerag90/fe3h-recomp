@@ -224,6 +224,7 @@ void updater_check(const char *current) {
     pthread_mutex_unlock(&g_lock);
     if (s == UPD_CHECKING || (s >= UPD_DOWNLOADING && s != UPD_FAILED)) return;  // (busy, or an update under way / done)
     set_state(UPD_CHECKING, "");
+    LOG("[update] checking %s (this is %s)\n", base_url() ? base_url() : "git.onerag90.de", g_current);
     pthread_t t;
     if (pthread_create(&t, NULL, check_thread, NULL) == 0) pthread_detach(t);
     else set_state(UPD_CHECK_FAILED, "Couldn't check for updates.");

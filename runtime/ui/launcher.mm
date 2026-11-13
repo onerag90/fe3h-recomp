@@ -1327,15 +1327,16 @@ extern "C" void launcher_mods_tab(float sc) {  // (menu.mm declares it inside ex
 extern "C" void launcher_run(const char *root) {
     g_root = root;
     g_start_screen = 1;
+    ui_window_init();  // (the settings are read in here: runtime/nvn/vulkan/device.c)
     {  // updates (runtime/updater.c): what the last update left, then the check (once per run, if the player agreed)
         static bool once;
         if (!once) {
             once = true;
             updater_startup();
             if (g_settings.update_check == UPDATE_ON) updater_check(FE3H_VERSION);
+            else fprintf(stderr, "[update] no check (%s)\n", g_settings.update_check == UPDATE_OFF ? "turned off" : "not asked yet");
         }
     }
-    ui_window_init();
     SDL_Window *win = ui_window();
     g_launcher_win = win;
 #ifdef __APPLE__
