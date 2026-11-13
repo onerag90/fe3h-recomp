@@ -3299,6 +3299,7 @@ static VkImageView image_view(int stage, const ShaderTexture *st_) {
     return vk_image_view(b, vt, b->storage_fmt, lv, 1, 0, have3d ? 1 : nly, id, VK_IMAGE_ASPECT_COLOR_BIT);
 }
 
+static uint8_t tex_rep[2][64];  // per stage (vertex, fragment), texture slot: its sampler repeats and filters (ecl)
 static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo *out, float sc[2], uint32_t wh[2]) {
     ShaderTexture *st_ = &si->tex[i];
     int slot = ((int)st_->handle_offset - 0x20) / 8;  // 64-bit handles from offset 0x20
@@ -3341,7 +3342,14 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
             nvn_dead_slot_sampled(e, tic);
         }
     }
-    if (h && st.spool && tsc < (uint32_t)st.spool->count) smp = vk_sampler(&((NvnSamplerDesc *)st.spool->entries)[tsc]);
+    bool rep = false;  // (a repeating, linearly filtered sampler: the edge clamp, binding 18 .w)
+    if (h && st.spool && tsc < (uint32_t)st.spool->count) {
+        NvnSamplerDesc *d = &((NvnSamplerDesc *)st.spool->entries)[tsc];
+        smp = vk_sampler(d);
+        for (int k = 0; k < 2; k++) rep |= d->wrap[k] == 1 || d->wrap[k] == 6 || d->wrap[k] > 7;  // (the repeat modes)
+        rep = rep && d->mag_filter == 1;
+    }
+    if (i < 64) tex_rep[stage == 1][i] = rep;
     if (!view) view = vk_dummy_view(st_->type);
     if (!smp) smp = vk_default_sampler(true);
     *out = (VkDescriptorImageInfo){smp, view, VK_IMAGE_LAYOUT_GENERAL};
@@ -3426,6 +3434,17 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
                         fabsf(tex_sc[sg][t][1] - rs[0][1]) < 1e-4f && ((rscf_mask >> t) & 1))
                         rs[1 + t][2] = 1;
             }
+            // .w = 1: the edge clamp (translate.c ecl) for 2D textures with a repeating, filtered sampler while the
+            // target renders above 1x: UI art mapped 1:1 sampled its far edge into a one-pixel line (dialogue boxes at
+            // 2x). LARECOMP_EDGE_CLAMP=0 off. By ImJacksLackOfBeetus.
+            static int eclamp = -1;
+            if (eclamp < 0) {
+                eclamp = !getenv("LARECOMP_EDGE_CLAMP") || atoi(getenv("LARECOMP_EDGE_CLAMP")) != 0;
+                LOG("[vk] UI texture edges above 1x: %s\n", eclamp ? "clamped" : "as the game samples them (LARECOMP_EDGE_CLAMP=0)");
+            }
+            if (stage == 1 && rscale_row0 && eclamp && (rs[0][0] != 1 || rs[0][1] != 1))
+                for (int t = 0; t < si->ntex && t < 64; t++)
+                    if (tex_rep[1][t] && (si->tex[t].type == TEXTYPE_2D || si->tex[t].type == TEXTYPE_2D_ARRAY)) rs[1 + t][3] = 1;
             for (int t = 0; t < si->ntex && t < 32; t++) {  // buffer textures (bfetch): heap byte offset, count | format << 24
                 if (si->tex[t].type != TEXTYPE_1D) continue;
                 NvnTexture *bt = shader_texture_object(stage, &si->tex[t]);

@@ -691,6 +691,14 @@ static void glsl_sample(Ctx *c, char *out, int slot, const char *const *co, cons
     } else if (n == 2) {
         if (off) snprintf(xs, sizeof xs, "(vec2(%s, %s) + vec2(%s) / vec2(tsize%d(%s).xy))", co[0], co[1], off, slot, L);
         else snprintf(xs, sizeof xs, "vec2(%s, %s)", co[0], co[1]);
+        // (2D draws above 1x: the edge clamp, ecl in the prelude; the renderer flags the slot)
+        if (c->stage == STAGE_FRAGMENT && !t->shadow && slot < 64) {
+            char cl[sizeof xs];
+            snprintf(cl, sizeof cl, "ecl(%s, rscale[%d].w, vec2(tsize%d(0).xy), gl_FragCoord.w)", xs, slot + 1, slot);
+            snprintf(xs, sizeof xs, "%s", cl);
+            c->uses_rscale = true;
+            c->uses_frag_coord = true;
+        }
     } else {
         if (off && !cube) snprintf(xs, sizeof xs, "vec3(vec2(%s, %s) + vec2(%s) / vec2(tsize%d(%s).xy), %s)", co[0], co[1], off, slot, L, co[2]);
         else snprintf(xs, sizeof xs, "vec3(%s, %s, %s)", co[0], co[1], co[2]);  // cube lookups take no offset
@@ -2233,6 +2241,13 @@ static const char glsl_prelude[] =
     // under the fragment inside the scaled block, not the block's centre: full-screen passes (deferred lighting) keep
     // the internal resolution. By ImJacksLackOfBeetus.
     "uvec2 rscf(uvec2 c, vec4 s, vec2 f) { return (s.x == 1.0f && s.y == 1.0f) ? c : uvec2(floor((vec2(c) + (s.z == 1.0f ? fract(f) : vec2(0.5f))) * s.xy)); }\n"
+    // ecl (fragment shaders, 2D lookups): a texture flagged by the renderer (on = rscale[slot + 1].w: a repeating,
+    // linearly filtered sampler while the target renders above 1x, exec.c binding 18) keeps coordinates that lie in
+    // 0..1 half a texel inside its edges in 2D draws (w == 1), where 1x samples: at 2x the edge pixel sampled a quarter
+    // texel from the edge, and the repeat blended in the texture's far side (a dark line in dialogue boxes).
+    // Coordinates outside 0..1 (real tiling / scrolling) and 3D draws are left alone. By ImJacksLackOfBeetus.
+    "vec2 ecl(vec2 c, float on, vec2 sz, float w) { if (on == 0.0f || w != 1.0f) return c; vec2 h = 0.5f / sz; "
+    "return mix(c, clamp(c, h, 1.0f - h), bvec2(c.x >= 0.0f && c.x <= 1.0f, c.y >= 0.0f && c.y <= 1.0f)); }\n"
     // half -> float by bits, not unpackHalf2x16: NVIDIA's driver recognises unpacked halves and runs some of the
     // fp32 math after them in native fp16, differently per shader, so a depth pre-pass and its colour pass (EQUAL
     // test) placed wind-animated foliage apart: black slashes / flicker (tools: notes/PLAN.md 2026-10-08)
