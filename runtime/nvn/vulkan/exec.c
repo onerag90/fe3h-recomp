@@ -3275,14 +3275,15 @@ static NvnTexEntry *image_entry(int stage, const ShaderTexture *st_) {
 // GPU's (never re-uploaded from guest memory over them).
 static VkImageView image_view(int stage, const ShaderTexture *st_) {
     NvnTexEntry *e = image_entry(stage, st_);
-    if (!e) return VK_NULL_HANDLE;
-    vk_tex(e->tex, false);  // (its data uploaded first if the CPU wrote it)
-    vk_tex_unscale(e->tex);  // (stores land at the game's texel coordinates)
-    TexBackend *b = vk_tex(e->tex, false);
-    if (!b->storage_fmt || rt_kind(e->tex->format)) {  // (integer formats: the translator stores floats)
+    NvnTexture *tex = e ? tex : NULL;  // (once: another guest thread may empty the slot meanwhile, objects.c)
+    if (!tex) return VK_NULL_HANDLE;
+    vk_tex(tex, false);  // (its data uploaded first if the CPU wrote it)
+    vk_tex_unscale(tex);  // (stores land at the game's texel coordinates)
+    TexBackend *b = vk_tex(tex, false);
+    if (!b->storage_fmt || rt_kind(tex->format)) {  // (integer formats: the translator stores floats)
         static int nlog;
-        if (nlog++ < 10) LOG("[vk] image %p (nvn fmt %#x flags %#x) isn't a storage image: compute store skipped\n", (void *)e->tex,
-                             e->tex->format, e->tex->flags);
+        if (nlog++ < 10) LOG("[vk] image %p (nvn fmt %#x flags %#x) isn't a storage image: compute store skipped\n", (void *)tex,
+                             tex->format, tex->flags);
         return VK_NULL_HANDLE;
     }
     b->gpu_owned = true;
@@ -3309,7 +3310,8 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
     wh[0] = wh[1] = 0;
     if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
         NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
-        if (e->tex) {
+        NvnTexture *tex = tex;  // (once: another guest thread may empty the slot meanwhile, objects.c)
+        if (tex) {
             // Per-frame memo: ~2400 lookups per overworld frame recomputed the view (format / range math, cache
             // probe). The first lookup of a frame still runs vk_view (upload check); a view that may have been
             // destroyed (eviction, image re-created) bumps vk_view_gen. LARECOMP_VK_NO_TEX_MEMO=1 disables.
@@ -3319,22 +3321,24 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
             if (nomemo < 0) nomemo = getenv("LARECOMP_VK_NO_TEX_MEMO") != NULL;
             static struct { NvnTexture *tex; uint64_t vh, frame; uint32_t gen; uint8_t type, has_view; VkImageView view; } memo[1024];
             uint64_t vh = e->has_view ? hash_words(0, &e->view, sizeof e->view) : 0, frame = vk_frame_counter();
-            uint32_t ms = (uint32_t)((((uintptr_t)e->tex >> 4) ^ vh ^ (uint64_t)st_->type * 0x9E3779B97F4A7C15ull) & 1023);
-            if (!nomemo && memo[ms].tex == e->tex && memo[ms].vh == vh && memo[ms].frame == frame && memo[ms].gen == vk_view_gen &&
+            uint32_t ms = (uint32_t)((((uintptr_t)tex >> 4) ^ vh ^ (uint64_t)st_->type * 0x9E3779B97F4A7C15ull) & 1023);
+            if (!nomemo && memo[ms].tex == tex && memo[ms].vh == vh && memo[ms].frame == frame && memo[ms].gen == vk_view_gen &&
                 memo[ms].type == st_->type && memo[ms].has_view == e->has_view) {
                 view = memo[ms].view;
             } else {
-                view = vk_view(naliases ? alias_read(e->tex) : e->tex, &e->view, e->has_view, false, st_->type);
-                memo[ms].tex = e->tex; memo[ms].vh = vh; memo[ms].frame = frame; memo[ms].gen = vk_view_gen;
+                view = vk_view(naliases ? alias_read(tex) : tex, &e->view, e->has_view, false, st_->type);
+                memo[ms].tex = tex; memo[ms].vh = vh; memo[ms].frame = frame; memo[ms].gen = vk_view_gen;
                 memo[ms].type = (uint8_t)st_->type; memo[ms].has_view = e->has_view; memo[ms].view = view;
             }
-            renderer_texture_scale(e->tex, &sc[0], &sc[1]);
-            wh[0] = e->tex->width; wh[1] = e->tex->height;
+            renderer_texture_scale(tex, &sc[0], &sc[1]);
+            wh[0] = tex->width; wh[1] = tex->height;
             for (int k = 0; k < nfeedback; k++)
-                if (e->tex == feedback_tex[k] && (st_->type == TEXTYPE_2D || st_->type == TEXTYPE_2D_ARRAY)) {
+                if (tex == feedback_tex[k] && (st_->type == TEXTYPE_2D || st_->type == TEXTYPE_2D_ARRAY)) {
                     view = feedback_view[k];
                     if (st_->type == TEXTYPE_2D_ARRAY) view = vk_dummy_view(TEXTYPE_2D_ARRAY);  // (2D snapshot as array: rare)
                 }
+        } else if (e->dead_format) {
+            nvn_dead_slot_sampled(e, tic);
         }
     }
     if (h && st.spool && tsc < (uint32_t)st.spool->count) smp = vk_sampler(&((NvnSamplerDesc *)st.spool->entries)[tsc]);

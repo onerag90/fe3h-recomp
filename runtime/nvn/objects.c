@@ -383,9 +383,11 @@ NVN(nvnTextureInitialize) {
     SET_HOST(A(0), t);
     RET(1);
 }
+static void pool_entries_forget(NvnTexture *t);
+static pthread_mutex_t g_pool_refs_lock = PTHREAD_MUTEX_INITIALIZER;  // (pool_refs and the entries' tex)
 NVN(nvnTextureFinalize) {
     NvnTexture *t = HOST(NvnTexture, A(0));
-    if (t) { backend_texture_destroyed(t); free(t); }
+    if (t) { pool_entries_forget(t); backend_texture_destroyed(t); free(t); }
     SET_HOST(A(0), 0);
 }
 NVN(nvnTextureSetDebugLabel) {
@@ -527,7 +529,10 @@ static NvnDescPool *desc_pool_init(uint64_t guest, uint64_t pool, uint64_t off, 
     G(uint64_t, guest, 8) = pool;
     G(uint64_t, guest, 16) = off;
     G(uint32_t, guest, 24) = (uint32_t)count;
-    for (int i = 0; i < 64; i++) if (!reg[i]) { reg[i] = d; break; }
+    int i = 0;
+    while (i < 64 && reg[i]) i++;
+    if (i < 64) reg[i] = d;
+    else d->untracked = true, LOG("[nvn] more than 64 texture / sampler pools: pool %#llx not tracked\n", (unsigned long long)guest);
     return d;
 }
 
@@ -545,9 +550,50 @@ static void register_texture(Cpu *c) {
     int id = (int)A(1);
     if (id < 0 || id >= d->count) return;
     NvnTexEntry *e = &((NvnTexEntry *)d->entries)[id];
+    pthread_mutex_lock(&g_pool_refs_lock);  // (guest threads register and finalize textures concurrently)
+    if (!d->untracked && e->tex && e->tex->pool_refs) e->tex->pool_refs--;  // (untracked: e->tex may be freed)
     e->tex = HOST(NvnTexture, A(2));
+    if (!d->untracked && e->tex) e->tex->pool_refs++;
+    e->dead_format = 0;
+    pthread_mutex_unlock(&g_pool_refs_lock);
     e->has_view = A(3) != 0;
     if (e->has_view) memcpy(&e->view, AP(3), sizeof e->view);
+}
+
+// A finalized texture can stay registered: a game may free textures and leave their pool slots as they are until
+// it registers something else there. The entry kept the freed NvnTexture pointer, so the next texture allocated at
+// that address (maybe another format) got the old entry's view. Those entries are emptied (sampled as nothing, like
+// an unregistered slot). From upstream LAS Recomp 1d50e96.
+static void pool_entries_forget(NvnTexture *t) {
+    pthread_mutex_lock(&g_pool_refs_lock);
+    if (!t->pool_refs) { pthread_mutex_unlock(&g_pool_refs_lock); return; }
+    int n = 0;
+    for (int p = 0; p < 64 && t->pool_refs; p++) {
+        NvnDescPool *d = g_texture_pools[p];
+        if (!d) continue;
+        NvnTexEntry *ents = (NvnTexEntry *)d->entries;
+        for (int i = 0; i < d->count && t->pool_refs; i++)
+            if (ents[i].tex == t) {
+                ents[i].tex = NULL;
+                ents[i].has_view = false;
+                ents[i].dead_format = t->format + 1;
+                t->pool_refs--;
+                n++;
+            }
+    }
+    pthread_mutex_unlock(&g_pool_refs_lock);
+    static int nlog;
+    if (n && nlog++ < 8)
+        LOG("[nvn] texture %ux%u fmt %#x finalized while in %d texture pool slot(s): emptied%s\n", t->width, t->height,
+            t->format, n, nlog == 8 ? " (further ones not logged)" : "");
+}
+void nvn_dead_slot_sampled(const NvnTexEntry *e, uint32_t slot) {
+    static int nlog;
+    if (nlog < 8) {
+        nlog++;
+        LOG("[nvn] draw samples texture pool slot %u, whose texture (fmt %#x) was finalized: nothing bound%s\n", slot,
+            e->dead_format - 1, nlog == 8 ? " (further ones not logged)" : "");
+    }
 }
 NVN(nvnTexturePoolRegisterTexture) { register_texture(c); }
 NVN(nvnTexturePoolRegisterImage) { register_texture(c); }
