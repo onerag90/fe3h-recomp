@@ -102,18 +102,27 @@ static ImFont *g_font_title, *g_font_menu, *g_font_small, *g_font_serif;
 // Windows, popups and the Settings / Game Files pages (the title page's art follows the window's height instead): 1 at
 // 1080 lines, then half the growth (1440p 1.17, 4K 1.5); below 1080 with the window. Until 0.2.2 they grew with the
 // height from 720 lines up and were about twice the size they needed at 1440p. LARECOMP_UI_SCALE=<0.5..3> multiplies it.
-extern "C" float ui_scale(float h) {  // (menu.mm's in-game menu too, which declares it inside extern "C")
+static float ui_user(void) {
     static float user = -1;
     if (user < 0) {
         const char *e = getenv("LARECOMP_UI_SCALE");
         user = e && *e ? (float)atof(e) : 1;
         if (!(user >= 0.5f && user <= 3)) user = 1;
     }
-    float u = h / 1080.0f;
-    return (u > 1 ? 1 + (u - 1) * 0.5f : u) * user;
+    return user;
 }
-// io.FontGlobalScale that makes the small font (body text) 27 px at ui_scale 1
-static float ui_font(float h) { return 27.0f * ui_scale(h) / (g_font_small ? g_font_small->FontSize : 13.0f); }
+static float ui_base(float h) {
+    float u = h / 1080.0f;
+    return u > 1 ? 1 + (u - 1) * 0.5f : u;
+}
+// (menu.mm's in-game menu too, which declares these inside extern "C")
+extern "C" float ui_scale(float h) { return ui_base(h) * ui_user(); }
+// Body text in px: 27 x ui_scale where that is larger, else 0.2.2's size (39 px x h / 1080) up to 29 px. So the
+// Steam Deck (800 lines: 29 px) and small windows keep 0.2.2's text, which was checked on a Deck, until a Deck has seen
+// the new sizes (they'd be 20 px there); 1440p and up (seen at 1440p: 31 px) get the new ones; 1080p 29 px.
+extern "C" float ui_body_px(float h) { return ui_user() * fmaxf(27.0f * ui_base(h), fminf(39.0f * h / 1080.0f, 29.0f)); }
+// io.FontGlobalScale that makes the small font that size
+static float ui_font(float h) { return ui_body_px(h) / (g_font_small ? g_font_small->FontSize : 13.0f); }
 
 // A start-screen popup (the update question and window, the first PLAY's questions): width w at ui_scale 1, centred a
 // little below the middle (clear of the title), text at the body size. popup_end closes it.

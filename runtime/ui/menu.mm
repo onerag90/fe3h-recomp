@@ -40,6 +40,7 @@ extern "C" void cheats_draw(float scale);  // cheats.mm
 extern "C" void difficulty_draw(float scale);  // difficulty.mm
 void controls_bindings_draw(float scale);  // controls_ui.mm
 float ui_scale(float h);  // launcher.mm: the start screen's UI size
+float ui_body_px(float h);  // launcher.mm: its body text size
 #include "../input_bind.h"
 #include "../paths.h"
 #include "../gamebuild.h"
@@ -911,11 +912,11 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     io.DeltaTime = last > 0 && now > last ? (float)(now - last) : 1.0f / 60;
     last = now;
     drain_events(io);
-    // the start screen's size (launcher.mm ui_scale: 1 at 1080 lines, half the growth above), the body text 27 px at
-    // 1 as there (the menu font at its 39 px grew with the height until 0.2.2: 52 px at 1440p)
+    // the start screen's size (launcher.mm ui_scale: 1 at 1080 lines, half the growth above) and body text
+    // (ui_body_px; the menu font at its 39 px grew with the height until 0.2.2: 52 px at 1440p)
     float scale = ui_scale((float)th);
     if (scale < 0.45f) scale = 0.45f;
-    io.FontGlobalScale = 27.0f * scale / (g_menu_font ? g_menu_font->FontSize : 39.0f);
+    io.FontGlobalScale = ui_body_px((float)th) / (g_menu_font ? g_menu_font->FontSize : 39.0f);
 
 #ifdef __APPLE__
     MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
