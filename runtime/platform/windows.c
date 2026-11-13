@@ -179,6 +179,21 @@ void plat_thread_realtime(uint64_t period_ns) {
 // (the start screen re-executing itself for the game) append to the same log.
 static char g_log_path[MAX_PATH];
 
+// The previous runs' logs are kept: fe3hrecomp.log becomes fe3hrecomp.1.log, .1 becomes .2, .2 becomes .3 (a second
+// launch used to overwrite the log a player meant to send). A log another running copy holds open stays as it was.
+static void log_rotate(const char *path) {
+    char from[MAX_PATH], to[MAX_PATH];
+    size_t l = strlen(path);
+    if (l < 4 || l + 3 > sizeof from) return;
+    for (int i = 3; i >= 1; i--) {
+        if (i == 1) snprintf(from, sizeof from, "%s", path);
+        else snprintf(from, sizeof from, "%.*s.%d.log", (int)(l - 4), path, i - 1);
+        snprintf(to, sizeof to, "%.*s.%d.log", (int)(l - 4), path, i);
+        remove(to);
+        rename(from, to);
+    }
+}
+
 static void log_to_file_without_console(void) {
     if (GetStdHandle(STD_ERROR_HANDLE) && GetStdHandle(STD_ERROR_HANDLE) != INVALID_HANDLE_VALUE) return;  // console / pipe
     char exe[MAX_PATH];
@@ -187,7 +202,8 @@ static void log_to_file_without_console(void) {
     char *slash = strrchr(exe, '\\');
     if (slash) slash[1] = 0;
     snprintf(g_log_path, sizeof g_log_path, "%sfe3hrecomp.log", exe);
-    bool append = getenv("LASRECOMP_LOG_APPEND") != NULL;
+    bool append = getenv("LASRECOMP_LOG_APPEND") != NULL;  // (a restarted process: the same session's log)
+    if (!append) log_rotate(g_log_path);
     if (!freopen(g_log_path, append ? "ab" : "wb", stderr)) { g_log_path[0] = 0; return; }
     setvbuf(stderr, NULL, _IONBF, 0);
     _dup2(_fileno(stderr), _fileno(stdout));
