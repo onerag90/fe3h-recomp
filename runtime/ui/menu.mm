@@ -39,6 +39,7 @@ bool warp_tab_draw(float scale);  // warp_tab.mm: true when a warp started
 extern "C" void cheats_draw(float scale);  // cheats.mm
 extern "C" void difficulty_draw(float scale);  // difficulty.mm
 void controls_bindings_draw(float scale);  // controls_ui.mm
+float ui_scale(float h);  // launcher.mm: the start screen's UI size
 #include "../input_bind.h"
 #include "../paths.h"
 #include "../gamebuild.h"
@@ -663,7 +664,7 @@ static void tab_about(void) {
                "on, or use a keyboard key: its Steam button belongs to Steam).");
     opt_end();
     ImGui::EndChild();
-    header("Controls");
+    header("Bindings");  // (not "Controls": the tab)
     controls_bindings_draw(ImGui::GetFontSize() / 34);
     ImGui::Spacing();
     header("Menu");
@@ -910,10 +911,11 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     io.DeltaTime = last > 0 && now > last ? (float)(now - last) : 1.0f / 60;
     last = now;
     drain_events(io);
-    // fonts are built at 34/56 px for a ~1080 px tall output; scale to the window
-    float scale = (float)(th / 1080.0);
+    // the start screen's size (launcher.mm ui_scale: 1 at 1080 lines, half the growth above), the body text 27 px at
+    // 1 as there (the menu font at its 39 px grew with the height until 0.2.2: 52 px at 1440p)
+    float scale = ui_scale((float)th);
     if (scale < 0.45f) scale = 0.45f;
-    io.FontGlobalScale = scale;
+    io.FontGlobalScale = 27.0f * scale / (g_menu_font ? g_menu_font->FontSize : 39.0f);
 
 #ifdef __APPLE__
     MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];

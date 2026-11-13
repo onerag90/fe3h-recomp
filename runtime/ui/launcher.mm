@@ -102,7 +102,7 @@ static ImFont *g_font_title, *g_font_menu, *g_font_small, *g_font_serif;
 // Windows, popups and the Settings / Game Files pages (the title page's art follows the window's height instead): 1 at
 // 1080 lines, then half the growth (1440p 1.17, 4K 1.5); below 1080 with the window. Until 0.2.2 they grew with the
 // height from 720 lines up and were about twice the size they needed at 1440p. LARECOMP_UI_SCALE=<0.5..3> multiplies it.
-static float ui_scale(float h) {
+float ui_scale(float h) {  // (menu.mm's in-game menu too)
     static float user = -1;
     if (user < 0) {
         const char *e = getenv("LARECOMP_UI_SCALE");
@@ -921,7 +921,7 @@ static void prelaunch_tab(float sc) {
         ImGui::Separator();
         ImGui::Spacing();
     };
-    heading("Game files");
+    // (no "Game files" heading first: the tab says it)
     static double gb = -1;
     if (gb < 0) gb = rt_game_files_size(g_root.c_str()) / 1e9;
 #ifdef _WIN32
@@ -1002,16 +1002,17 @@ static void prelaunch_tab(float sc) {
         }
         if (packs.empty()) {
             ImGui::TextUnformatted("No DLC found.");
-        } else {
-            ImGui::Text("%d pack%s installed:", (int)packs.size(), packs.size() == 1 ? "" : "s");
-            for (auto &pk : packs)
-                ImGui::Text("    %s", pk.c_str());
+        } else {  // (one line; the content ids on hover - 0.2.1 listed them, one per line)
+            ImGui::Text("%d pack%s installed.", (int)packs.size(), packs.size() == 1 ? "" : "s");
+            if (ImGui::IsItemHovered()) {
+                std::string ids;
+                for (auto &pk : packs) ids += (ids.empty() ? "" : "\n") + pk;
+                ImGui::SetTooltip("%s", ids.c_str());
+            }
         }
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("The setup copies DLC found in a dlc folder in your game files folder: one folder per pack, "
-                            "named by its content id, holding its extracted romfs (dlc/010055D009F79001/romfs/...). To "
-                            "add DLC later, put it in the dlc folder here (Show in Explorer) the same way. The game sees "
-                            "every pack there as owned.");
+        ImGui::TextDisabled("To add DLC later, put each pack's extracted files in dlc/<content id>/romfs/ here "
+                            "(Show in Explorer).");
         ImGui::PopTextWrapPos();
     }
     ImGui::Spacing();
@@ -1240,8 +1241,7 @@ extern "C" void launcher_mods_tab(float sc) {  // (menu.mm declares it inside ex
     opt_begin("##mods", sc);
     int on = 0;
     for (auto &m : g_mod_list) on += m.place != 0;
-    opt_section("Mods");
-    if (g_mod_list.empty())
+    if (g_mod_list.empty())  // (no "Mods" section title: the tab says it)
         opt_action("No mods yet", "", "Mods change the game's data: translations, overhauls. Each goes in its own folder in "
                    "the mods folder, as for Yuzu / Ryujinx: <mod>/romfs/..., and <mod>/dlc/<content id>/romfs/... for a "
                    "DLC pack's files. Use Add a mod below, or put them there yourself.");
@@ -1849,7 +1849,7 @@ extern "C" void launcher_run(const char *root) {
                     if (files_gb < 0) files_gb = rt_game_files_size(g_root.c_str()) / 1e9;
                     char gb[32];
                     snprintf(gb, sizeof gb, "%.1f GB", files_gb);
-                    opt_section("Game files");
+                    opt_section("Installed");  // (the page is "Game Files")
                     if (!g_confirm_delete) {
                         if (opt_action("Delete game files", gb, "Frees the space " RT_APP_NAME "'s copy of the game files takes. "
                                        "Saves and settings are kept, and your own game files aren't touched: you can "
