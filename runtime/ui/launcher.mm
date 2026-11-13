@@ -102,7 +102,7 @@ static ImFont *g_font_title, *g_font_menu, *g_font_small, *g_font_serif;
 // Windows, popups and the Settings / Game Files pages (the title page's art follows the window's height instead): 1 at
 // 1080 lines, then half the growth (1440p 1.17, 4K 1.5); below 1080 with the window. Until 0.2.2 they grew with the
 // height from 720 lines up and were about twice the size they needed at 1440p. LARECOMP_UI_SCALE=<0.5..3> multiplies it.
-float ui_scale(float h) {  // (menu.mm's in-game menu too)
+extern "C" float ui_scale(float h) {  // (menu.mm's in-game menu too, which declares it inside extern "C")
     static float user = -1;
     if (user < 0) {
         const char *e = getenv("LARECOMP_UI_SCALE");
