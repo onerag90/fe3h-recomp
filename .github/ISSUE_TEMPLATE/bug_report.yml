@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         FE3H Recomp is a spare-time project, shared as-is: reports are read when there's time, and replies aren't
-        guaranteed. Questions ("will it run on my PC?", "how do I...") go in [Discussions](https://github.com/onerag90/fe3h-recomp/discussions) instead.
+        guaranteed. Questions ("will it run on my PC?", "how do I...") go in [a separate issue](https://git.onerag90.de/onerag90/fe3h-recomp/issues/new) instead.
 
         **Never attach or link game files, DLC, extracted or generated code, or game assets.** Requests for the
         game are closed without reply. Screenshots and short clips are fine.
