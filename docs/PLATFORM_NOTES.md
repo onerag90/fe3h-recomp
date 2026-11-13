@@ -95,6 +95,15 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 ## Next release (0.2.4): plan
 - Open from 0.2.3 (below): the Steam Deck with the new UI sizes; NVIDIA without resizable BAR; quick taps confirmed
   by players; Linux write tracking (opt-in).
+- **Settings window spacing** (1440p screenshots, 2026-11-13, 0.2.3):
+  - The content panel has no inner padding on the left: option rows, section labels (DISPLAY, MOUSE) and the Game
+    Files buttons sit flush on the panel's left edge, while the description pane's text is inset. Same at the bottom
+    (the panel ends ~20 px above the window's edge).
+  - Controls: the bindings table runs up to the scrollbar on the right.
+  - Two heading styles: Game Files and Controls use large gold headings with a rule (DLC, Updates, Bindings), the
+    other tabs small grey capitals (DISPLAY, SOUND). Pick one.
+  - Mods: the "Use English (UK)" row shows "English (US)" as its value (the current language?), which reads like a
+    contradiction; label or value to reword.
 - Batch 3 of the upstream sweep, if any; d92cc2a (BRX jump-table targets) as a single test for the hung AMD compute
   shaders (translator change: every shader rebuilds once).
 - Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
