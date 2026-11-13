@@ -60,6 +60,7 @@ typedef struct {
     int chaos_letters;   // CHAOS_LETTERS_*: room-shuffle doorway letters on the dungeon map
     bool aspect_asked;   // the start screen's one-time "authentic 16:9 or unlocked?" question was answered
     bool menu_tip_seen;  // the start screen's one-time "how to open the menu" note was shown (first PLAY ever)
+    bool smooth_portraits; // battle-map unit portraits: the diamond's edge from the game's smooth mask (exec.c draw_)
     int update_check;    // UPDATE_*: check git.onerag90.de for a newer release when the start screen opens
     // cheats (runtime/ui/cheats.mm), applied every frame while a save is loaded
     bool cheat_hearts;   // health kept full

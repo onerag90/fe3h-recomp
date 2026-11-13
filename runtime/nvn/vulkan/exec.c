@@ -3835,6 +3835,22 @@ static void draw(CmdRec *r, bool indexed) {
     PROF_ADD(prof_draw);
 }
 static uint64_t prof_tp_;
+static Pipe *get_pipe(const PipeKey *k) {  // the pipeline for a key (built on a job thread the first time)
+    uint64_t ph = hash_words(0xcbf29ce484222325ull, k, sizeof *k);
+    if (!ph) ph = 1;
+    uint32_t pslot = (uint32_t)(ph ^ (ph >> 29)) & (PIPE_TAB - 1);
+    while (pipe_tab[pslot].key && pipe_tab[pslot].key != ph) pslot = (pslot + 1) & (PIPE_TAB - 1);
+    Pipe *pp = pipe_tab[pslot].pipe;
+    if (!pp) {
+        pp = calloc(1, sizeof *pp);
+        pp->k = *k;
+        pipe_tab[pslot].key = ph;
+        pipe_tab[pslot].pipe = pp;
+        run_job(build_pipeline, pp);
+    }
+    return pp;
+}
+
 static void draw_(CmdRec *r, bool indexed) {
     if (prof) prof_tp_ = SDL_GetTicksNS();
     if (!st.program) SKIP(SK_NO_PROG, "draw mode %llu with no program bound\n", (unsigned long long)r->x[0]);
@@ -3971,17 +3987,35 @@ static void draw_(CmdRec *r, bool indexed) {
     }
     k.topo_class = cls;
     k.poly_fill = st.poly[2] != 1;
-    uint64_t ph = hash_words(0xcbf29ce484222325ull, &k, sizeof k);
-    if (!ph) ph = 1;
-    uint32_t pslot = (uint32_t)(ph ^ (ph >> 29)) & (PIPE_TAB - 1);
-    while (pipe_tab[pslot].key && pipe_tab[pslot].key != ph) pslot = (pslot + 1) & (PIPE_TAB - 1);
-    Pipe *pp = pipe_tab[pslot].pipe;
-    if (!pp) {
-        pp = calloc(1, sizeof *pp);
-        pp->k = k;
-        pipe_tab[pslot].key = ph;
-        pipe_tab[pslot].pipe = pp;
-        run_job(build_pipeline, pp);
+    // Unit portraits on the battle map (Video > Smooth portrait edges, off by default): a mask draw (fs
+    // 4eab2bcec7cea8c4, alpha channel only) stamps the diamond into depth wherever its small, scaled-up texture's alpha
+    // is above zero - a staircase of whole texels - and writes that alpha, smooth, to the target's alpha. The portrait
+    // (fs 1c397eacd818a09a, LEQUAL, no depth write, src-alpha blend) only uses the depth stamp. With the setting on, the
+    // portrait is drawn twice so the smooth alpha decides the edge: pass 1 writes dst.a = src.a * dst.a (alpha only),
+    // pass 2 blends rgb by dst.a. Depth still clips outside the diamond. (ImJacksLackOfBeetus)
+    static bool mask_armed;
+    bool soft = false;
+    {
+        bool is_mask = g_cur_fs_hash == 0x4eab2bcec7cea8c4ull && (st.channel_mask & 0xF) == 0x8;
+        if (g_settings.smooth_portraits && mask_armed && g_cur_fs_hash == 0x1c397eacd818a09aull && k.ncolor == 1 &&
+            (k.blend_on & 1) && k.write_mask[0] == 0xF && st.ds[0] && !st.ds[1] && st.ds[2] == 4 && pass_depth &&
+            k.blend[0][1] == 5 && k.blend[0][2] == 6 && k.blend[0][5] == 1 && k.blend[0][6] == 1)
+            soft = true;  // (stays armed: the next portrait's own mask comes first anyway)
+        else
+            mask_armed = is_mask;
+    }
+    Pipe *pp, *pp2 = NULL;
+    if (soft) {
+        PipeKey k2 = k;
+        k.write_mask[0] = 0x8;  // pass 1: dst.a = src.a * dst.a (alpha: DST_ALPHA, ZERO, ADD)
+        k.blend[0][3] = 7; k.blend[0][4] = 1; k.blend[0][6] = 1;
+        k2.write_mask[0] = 0x7;  // pass 2: rgb = src.rgb * dst.a + dst.rgb * (1 - dst.a)
+        k2.blend[0][1] = 7; k2.blend[0][2] = 8; k2.blend[0][5] = 1;
+        pp = get_pipe(&k);
+        pp2 = get_pipe(&k2);
+        if (!wait_built(&pp2->state, &pp2->waited_ns)) SKIP(SK_PIPE, "state %d\n", atomic_load(&pp2->state));
+    } else {
+        pp = get_pipe(&k);
     }
     if (!wait_built(&pp->state, &pp->waited_ns)) SKIP(SK_PIPE, "state %d\n", atomic_load(&pp->state));
     ss_enabled();
@@ -4325,6 +4359,12 @@ static void draw_(CmdRec *r, bool indexed) {
         if (gp_per_draw > 0 && g_gpuprof_frame) gp_mark(cb, "draw fs %016llx", (unsigned long long)g_cur_fs_hash);
         if (!use_index) vkCmdDraw(cb, count, run_n[ri], first, base_inst + run_at[ri]);
         else vkCmdDrawIndexed(cb, icount, run_n[ri], 0, base_vertex, base_inst + run_at[ri]);
+        if (pp2) {  // (the unit portrait's soft edge, second pass: see the pipeline key above)
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pp2->pipe);
+            if (!use_index) vkCmdDraw(cb, count, run_n[ri], first, base_inst + run_at[ri]);
+            else vkCmdDrawIndexed(cb, icount, run_n[ri], 0, base_vertex, base_inst + run_at[ri]);
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pp->pipe);
+        }
     }
     stat_draws++;
     cum_draws++;

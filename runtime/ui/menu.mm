@@ -525,6 +525,9 @@ static void tab_display(void) {
     opt_choice("Anti-aliasing", &g_settings.antialias, aa, 2, AA_OFF,
                "Smooths jagged edges of the game image before it is scaled to the window. SMAA: finds the edges and "
                "blends only along them, so textures stay sharp. Most useful at a lower internal resolution.");
+    opt_toggle("Smooth portrait edges", &g_settings.smooth_portraits, false,
+               "The diamond-shaped unit portraits on the battle map: a smooth edge instead of the small steps the "
+               "game's own mask leaves along the diagonals (also on the Switch). Off: as the original.");
     static const char *waits[] = {"Off", "Balanced", "Full"};
     opt_choice("Wait for shaders", &g_settings.shader_wait, waits, 3, SHADER_WAIT_BALANCED,
                "What happens when something appears whose shaders aren't ready yet. Shaders seen in earlier sessions "
