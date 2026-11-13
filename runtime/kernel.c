@@ -6,6 +6,9 @@
 
 #include "hle.h"
 #include "kernel.h"
+#ifdef _WIN32
+#include "platform/windows_threads.h"
+#endif
 
 // ------------------------------------------------------------------ results
 #undef R_OK
@@ -221,12 +224,31 @@ static KThread *thread_new(uint64_t entry, uint64_t arg, uint64_t stack_top, int
 }
 
 static void thread_start(KThread *t) {
+#ifdef _WIN32
+    // (256 MiB reserved, not committed: winpthreads passed the stack size as the commit size, so every guest thread
+    // took 256 MiB of the system commit limit - 40 threads, 10 GB - and long sessions on 16 GB PCs ran out:
+    // 0xC000012D. Pages are committed as the stack grows. From upstream LAS Recomp 517a19f.)
+    t->started = true;
+    t->host = guest_thread_create(thread_main, t, 256u << 20);
+    if (!t->host) FATAL("Could not create a game thread (out of memory?).\n");
+#else
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 256ull << 20);  // guest recursion runs on the host stack
     t->started = true;
     pthread_create(&t->host, &attr, thread_main, t);
     pthread_attr_destroy(&attr);
+#endif
+    // (how many are running: a count that only grows would be threads that never end)
+    int running = 0;
+    pthread_mutex_lock(&g_klock);
+    for (KThread *o = g_threads; o; o = o->anext) running += o->started && !o->finished;
+    pthread_mutex_unlock(&g_klock);
+    static int most;
+    if (running > most) {
+        most = running;
+        if (most >= 32 && (most % 8) == 0) LOG("[kernel] %d game threads running\n", most);
+    }
 }
 
 KThread *kernel_create_main_thread(uint64_t entry, uint64_t stack_size, int prio) {
@@ -853,7 +875,14 @@ void kernel_stop_threads(void (*idle)(void)) {
     }
     int n = 0;
     for (KThread *t = g_threads; t; t = t->anext)
-        if (t->started) { pthread_join(t->host, NULL); n++; }
+        if (t->started) {
+#ifdef _WIN32
+            if (!guest_thread_join(t->host)) FATAL("Could not join a game thread.\n");
+#else
+            pthread_join(t->host, NULL);
+#endif
+            n++;
+        }
     LOG("[reboot] %d guest threads stopped in %llums\n", n, (unsigned long long)((plat_now_ns() - t0) / 1000000));
 }
 
