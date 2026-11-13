@@ -236,14 +236,25 @@ bool updater_blocked(void) { return g_blocked; }
 
 bool updater_can_install(void) {
 #ifdef _WIN32
+    // (files.txt alone marks a release folder: rt_dev_mode() is also true there, when it's started from its own
+    // folder - the extracted/ next to it is in the working directory - so it can't be used to tell them apart)
+    static int logged;
+    const char *why = NULL;
     const char *d = rt_exe_dir();
-    if (!d || !*d || rt_dev_mode()) return false;
     char p[1100];
-    path_join(p, sizeof p, d, "files.txt");
-    if (!exists(p) || !plat_exe_path(p, sizeof p)) return false;
-    const char *base = strrchr(p, '\\');
-    if (strrchr(p, '/') > base) base = strrchr(p, '/');
-    return !strcasecmp(base ? base + 1 : p, "fe3hrecomp.exe");  // (a renamed exe: the update would land beside it)
+    if (!d || !*d) why = "the program's folder is unknown";
+    else {
+        path_join(p, sizeof p, d, "files.txt");
+        if (!exists(p)) why = "no files.txt next to the program (not a release folder)";
+        else if (!plat_exe_path(p, sizeof p)) why = "the program's path is unknown";
+        else {
+            const char *base = strrchr(p, '\\');
+            if (strrchr(p, '/') > base) base = strrchr(p, '/');
+            if (strcasecmp(base ? base + 1 : p, "fe3hrecomp.exe")) why = "the program was renamed (not fe3hrecomp.exe)";
+        }
+    }
+    if (why && !logged++) LOG("[update] this copy can't update itself: %s\n", why);
+    return !why;
 #else
     return false;
 #endif
