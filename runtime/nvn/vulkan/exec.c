@@ -3275,7 +3275,7 @@ static NvnTexEntry *image_entry(int stage, const ShaderTexture *st_) {
 // GPU's (never re-uploaded from guest memory over them).
 static VkImageView image_view(int stage, const ShaderTexture *st_) {
     NvnTexEntry *e = image_entry(stage, st_);
-    NvnTexture *tex = e ? tex : NULL;  // (once: another guest thread may empty the slot meanwhile, objects.c)
+    NvnTexture *tex = e ? e->tex : NULL;  // (once: another guest thread may empty the slot meanwhile, objects.c)
     if (!tex) return VK_NULL_HANDLE;
     vk_tex(tex, false);  // (its data uploaded first if the CPU wrote it)
     vk_tex_unscale(tex);  // (stores land at the game's texel coordinates)
@@ -3310,7 +3310,7 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
     wh[0] = wh[1] = 0;
     if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
         NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
-        NvnTexture *tex = tex;  // (once: another guest thread may empty the slot meanwhile, objects.c)
+        NvnTexture *tex = e->tex;  // (once: another guest thread may empty the slot meanwhile, objects.c)
         if (tex) {
             // Per-frame memo: ~2400 lookups per overworld frame recomputed the view (format / range math, cache
             // probe). The first lookup of a frame still runs vk_view (upload check); a view that may have been
