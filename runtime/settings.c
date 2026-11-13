@@ -26,6 +26,7 @@ static const char *settings_file(void) {
     return "fe3hrecomp.ini";
 }
 
+// Upscalers: .ups_quality starts at Quality; .upscaler keeps this OS's default (AMD FSR 1 on Windows).
 Settings g_settings = {
     .aspect = ASPECT_UNLOCKED,
     .fullscreen = false,
@@ -46,6 +47,7 @@ Settings g_settings = {
     .diff_damage = 1.0f,
     .upscaler = UPSCALE_SHARP,  // (MetalFX on macOS, AMD FSR 1 on Windows)
     .sharpness = SHARP_DEFAULT,
+    .ups_quality = UPQ_QUALITY,
 };
 
 // The game's own text languages: its RomFS carries these per region (regionUS/USen|USes|USfr, regionEU/EUen|EUes|...,
@@ -114,6 +116,8 @@ static void fe3h_settings(void) {
     g_settings.rando_seed[0] = 0;
 }
 
+// Upscalers: reads upscaler = bilinear / fsr1 / fsr3 / fsr4 / dlss (fsr3 / fsr4 / dlss on Windows only) and
+// upscaler_quality = native / quality / balanced / performance / ultra_performance.
 void settings_load(void) {
     static bool loaded;
     if (loaded) return;
@@ -150,7 +154,15 @@ void settings_load(void) {
                                   !strcmp(val, "150%") ? RES_S150 : !strcmp(val, "200%") ? RES_S200 :
                                   (n >= 1 && n <= 4) ? n : n > 4 ? 4 : RES_MATCH;  // (5x-8x were removed)
         }
-        else if (!strcmp(key, "upscaler")) g_settings.upscaler = !strcmp(val, "bilinear") ? UPSCALE_BILINEAR : UPSCALE_SHARP;  // (metalfx / fsr1: this OS's)
+        else if (!strcmp(key, "upscaler")) g_settings.upscaler = !strcmp(val, "bilinear") ? UPSCALE_BILINEAR
+#ifdef _WIN32
+                                                                             : !strcmp(val, "fsr3") ? UPSCALE_FSR3 : !strcmp(val, "fsr4") ? UPSCALE_FSR4
+                                                                             : !strcmp(val, "dlss") ? UPSCALE_DLSS
+#endif
+                                                                             : UPSCALE_SHARP;  // (metalfx / fsr1: this OS's)
+        else if (!strcmp(key, "upscaler_quality"))
+            g_settings.ups_quality = !strcmp(val, "native") ? UPQ_NATIVE : !strcmp(val, "balanced") ? UPQ_BALANCED :
+                                     !strcmp(val, "performance") ? UPQ_PERFORMANCE : !strcmp(val, "ultra_performance") ? UPQ_ULTRA : UPQ_QUALITY;
         else if (!strcmp(key, "sharpness"))
             g_settings.sharpness = !strcmp(val, "off") ? SHARP_OFF : !strcmp(val, "low") ? SHARP_LOW : !strcmp(val, "high") ? SHARP_HIGH : SHARP_DEFAULT;
         else if (!strcmp(key, "antialias")) g_settings.antialias = !strcmp(val, "off") ? AA_OFF : AA_SMAA;  // ("fxaa": SMAA now)
@@ -212,6 +224,7 @@ void settings_load(void) {
     LOG("[settings] loaded %s\n", SETTINGS_FILE);
 }
 
+// Upscalers: writes the same two keys.
 void settings_save(void) {
     FILE *f = fopen(SETTINGS_FILE, "w");
     if (!f) { LOG("[settings] cannot write %s\n", SETTINGS_FILE); return; }
@@ -222,7 +235,13 @@ void settings_save(void) {
     fprintf(f, "reverb = %d\n", g_settings.reverb);
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);
     fprintf(f, "show_fps = %d\n", g_settings.show_fps);
-    fprintf(f, "upscaler = %s\n", g_settings.upscaler == UPSCALE_METALFX ? "metalfx" : g_settings.upscaler == UPSCALE_FSR1 ? "fsr1" : "bilinear");
+    fprintf(f, "upscaler = %s\n", g_settings.upscaler == UPSCALE_METALFX ? "metalfx" : g_settings.upscaler == UPSCALE_FSR1 ? "fsr1" :
+               g_settings.upscaler == UPSCALE_FSR3 ? "fsr3" : g_settings.upscaler == UPSCALE_FSR4 ? "fsr4" :
+               g_settings.upscaler == UPSCALE_DLSS ? "dlss" : "bilinear");
+    {
+        static const char *const qn[UPQ_N] = {"native", "quality", "balanced", "performance", "ultra_performance"};
+        fprintf(f, "upscaler_quality = %s\n", qn[g_settings.ups_quality >= 0 && g_settings.ups_quality < UPQ_N ? g_settings.ups_quality : UPQ_QUALITY]);
+    }
     {
         static const char *const sn[] = {"off", "low", "default", "high"};
         fprintf(f, "sharpness = %s\n", sn[g_settings.sharpness >= 0 && g_settings.sharpness <= 3 ? g_settings.sharpness : SHARP_DEFAULT]);

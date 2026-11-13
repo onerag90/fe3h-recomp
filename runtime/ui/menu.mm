@@ -33,6 +33,9 @@ extern "C" {
 void input_reset(void);
 void save_editor_draw(float scale);  // save_editor.mm
 extern "C" int game_in_play(void);  // hle/warp.c
+#ifndef __APPLE__
+extern "C" const char *ups_status(int upscaler);  // nvn/vulkan/upscale.c: why the chosen upscaler is unavailable, or ""
+#endif
 void save_editor_on_open(void);
 void rando_tab_draw(float scale);
 void launcher_mods_tab(float scale);  // launcher.mm: Settings > Mods, on the start screen
@@ -458,6 +461,9 @@ extern "C" void renderer_get_scale(float *sx, float *sy);
 extern "C" int input_pad_family(void);  // runtime/hle/input.c
 extern "C" double output_scale_dynamic_factor(void);
 
+// Upscalers (Windows): the Upscaler row lists AMD FSR 3 / FSR 4 and NVIDIA DLSS next to Bilinear and FSR 1; Upscaler quality
+// sets their render size, and Internal resolution is greyed out while one is chosen; Anti-aliasing is greyed out too (they
+// anti-alias the image themselves); Sharpening's text says how Default treats Native. Help texts follow the chosen upscaler.
 static void tab_display(void) {
     float scale = ImGui::GetFontSize() / 34;
     opt_begin("##video", scale);
@@ -491,7 +497,11 @@ static void tab_display(void) {
                                       "\n\nRendering at "
                                       "%.0f x %.0f.", 1920.0 * sx, 1080.0 * sy);
         if (g_settings.res_mode == RES_DYNAMIC)
-            snprintf(d + n, sizeof d - n, " Dynamic: %.0f%% of the display right now.", output_scale_dynamic_factor() * 100);
+            n += snprintf(d + n, sizeof d - n, " Dynamic: %.0f%% of the display right now.", output_scale_dynamic_factor() * 100);
+        if (UPSCALE_TEMPORAL(g_settings.upscaler)) {  // (FSR 3 / 4, DLSS: "Upscaler quality" sets it)
+            snprintf(d + n, sizeof d - n, "\n\nSet by Upscaler quality while AMD FSR 3 / 4 or NVIDIA DLSS is the upscaler.");
+            opt_disable_next();
+        }
         if (opt_choice("Internal resolution", &ri, res, NRES, RES_DEFAULT_AT, d, false)) g_settings.res_mode = res_mode[ri];
     }
     {   // each OS's own upscaler next to bilinear (UPSCALE_SHARP: MetalFX on macOS, AMD FSR 1 on Windows)
@@ -499,11 +509,6 @@ static void tab_display(void) {
         static const char *ups[] = {"Bilinear", "MetalFX"};
         const char *ud = "How the image is scaled up to the window when it renders at a lower resolution. MetalFX: Apple's "
                          "upscaler, sharper. Bilinear: plain and soft.";
-#else
-        static const char *ups[] = {"Bilinear", "AMD FSR 1"};
-        const char *ud = "How the image is scaled up to the window when it renders at a lower resolution. AMD FSR 1: "
-                         "edge-aware upscaling and sharpening, sharper. Bilinear: plain and soft.";
-#endif
         int ui = g_settings.upscaler == UPSCALE_BILINEAR ? 0 : 1;
         char udm[512];
         if (g_settings.res_mode == RES_MATCH || g_settings.res_mode == RES_S150 || g_settings.res_mode == RES_S200) {
@@ -513,21 +518,70 @@ static void tab_display(void) {
             opt_disable_next();
         }
         if (opt_choice("Upscaler", &ui, ups, 2, 1, ud)) g_settings.upscaler = ui ? UPSCALE_SHARP : UPSCALE_BILINEAR;
+#else
+        // FSR 1 / bilinear: spatial. FSR 3 / FSR 4 / DLSS: temporal (runtime/nvn/vulkan/upscale.c) - they also
+        // anti-alias, so they work at Match display too (native AA, DLSS's DLAA)
+        static const char *ups[] = {"Bilinear", "AMD FSR 1", "AMD FSR 3", "AMD FSR 4", "NVIDIA DLSS"};
+        static const int upv[] = {UPSCALE_BILINEAR, UPSCALE_FSR1, UPSCALE_FSR3, UPSCALE_FSR4, UPSCALE_DLSS};
+        int ui = 1;
+        for (int i = 0; i < 5; i++) if (upv[i] == g_settings.upscaler) ui = i;
+        char udm[1024];
+        int n = snprintf(udm, sizeof udm,
+                         "How the image is scaled up to the window when it renders at a lower resolution. "
+                         "AMD FSR 1: edge-aware upscaling and sharpening. Bilinear: plain and soft. "
+                         "AMD FSR 3, AMD FSR 4 (Radeon RX 9000) and NVIDIA DLSS (GeForce RTX): temporal upscalers, "
+                         "the sharpest and most stable, and anti-aliasing as well - at Match display they smooth edges "
+                         "without scaling.");
+        if (ui < 2 && (g_settings.res_mode == RES_S150 || g_settings.res_mode == RES_S200))
+            n += snprintf(udm + n, sizeof udm - (size_t)n, "\n\nBilinear and FSR 1 aren't used at 150%% or 200%%: the game renders above your display's resolution.");
+        else if (g_settings.res_mode == RES_MATCH && ui < 2)
+            n += snprintf(udm + n, sizeof udm - (size_t)n, "\n\nBilinear and FSR 1 do nothing at Match display.");
+        const char *why = ups_status(g_settings.upscaler);
+        if (why && *why) snprintf(udm + n, sizeof udm - (size_t)n, "\n\n%s", why);
+        if (opt_choice("Upscaler", &ui, ups, 5, 1, udm)) g_settings.upscaler = upv[ui];
+        // FSR 3 / 4, DLSS: the render size, as games offer it (in place of Internal resolution). Native is each
+        // vendor's own name for it: DLAA (NVIDIA), Native AA (AMD)
+        const char *qual[UPQ_N] = {ups_native_name(g_settings.upscaler), "Quality", "Balanced", "Performance", "Ultra Performance"};
+        char qd[640];
+        float qsx, qsy;
+        renderer_get_scale(&qsx, &qsy);
+        int qn = snprintf(qd, sizeof qd,
+                          "How large AMD FSR 3 / 4 or NVIDIA DLSS renders the game before scaling it up to your display. "
+                          "%s: your display's own resolution, anti-aliasing only. Quality: 67%% of it. Balanced: 59%%. "
+                          "Performance: 50%%. Ultra Performance: 33%%, for slower GPUs or very high resolutions.",
+                          g_settings.upscaler == UPSCALE_DLSS ? "DLAA" : UPSCALE_TEMPORAL(g_settings.upscaler) ? "Native AA" :
+                                                                                                                "Native (DLAA / Native AA)");
+        if (UPSCALE_TEMPORAL(g_settings.upscaler))
+            snprintf(qd + qn, sizeof qd - (size_t)qn, "\n\nRendering at %.0f x %.0f.", 1920.0 * qsx, 1080.0 * qsy);
+        else {
+            snprintf(qd + qn, sizeof qd - (size_t)qn, "\n\nOnly for AMD FSR 3, AMD FSR 4 and NVIDIA DLSS.");
+            opt_disable_next();
+        }
+        opt_choice("Upscaler quality", &g_settings.ups_quality, qual, UPQ_N, UPQ_QUALITY, qd);
+#endif
     }
 #ifndef __APPLE__
     {
         static const char *sh[] = {"Off", "Low", "Default", "High"};
         opt_choice("Sharpening", &g_settings.sharpness, sh, 4, SHARP_DEFAULT,
-                   "Sharpens the final image (AMD FSR 1's contrast-adaptive sharpening). Default: AMD's own strength "
-                   "after scaling (below and above your display's resolution), none at Match display, where it makes "
-                   "character outlines look jagged. High / Low: that strength everywhere, Match display included. "
-                   "Off: the image as rendered.");
+                   "Sharpens the final image (AMD's contrast-adaptive sharpening, after any upscaler). Default: AMD's "
+                   "own strength when the image is scaled up or down, none when it renders at your display's own "
+                   "resolution (Match display, or Native with FSR 3 / 4 and DLSS), where it makes character outlines "
+                   "look jagged. Low / High: that strength everywhere. Off: the image as rendered.");
     }
 #endif
-    static const char *aa[] = {"Off", "SMAA"};
-    opt_choice("Anti-aliasing", &g_settings.antialias, aa, 2, AA_OFF,
-               "Smooths jagged edges of the game image before it is scaled to the window. SMAA: finds the edges and "
-               "blends only along them, so textures stay sharp. Most useful at a lower internal resolution.");
+    {
+        static const char *aa[] = {"Off", "SMAA"};
+        const char *ad = "Smooths jagged edges of the game image before it is scaled to the window. SMAA: finds the edges "
+                         "and blends only along them, so textures stay sharp. Most useful at a lower internal resolution.";
+        char adm[512];
+        if (UPSCALE_TEMPORAL(g_settings.upscaler)) {  // (their own anti-aliasing replaces it: exec.c post_process)
+            snprintf(adm, sizeof adm, "%s\n\nNot used with AMD FSR 3 / 4 or NVIDIA DLSS: they anti-alias the image themselves.", ad);
+            ad = adm;
+            opt_disable_next();
+        }
+        opt_choice("Anti-aliasing", &g_settings.antialias, aa, 2, AA_OFF, ad);
+    }
     opt_toggle("Smooth portrait edges", &g_settings.smooth_portraits, false,
                "The diamond-shaped unit portraits on the battle map: a smooth edge instead of the small steps the "
                "game's own mask leaves along the diagonals (also on the Switch). Off: as the original.");
@@ -892,6 +946,57 @@ void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, v
     g_font = f0, g_font_big = f1;
 }
 
+// --debug-overlay (main.c): output and render resolutions, the upscaler and its quality, and what it did this frame
+extern "C" bool g_debug_overlay;
+#ifndef __APPLE__
+extern "C" const char *ups_debug_line(void);  // nvn/vulkan/upscale.c
+extern "C" int ups_effective_upscaler(void);  // (same file: the upscaler in use - AMD FSR 1 when the chosen temporal one is unavailable)
+#endif
+static void debug_overlay_draw(ImGuiIO &io, float scale, double tw, double th) {
+    (void)io;
+    ImGui::SetNextWindowPos(ImVec2(16 * scale, 16 * scale), 0, ImVec2(0, 0));
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    ImGui::Begin("##debug_overlay", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                              ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
+                                              ImGuiWindowFlags_NoSavedSettings);
+    float sx, sy;
+    renderer_get_scale(&sx, &sy);
+    int u = g_settings.upscaler, eff = u;  // (eff: what scales the image - differs from u when a temporal upscaler is unavailable)
+#ifndef __APPLE__
+    eff = ups_effective_upscaler();
+#endif
+    auto up_name = [](int x) {
+        return x == UPSCALE_BILINEAR ? "None (bilinear)" : x == UPSCALE_METALFX ? "MetalFX" : x == UPSCALE_FSR1 ? "AMD FSR 1"
+               : x == UPSCALE_FSR3 ? "AMD FSR 3" : x == UPSCALE_FSR4 ? "AMD FSR 4" : x == UPSCALE_DLSS ? "NVIDIA DLSS" : "?";
+    };
+    const char *qual[UPQ_N] = {ups_native_name(u), "Quality", "Balanced", "Performance", "Ultra Performance"};
+    int q = g_settings.ups_quality >= 0 && g_settings.ups_quality < UPQ_N ? g_settings.ups_quality : UPQ_QUALITY;
+    ImGui::SetWindowFontScale(0.6f);
+    const char *why = NULL, *ran = NULL;
+#ifndef __APPLE__
+    if (UPSCALE_TEMPORAL(u)) { why = ups_status(u); ran = ups_debug_line(); }
+#endif
+    float col = ImGui::CalcTextSize("Upscaler").x + ImGui::GetStyle().ItemSpacing.x * 3;  // (the values' column)
+    auto row = [col](const char *k, const char *v) {
+        ImGui::TextDisabled("%s", k);
+        ImGui::SameLine(col);
+        ImGui::TextUnformatted(v);
+    };
+    char b[64];
+    snprintf(b, sizeof b, "%.0f x %.0f", tw, th);
+    row("Target", b);
+    snprintf(b, sizeof b, "%.0f x %.0f", 1920.0 * sx, 1080.0 * sy);
+    row("Render", b);
+    row("Upscaler", eff != u ? "AMD FSR 1 (fallback)" : up_name(u));
+    if (eff != u) row("Chosen", up_name(u));  // (not available: the reason is below)
+    if (UPSCALE_TEMPORAL(u)) row("Quality", qual[q]);  // (it still sets the render size under the fallback)
+    if (ran && *ran) row("Running", ran);
+    if (why && *why) ImGui::TextWrapped("%s", why);
+    ImGui::End();
+}
+
+// Upscalers: --debug-overlay (g_debug_overlay, main.c) keeps this running to draw debug_overlay_draw() even when no other
+// overlay is shown.
 #ifdef __APPLE__
 void menu_render(id<MTLDevice> dev, id<MTLCommandBuffer> cb, id<MTLTexture> target) {
     const double tw = target.width, th = target.height;
@@ -904,7 +1009,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     bool trk = !open && tracker_overlay_wanted();
     bool chaos = !open && chaos_overlay_wanted();
     bool kbd = g_kbd.load() == 1;
-    if (!open && !kbd && !g_settings.show_fps && !inv && !trk && !chaos) {
+    if (!open && !kbd && !g_settings.show_fps && !inv && !trk && !chaos && !g_debug_overlay) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         return;
     }
@@ -958,6 +1063,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::Text("%.0f fps", io.Framerate);
         ImGui::End();
     }
+
+    if (g_debug_overlay) debug_overlay_draw(io, scale, tw, th);
 
     if (trk) tracker_overlay_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont());
     if (chaos) chaos_overlay_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont());

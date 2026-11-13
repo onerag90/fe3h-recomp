@@ -112,6 +112,8 @@ Requirements: Windows 10+ x86-64, a CPU with AVX2 and a GPU with Vulkan 1.3.
    make -j$(nproc)   # every core: after make gen, hundreds of files compile
    ```
 4. **Run:** `./build/fe3hrecomp.exe extracted --play > run.log 2>&1`
+   Add `--debug-overlay` to show a small window in the top-left corner with the output and render resolutions, the
+   upscaler, its quality level, and what it ran on the last frame.
 
 ### DLC
 
@@ -160,6 +162,10 @@ Translation mods replace one English text: the US one (Settings > Game > Languag
   keeps battles much smoother (the battle lighting's cost grows with the pixel count). 150% or 200% renders above
   your display and shrinks the image to it: the smoothest edges, if your GPU has room. **Sharpening** (Default, High,
   Low or Off) sets how crisp the final image is; Default doesn't sharpen at Match display.
+- **Upscaler:** AMD FSR 3, AMD FSR 4 (Radeon RX 9000) and NVIDIA DLSS (GeForce RTX) are temporal upscalers. While
+  one of them is selected, **Upscaler quality** sets the render size instead of Internal resolution. Its Native level
+  is anti-aliasing only: DLAA with DLSS, Native AA with FSR. Anti-aliasing (SMAA) is greyed out, because they
+  anti-alias the image themselves.
 - **Keyboard and mouse:** WASD moves, E / Q confirm / back, F / R are X / Y, Z / C are L / R, 1 / 3 are ZL / ZR,
   Tab / M are Plus / Minus, arrows the d-pad, I / J / K / L the camera. Left click is A, the wheel steps up / down through menus (Shift + wheel, or
   tilting the wheel, steps left / right). Hold the right mouse button to turn

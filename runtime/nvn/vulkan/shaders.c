@@ -228,6 +228,8 @@ VkDescriptorSetLayout vk_set_layout(const VkBindingInfo *b, int n, uint32_t set,
 }
 
 // ================================================================== built-in shaders
+// Upscalers: ups_mv.frag (camera motion vectors + a copy of the depth), ups_mask.frag (where the UI drew after the cut) and
+// ups_comp.frag (the final image over the upscaled scene) are the built-in passes upscale.c runs.
 static const char *builtin_src(const char *name, int *stage) {
     if (!strcmp(name, "present.vert")) {
         *stage = STAGE_VERTEX;
@@ -431,6 +433,56 @@ static const char *builtin_src(const char *name, int *stage) {
                "  vec3 lobeRGB = max(-hitMin, hitMax);\n"
                "  float lobe = max(-(0.25 - 1.0 / 16.0), min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0)) * pc.a.x * nz;\n"
                "  o = vec4((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 1.0);\n"
+               "}\n";
+    }
+    // Temporal upscalers (upscale.c). ups_mv: camera motion vectors from scene depth: r = previous VP * inverse(this
+    // VP) (NDC to the previous frame's clip space), a.x = 1: GL depth (ndc z = 2d - 1), a.zw = 1 / size. Out: mv
+    // (previous uv - this uv) and the depth as R32F (what FSR / DLSS read).
+    if (!strcmp(name, "ups_mv.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D dtex;\n"
+               "layout(push_constant) uniform P { mat4 r; vec4 a; } pc;\n"
+               "layout(location = 0) out vec2 mv;\n"
+               "layout(location = 1) out float dout;\n"
+               "void main() {\n"
+               "  ivec2 ip = ivec2(gl_FragCoord.xy);\n"
+               "  float d = texelFetch(dtex, ip, 0).r;\n"
+               "  vec2 uv = gl_FragCoord.xy * pc.a.zw;\n"
+               "  vec4 ndc = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, pc.a.x > 0.5 ? d * 2.0 - 1.0 : d, 1.0);\n"
+               "  vec4 p = pc.r * ndc;\n"
+               "  vec2 puv = vec2(p.x / p.w * 0.5 + 0.5, 0.5 - p.y / p.w * 0.5);\n"
+               "  mv = p.w > 1e-7 ? puv - uv : vec2(0.0);\n"
+               "  dout = d;\n"
+               "}\n";
+    }
+    // ups_mask: where the UI drew after the scene (the final image vs the snapshot taken at the cut): 1, else 0
+    if (!strcmp(name, "ups_mask.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D cur;\n"
+               "layout(set = 0, binding = 1) uniform sampler2D snap;\n"
+               "layout(location = 0) out float m;\n"
+               "void main() {\n"
+               "  ivec2 ip = ivec2(gl_FragCoord.xy);\n"
+               "  vec3 dlt = abs(texelFetch(cur, ip, 0).rgb - texelFetch(snap, ip, 0).rgb);\n"
+               "  m = max(dlt.r, max(dlt.g, dlt.b)) > 1.5 / 255.0 ? 1.0 : 0.0;\n"
+               "}\n";
+    }
+    // ups_comp: the frame at the window's size: the upscaled scene (t0, that size), with the UI laid over it - the
+    // final render-size image (t1) where the mask (t2) says the UI drew, both sampled bilinearly
+    if (!strcmp(name, "ups_comp.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D scene;\n"
+               "layout(set = 0, binding = 1) uniform sampler2D fin;\n"
+               "layout(set = 0, binding = 2) uniform sampler2D mask;\n"
+               "layout(location = 0) out vec4 o;\n"
+               "void main() {\n"
+               "  vec2 uv = gl_FragCoord.xy / vec2(textureSize(scene, 0));\n"
+               "  vec3 s = texture(scene, uv).rgb;\n"
+               "  float m = clamp(texture(mask, uv).r * 2.0, 0.0, 1.0);\n"
+               "  o = vec4(m > 0.0 ? mix(s, texture(fin, uv).rgb, m) : s, 1.0);\n"
                "}\n";
     }
     if (!strcmp(name, "clear.vert")) {
