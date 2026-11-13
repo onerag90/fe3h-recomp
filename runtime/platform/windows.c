@@ -562,6 +562,10 @@ int plat_proc_wait(PlatProc p, bool block) {
     return code > 255 ? 255 : (int)code;  // (a crash's NTSTATUS, e.g. 0xC0000005, is not "still running" (-1))
 }
 
+bool plat_replace_file(const char *from, const char *to) {  // (CRT rename refuses an existing target)
+    return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0;
+}
+
 bool plat_remove_tree(const char *dir) {
     // SHFileOperation wants a double-NUL-terminated path with backslashes
     static __thread wchar_t w[MAX_PATH + 2];

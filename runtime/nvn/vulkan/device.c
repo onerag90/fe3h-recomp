@@ -2,6 +2,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -176,6 +177,18 @@ void vk_log_memory(const char *why) {
             (unsigned long long)(mp->memoryHeaps[i].size >> 20), (unsigned long long)(b[i].budget >> 20),
             (unsigned long long)(b[i].usage >> 20), (unsigned long long)(b[i].statistics.allocationBytes >> 20),
             b[i].statistics.allocationCount);
+}
+
+// ---- pipeline cache file (cache/vk_pipelines.bin)
+static size_t pcache_saved;  // bytes of the last save (or load)
+void vk_pipeline_cache_save(void);
+static void *pipeline_cache_saver(void *a) {  // every 3 minutes, when it changed
+    (void)a;
+    for (;;) {
+        SDL_Delay(180000);
+        vk_pipeline_cache_save();
+    }
+    return NULL;
 }
 
 static void create_device(void) {
@@ -388,24 +401,40 @@ static void create_device(void) {
     if (vkCreatePipelineCache(g_vk.dev, &pc, NULL, &g_vk.pcache) != VK_SUCCESS) {
         pc.initialDataSize = 0;
         VK_CHECK(vkCreatePipelineCache(g_vk.dev, &pc, NULL, &g_vk.pcache));
+        LOG("[vk] pipeline cache: the saved one wasn't accepted (another driver?): starting a new one\n");
+    } else if (sz) {
+        LOG("[vk] pipeline cache: loaded %zu bytes\n", sz);
     }
     free(data);
+    pcache_saved = pc.initialDataSize;
+    pthread_t t;  // (kept every few minutes while it grows, not only at a clean exit: a crash used to lose a session's)
+    if (!pthread_create(&t, NULL, pipeline_cache_saver, NULL)) pthread_detach(t);
 }
 
+// Saved when it changed (temp file + rename: a crash mid-write leaves the previous one); one save at a time (the
+// saver thread, exit). (Upstream LAS Recomp 5e6e0c3 / 086a205, without their cache tags: ours has its own keys.)
 void vk_pipeline_cache_save(void) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
     size_t sz = 0;
-    if (vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, NULL) != VK_SUCCESS || !sz) return;
-    void *data = malloc(sz);
-    if (vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, data) == VK_SUCCESS) {
-        mkdir("cache", 0755);
-        FILE *f = fopen("cache/vk_pipelines.bin.tmp", "wb");
-        if (f) {
-            bool ok = fwrite(data, 1, sz, f) == sz;
-            fclose(f);
-            if (ok) { remove("cache/vk_pipelines.bin"); rename("cache/vk_pipelines.bin.tmp", "cache/vk_pipelines.bin"); }
+    if (vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, NULL) == VK_SUCCESS && sz && sz != pcache_saved) {
+        void *data = malloc(sz);
+        if (data && vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, data) == VK_SUCCESS) {
+            mkdir("cache", 0755);
+            FILE *f = fopen("cache/vk_pipelines.bin.tmp", "wb");
+            if (f) {
+                bool ok = fwrite(data, 1, sz, f) == sz;
+                ok = fclose(f) == 0 && ok;
+                if (ok) {  // (replaced in one step: no moment without a cache file)
+                    plat_replace_file("cache/vk_pipelines.bin.tmp", "cache/vk_pipelines.bin");
+                    pcache_saved = sz;
+                    LOG("[vk] pipeline cache: saved %zu bytes\n", sz);
+                }
+            }
         }
+        free(data);
     }
-    free(data);
+    pthread_mutex_unlock(&lock);
 }
 
 // ================================================================== swapchain

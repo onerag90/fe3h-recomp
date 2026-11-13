@@ -60,6 +60,7 @@ PlatProc plat_spawn_no_cfg(const char *const argv[], const char *log_path, bool 
 #endif
 void plat_proc_kill(PlatProc p);             // end it and what it started (then it's gone: no wait)
 bool plat_remove_tree(const char *dir);      // rm -rf
+bool plat_replace_file(const char *from, const char *to);  // rename over an existing file in one step (Windows too)
 #ifdef _WIN32
 #define PLAT_EXE_SUFFIX ".exe"
 #define PLAT_VENV_PYTHON "venv/Scripts/python.exe"  // relative to the venv's parent

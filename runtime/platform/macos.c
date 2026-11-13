@@ -167,6 +167,7 @@ static int rm_entry(const char *path, const struct stat *sb, int flag, struct FT
     (void)sb, (void)flag, (void)ftw;
     return remove(path);
 }
+bool plat_replace_file(const char *from, const char *to) { return rename(from, to) == 0; }
 bool plat_remove_tree(const char *dir) { return nftw(dir, rm_entry, 16, FTW_DEPTH | FTW_PHYS) == 0; }
 
 bool plat_memory(uint64_t *commit, uint64_t *peak, uint64_t *sys_commit, uint64_t *sys_limit) {
