@@ -88,8 +88,30 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Commit size is still large after the 0.2.1 thread-stack fix (about half of before); what's left is not yet
   broken down (guest heap import 3.2 GB, caches, GPU uploads). Watch for more 16 GB reports.
 
+## Next release (0.2.2): plan
+- **Start-screen UI scaling.** At 1440p everything on the start screen is about twice the size it needs (screenshots
+  2026-11-13, RX 9070):
+  - Update popup: the buttons don't fit the box ("Update now" flush left, "Later" past the right edge, "What's new"
+    wider than the others). The box sits over the RECOMPILED logo. The "Version 0.2.1" heading repeats the first line.
+  - Settings: few lines fit; Game files > Updates is below the fold.
+  - Controls: the help text is larger than the options beside it.
+  - Section titles repeat the tab names.
+  - Game files > DLC: six raw content IDs, one per line, plus a long paragraph.
+  - Rebinding table: tall rows.
+
+  Guess (not checked): the UI scale follows the window height too steeply, with an extra factor on help text. Start
+  from how launcher.mm / menu.mm compute the scale.
+
+  Plan: 1080p like a desktop app, gentler growth above it; help text at the body size; size popup buttons from the
+  box's width; keep popups off the logo; trim headings and the DLC section. Check the in-game F1 overlay too.
+
+  Before / after screenshots at 1080p, 1440p, 4K and on the Steam Deck.
+- **Batch 2** of the upstream sweep (below). The sweep's commit lists are kept outside the repo (C:\fe3h\upstream-sweep-2026-11-13).
+- Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
+  the temporal upscalers (asked 2026-11-13: full source, SDK versions, how DLSS reaches the driver, licence).
+
 ## Current state (2026-11-13, session 04)
-- **Releasing 0.2.1** (2026-11-13): upstream sweep Batch 1, the updater, the dialogue-box line fix and Smooth
+- **Released 0.2.1** (2026-11-13; the 0.2.0 → 0.2.1 update prompt seen on the RX 9070): upstream sweep Batch 1, the updater, the dialogue-box line fix and Smooth
   portrait edges (both ImJacksLackOfBeetus, rebuilt from his write-ups), the thread-stack commit fix.
   - Batch 1 (from upstream LAS Recomp, by topic): pipeline key colour formats past ncolor (3921201; old warm.bin
     records cleaned on load), texture pool slots emptied when a texture is finalized (1d50e96; FE3H finalizes
