@@ -685,9 +685,15 @@ static void *heavy_worker(void *a) {
         heavy_head = j->next;
         if (!heavy_head) heavy_tail = NULL;
         pthread_mutex_unlock(&jobs_lock);
-        atomic_store(&heavy_since[slot], SDL_GetTicksNS());
+        uint64_t t0 = SDL_GetTicksNS(), c0 = 0, c1 = 0, x;
+        bool mem = plat_memory(&c0, &x, &x, &x);
+        atomic_store(&heavy_since[slot], t0);
         j->fn(j->arg);
         atomic_store(&heavy_since[slot], 0);
+        // (how long the driver took, and the commit size around it: other builds may overlap, so a guide only)
+        if (mem && plat_memory(&c1, &x, &x, &x))
+            LOG("[shader] large shader built in %.1f s, commit %llu -> %llu MB\n", (SDL_GetTicksNS() - t0) / 1e9,
+                (unsigned long long)(c0 >> 20), (unsigned long long)(c1 >> 20));
         free(j);
     }
     return NULL;

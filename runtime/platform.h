@@ -64,6 +64,9 @@ bool plat_remove_tree(const char *dir);      // rm -rf
 // Name of the host function containing pc (guest functions are f_<addr>), NULL if unknown.
 const char *plat_symbol(uint64_t pc, uint64_t *offset);
 void plat_print_backtrace(void);
+// Memory for the log (Windows): this process's commit size and its peak, the whole system's commit and its limit
+// (what runs out at 0xC000012D), in bytes. false where not available (macOS, Linux).
+bool plat_memory(uint64_t *commit, uint64_t *peak, uint64_t *sys_commit, uint64_t *sys_limit);
 void plat_fatal_notice(void);  // a fatal error is about to end the process: tell the user (Windows release: message box)
 void plat_crash_handler_install(void);  // per thread where the OS needs it (alternate signal stack)
 // Called by the crash handler (runtime/dispatch.c): true = fault handled (watchpoint), resume.

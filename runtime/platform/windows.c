@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <shellapi.h>
+#include <psapi.h>
 #include <timeapi.h>
 #include <io.h>
 
@@ -325,6 +326,19 @@ void plat_exec(char *const argv[]) {
 }
 
 // ---- diagnostics
+bool plat_memory(uint64_t *commit, uint64_t *peak, uint64_t *sys_commit, uint64_t *sys_limit) {
+    PROCESS_MEMORY_COUNTERS_EX pm = {.cb = sizeof pm};
+    PERFORMANCE_INFORMATION pi = {.cb = sizeof pi};
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pm, sizeof pm) ||
+        !K32GetPerformanceInfo(&pi, sizeof pi))
+        return false;
+    *commit = pm.PrivateUsage;  // Task Manager's "Commit size"
+    *peak = pm.PeakPagefileUsage;
+    *sys_commit = (uint64_t)pi.CommitTotal * pi.PageSize;
+    *sys_limit = (uint64_t)pi.CommitLimit * pi.PageSize;
+    return true;
+}
+
 // DLL frames are named module+offset; frames in our own executable are left to the caller, which maps
 // them to guest functions (runtime/dispatch.c) - mingw builds carry DWARF, not PDB symbols.
 const char *plat_symbol(uint64_t pc, uint64_t *offset) {

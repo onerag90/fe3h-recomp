@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "../../paths.h"
+#include "../../platform.h"
 #include "../../settings.h"
 #include "../../ui/menu.h"
 #include "vk.h"
@@ -748,9 +749,20 @@ static void backend_present_locked(NvnTexture *t) {
         extern const char *game_level_name(void);
         extern void vk_nan_report(void);
         vk_nan_report();
-        if (last_fps_time > 0)
+        if (last_fps_time > 0) {
             LOG("[vk] t=%.1f frame %llu %.1f fps max %.0fms level %s (%s)\n", now, (unsigned long long)total_frames,
                 frames / (now - last_fps_time), max_gap * 1000.0, game_level_name(), renderer_stats());
+            // (commit size, for out-of-memory reports (0xC000012D): every 10 s, and whenever it grew by 256 MB)
+            uint64_t c, pk, sc, sl;
+            static uint64_t logged_c;
+            static double logged_t;
+            if (plat_memory(&c, &pk, &sc, &sl) && (now - logged_t >= 10.0 || c > logged_c + (256ull << 20))) {
+                LOG("[mem] t=%.1f commit %llu MB (peak %llu MB), system %.1f of %.1f GB\n", now,
+                    (unsigned long long)(c >> 20), (unsigned long long)(pk >> 20), sc / 1073741824.0, sl / 1073741824.0);
+                logged_c = c;
+                logged_t = now;
+            }
+        }
         max_gap = 0;
         frames = 0;
         last_fps_time = now;
