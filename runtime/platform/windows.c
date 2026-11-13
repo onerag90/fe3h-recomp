@@ -251,6 +251,23 @@ static void require_cpu(void) {
     ExitProcess(1);
 }
 
+// Our fullscreen windows step aside for a dialog: a crashed game's window stays topmost with the focus, so the box
+// came up behind it (user 2026-11-13, RX 9070, fullscreen: had to Alt+Tab to it). Async: the window's thread may be
+// stuck, and a message sent to it would never return.
+static BOOL CALLBACK minimize_fullscreen(HWND w, LPARAM lp) {
+    (void)lp;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(w) || IsIconic(w)) return TRUE;
+    RECT r;
+    MONITORINFO mi = {.cbSize = sizeof mi};
+    if (GetWindowRect(w, &r) && GetMonitorInfoA(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi) &&
+        r.left <= mi.rcMonitor.left && r.top <= mi.rcMonitor.top && r.right >= mi.rcMonitor.right &&
+        r.bottom >= mi.rcMonitor.bottom)
+        ShowWindowAsync(w, SW_MINIMIZE);
+    return TRUE;
+}
+
 // Fatal error (rt_fatal_trace): what happened in plain words (runtime/crash_explain.c) in a message box, when there is
 // no console; the technical lines stay in the log. (Until 0.2.4: the last FATAL / exception line itself.)
 void plat_fatal_notice(void) {
@@ -259,7 +276,8 @@ void plat_fatal_notice(void) {
     // (with a console the details are right there; LARECOMP_TEST_CRASH shows the dialog anyway, to check it)
     if (!g_log_path[0] && !getenv("LARECOMP_TEST_CRASH")) return;
     fflush(stderr);
-    MessageBoxA(NULL, text, RT_APP_NAME, MB_ICONERROR | MB_OK);
+    EnumWindows(minimize_fullscreen, 0);
+    MessageBoxA(NULL, text, RT_APP_NAME, MB_ICONERROR | MB_OK | MB_TOPMOST | MB_SETFOREGROUND);
 }
 
 bool plat_module_name(uint64_t pc, char *out, size_t n) {
@@ -271,7 +289,7 @@ bool plat_module_name(uint64_t pc, char *out, size_t n) {
 }
 
 static DWORD WINAPI notice_thread(LPVOID text) {
-    MessageBoxA(NULL, text, RT_APP_NAME, MB_ICONWARNING | MB_OK);
+    MessageBoxA(NULL, text, RT_APP_NAME, MB_ICONWARNING | MB_OK | MB_TOPMOST);  // (the game goes on: no minimizing)
     free(text);
     return 0;
 }
