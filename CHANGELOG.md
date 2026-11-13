@@ -2,12 +2,12 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.2.3 (2026-11-13)
 
 ### Start screen and menu
 - **Sized for desktop resolutions.** Settings, Game Files, the update window and the in-game menu (F1) were about
-  twice the size they needed at 1440p and above. Text is now a comfortable size at 1080p and grows more gently above
-  it. `LARECOMP_UI_SCALE` (e.g. `0.85` or `1.15`) makes it smaller or larger.
+  twice the size they needed at 1440p and above. Text now grows much more gently with the resolution; the Steam Deck
+  and small windows keep their sizes. `LARECOMP_UI_SCALE` (e.g. `0.85` or `1.15`) makes it smaller or larger.
 - **Update window:** its buttons fit the box again, it sits clear of the title, and its heading names the new version.
 - Option descriptions are the same size as the options; headings no longer repeat the tab's name; the DLC section is
   one line (hover it for the content IDs); the button binding table's rows are shorter.

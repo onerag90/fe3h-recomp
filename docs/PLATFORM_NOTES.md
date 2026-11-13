@@ -92,39 +92,29 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Why the driver hangs on them now (they built in under 0.25 s around 0.1.5) is open. Ruled out: the 0.2.1 edge clamp
   (`LARECOMP_EDGE_CLAMP=0`: still stuck, still grew). Not tested: fp16 snap (only touches fragment shaders, so unlikely).
 
-## Next release (0.2.3): plan
-- **Start-screen UI scaling.** At 1440p everything on the start screen is about twice the size it needs (screenshots
-  2026-11-13, RX 9070):
-  - Update popup: the buttons don't fit the box ("Update now" flush left, "Later" past the right edge, "What's new"
-    wider than the others). The box sits over the RECOMPILED logo. The "Version 0.2.1" heading repeats the first line.
-  - Settings: few lines fit; Game files > Updates is below the fold.
-  - Controls: the help text is larger than the options beside it.
-  - Section titles repeat the tab names.
-  - Game files > DLC: six raw content IDs, one per line, plus a long paragraph.
-  - Rebinding table: tall rows.
-
-  Guess (not checked): the UI scale follows the window height too steeply, with an extra factor on help text. Start
-  from how launcher.mm / menu.mm compute the scale.
-
-  Plan: 1080p like a desktop app, gentler growth above it; help text at the body size; size popup buttons from the
-  box's width; keep popups off the logo; trim headings and the DLC section. Check the in-game F1 overlay too.
-
-  Before / after screenshots at 1080p, 1440p, 4K and on the Steam Deck.
-  **Done (session 05, 0004-0006):** ui_scale (launcher.mm; 1 at 1080 lines, half the growth above, body text 27 px,
-  `LARECOMP_UI_SCALE`), shared popup helpers, descriptions at body size, headings / DLC trimmed, bindings rows, F1
-  menu on the same scale. Seen on the RX 9070 at 1440p ("much better"). Steam Deck (800 lines: body ~20 px, was 29)
-  and 4K not checked yet.
-- **Batch 2** of the upstream sweep (below). The sweep's commit lists are kept outside the repo (C:\fe3h\upstream-sweep-2026-11-13).
-  **Ported (session 05), implemented, not yet tested:** fence sequences 37b7ff6, quick taps 88d141a, restart wait
-  968da34 (not for the updater's restart), generator without CFG 2aae01f, upload ring fallback + memory heaps log
-  (ce34064 5024f72 519dfe1 7069cc5 da0bd09 c8501c7), pipeline cache saved every 3 min (5e6e0c3 / 086a205, no tags),
-  Linux zig -target 7d6c9d6, Linux write tracking f502242 (opt-in: `LARECOMP_WRITE_TRACKING=1`). To check on the
-  RX 9070: the ring stays device-local (no "new chunks in system memory" line); "[vk] pipeline cache: saved" after
-  3 min; menus with quick taps. NVIDIA without ReBAR: the RTX 3050 Ti laptop (does it have ReBAR?).
+## Next release (0.2.4): plan
+- Open from 0.2.3 (below): the Steam Deck with the new UI sizes; NVIDIA without resizable BAR; quick taps confirmed
+  by players; Linux write tracking (opt-in).
+- Batch 3 of the upstream sweep, if any; d92cc2a (BRX jump-table targets) as a single test for the hung AMD compute
+  shaders (translator change: every shader rebuilds once).
 - Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
   the temporal upscalers (asked 2026-11-13: full source, SDK versions, how DLSS reaches the driver, licence).
 
 ## Current state (2026-11-13, session 05)
+- **0.2.3 (2026-11-13):** UI scaling (0004-0006, 0016) and upstream Batch 2 (0007-0014).
+  - UI: ui_scale (launcher.mm; layout 1 at 1080 lines, half the growth above, `LARECOMP_UI_SCALE`), body text
+    ui_body_px (27 px x ui_scale where larger, else 0.2.2's 39 px x h/1080 up to 29 px: the Deck, 800 lines, keeps
+    29 px since no Deck tester has seen the new sizes); shared popup helpers; descriptions at body size; headings / DLC
+    trimmed; bindings rows; F1 menu on the same scale. Seen at 1440p on the RX 9070 ("much better"); 4K and the Deck
+    not seen.
+  - Batch 2: fence sequences 37b7ff6, quick taps 88d141a, restart wait 968da34 (not for the updater's restart),
+    generator without CFG 2aae01f, upload ring fallback + memory heaps log (ce34064 5024f72 519dfe1 7069cc5 da0bd09
+    c8501c7; unlike upstream only for heaps under 2 GB, i.e. no resizable BAR), pipeline cache saved every 3 min
+    (5e6e0c3 / 086a205, no tags), Linux zig -target 7d6c9d6, Linux write tracking f502242 (opt-in:
+    `LARECOMP_WRITE_TRACKING=1`). Independent review: no bugs; three small follow-ups folded in.
+  - Validated on the RX 9070 (7-minute run with a battle and a reboot to the start screen): ring stays device-local,
+    heap lines, cache loaded / saved at 3 min, commit 7.3-7.6 GB, 59.8 fps. Not validated: quick taps (no log),
+    restart wait and CFG (rare conditions), NVIDIA without ReBAR, Linux.
 - **0.2.2 (hotfix, 2026-11-13):** large compute shaders skipped on every GPU (AMD's driver hung on them in battle
   and commit grew to 21-37 GB; see the driver table), and `[mem]` / large-build lines in the log. The 0.2.3 plan
   (UI scaling, Batch 2) moved unchanged.
