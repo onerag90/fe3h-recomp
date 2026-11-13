@@ -4020,8 +4020,18 @@ static void draw_(CmdRec *r, bool indexed) {
             (k.blend_on & 1) && k.write_mask[0] == 0xF && st.ds[0] && !st.ds[1] && st.ds[2] == 4 && pass_depth &&
             k.blend[0][1] == 5 && k.blend[0][2] == 6 && k.blend[0][5] == 1 && k.blend[0][6] == 1)
             soft = true;  // (stays armed: the next portrait's own mask comes first anyway)
-        else
+        else {
+            static int nmiss;  // (the portrait right after its mask, but not as expected: what differs, a few times)
+            if (g_settings.smooth_portraits && mask_armed && g_cur_fs_hash == 0x1c397eacd818a09aull && nmiss < 4) {
+                nmiss++;
+                LOG("[portrait] after the mask, not smoothed: ncolor %u blend_on %x wmask %x depth test %u write %u func %u "
+                    "pass depth %d blend %u/%u op %u/%u\n", k.ncolor, k.blend_on, k.write_mask[0], st.ds[0], st.ds[1], st.ds[2],
+                    pass_depth ? 1 : 0, k.blend[0][1], k.blend[0][2], k.blend[0][5], k.blend[0][6]);
+            }
             mask_armed = is_mask;
+        }
+        static int nsoft;
+        if (soft && nsoft++ == 0) LOG("[portrait] smooth edges: the first portrait drawn with its soft mask\n");
     }
     Pipe *pp, *pp2 = NULL;
     if (soft) {
