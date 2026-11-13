@@ -6,6 +6,7 @@
 #import <Metal/Metal.h>
 #endif
 #include <SDL3/SDL.h>
+#include <ctype.h>
 #include <math.h>
 #include <pthread.h>
 #include <atomic>
@@ -402,13 +403,13 @@ static void drain_events(ImGuiIO &io) {
     }
 }
 
-// Section header in the big font.
+// Section header, as the option rows' (option_rows.mm: opt_section): small grey capitals, a little space above.
+// (Was the big gold font: the only tab that used it, next to opt_section's headings. User 2026-11, 1440p screenshots.)
 static void header(const char *t) {
-    ImGui::PushFont(g_font_big);
-    ImGui::TextColored(THEME_GOLD, "%s", t);
-    ImGui::PopFont();
-    ImGui::Separator();
-    ImGui::Spacing();
+    std::string u = t;
+    for (char &ch : u) ch = (char)toupper((unsigned char)ch);
+    ImGui::Dummy(ImVec2(0, 10 * ImGui::GetFontSize() / 34));
+    ImGui::TextColored(THEME_QUIET, "%s", u.c_str());
 }
 
 static void hint(const char *t) {
@@ -835,15 +836,15 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
             if (open) {
                 g_tab = t.id;
                 ImGui::Spacing();
-                ImGui::BeginChild("##page", ImVec2(0, 0), ImGuiChildFlags_None,  // (the rest of the window: no hint line)
+                // The page panel: the rest of the window (no hint line), reaching a little into the window's bottom
+                // padding (ImGui clips a child at half the parent's padding), with its own inner margin so rows, headings
+                // and tables don't touch its edges or the scrollbar. (User 2026-11, 1440p screenshots: rows flush on
+                // the left, the bindings table up to the scrollbar, a wide empty strip under the panel.)
+                float page_h = ImGui::GetContentRegionAvail().y + ImGui::GetCurrentWindow()->WindowPadding.y * 0.45f;
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * scale, 12 * scale));
+                ImGui::BeginChild("##page", ImVec2(0, page_h), ImGuiChildFlags_AlwaysUseWindowPadding,
                                   ImGuiWindowFlags_NavFlattened);
-                // Down from the tab bar, pages that aren't option rows (Prelaunch, Controls, Warp): their first control
-                // (option-row pages: opt_focus_first)
-                if (down_from_tab && (t.id == -1 || t.id == 8 || t.id == 4)) {
-                    opt_focus_first(false);
-                    ImGui::SetKeyboardFocusHere();
-                    ImGui::SetNavCursorVisible(true);
-                }
+                ImGui::PopStyleVar();
                 // Down from the tab bar, pages that aren't option rows (Prelaunch, Controls, Warp): their first control
                 // (option-row pages: opt_focus_first)
                 if (down_from_tab && (t.id == -1 || t.id == 8 || t.id == 4)) {
