@@ -1,0 +1,11 @@
+name: Question
+about: Will it run on my PC, setup help, general questions.
+title: "[Question] "
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What would you like to know? If it's about performance or compatibility, include your CPU, GPU and operating system.
+    validations:
+      required: true
