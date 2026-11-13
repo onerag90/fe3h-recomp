@@ -856,7 +856,8 @@ static ImGuiKey launcher_pad_key(Uint8 b) {
 static void launcher_pad_open_all(void) {
     int n = 0;
     SDL_JoystickID *ids = SDL_GetGamepads(&n);
-    for (int i = 0; ids && i < n; i++) SDL_OpenGamepad(ids[i]);
+    for (int i = 0; ids && i < n; i++)
+        if (!SDL_GetGamepadFromID(ids[i])) SDL_OpenGamepad(ids[i]);  // (once: input.c closes it once on removal)
     SDL_free(ids);
 }
 
@@ -865,7 +866,7 @@ static bool launcher_pad_event(const SDL_Event &e) {
     ImGuiIO &io = ImGui::GetIO();
     switch (e.type) {
     case SDL_EVENT_GAMEPAD_ADDED:
-        SDL_OpenGamepad(e.gdevice.which);
+        if (!SDL_GetGamepadFromID(e.gdevice.which)) SDL_OpenGamepad(e.gdevice.which);
         io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
         return true;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP: {
