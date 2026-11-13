@@ -21,6 +21,8 @@ enum { SHARP_OFF = 0, SHARP_LOW = 1, SHARP_DEFAULT = 2, SHARP_HIGH = 3 };
 enum { SHADER_WAIT_OFF = 0, SHADER_WAIT_BALANCED = 1, SHADER_WAIT_FULL = 2 };
 enum { MOUSE_CAM_OFF = 0, MOUSE_CAM_HOLD = 1, MOUSE_CAM_ALWAYS = 2 };  // mouse_cam (runtime/hle/input.c)
 enum { PROMPTS_AUTO = 0, PROMPTS_NINTENDO = 1, PROMPTS_XBOX = 2, PROMPTS_PLAYSTATION = 3 };
+// The start screen's update check (runtime/updater.c): asked once, then on or off (Settings > Game files)
+enum { UPDATE_ASK = 0, UPDATE_ON = 1, UPDATE_OFF = 2 };
 enum { CHAOS_LETTERS_OFF = 0, CHAOS_LETTERS_EXPLORED = 1, CHAOS_LETTERS_MAP = 2 /* explored, all with the Map */ };
 // System language served to the game (runtime/services/am.c GetDesiredLanguage, services/hid_set.c GetLanguageCode):
 // the game picks its text language from it, as it would from the Switch's own system setting. LANG_AUTO follows the
@@ -58,6 +60,7 @@ typedef struct {
     int chaos_letters;   // CHAOS_LETTERS_*: room-shuffle doorway letters on the dungeon map
     bool aspect_asked;   // the start screen's one-time "authentic 16:9 or unlocked?" question was answered
     bool menu_tip_seen;  // the start screen's one-time "how to open the menu" note was shown (first PLAY ever)
+    int update_check;    // UPDATE_*: check git.onerag90.de for a newer release when the start screen opens
     // cheats (runtime/ui/cheats.mm), applied every frame while a save is loaded
     bool cheat_hearts;   // health kept full
     bool cheat_ammo;     // bombs / arrows / magic powder kept full (for the bags Link owns)

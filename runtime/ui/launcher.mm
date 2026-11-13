@@ -46,6 +46,7 @@ extern "C" {
 #include "romfs_build.h"
 #include "mods.h"
 #include "settings.h"
+#include "updater.h"
 #include "input_bind.h"
 void controls_bindings_draw(float scale);  // ui/controls_ui.mm
 void ui_window_init(void);
@@ -96,77 +97,101 @@ static void save_png(id<MTLTexture> tex, const char *path) {
 // This fork's own release version (the Makefile's release file names, the start screen's corner)
 #define FE3H_VERSION "0.2.0"
 
-// ------------------------------------------------------------------ update check
-// The start screen asks GitHub for the project's releases once per launch (a background curl, which macOS and
-// Windows 10+ ship) and offers the best one if it outranks this build: any v1.0.0+ above every beta, betas by
-// number; other tags (the alpha_* ones) are ignored. Offline / no curl / anything unexpected: nothing is shown.
-#define RELEASES_URL "https://api.github.com/repos/peiikai/LASRecomp/releases?per_page=100"
-#define RELEASE_PAGE "https://github.com/peiikai/LASRecomp/releases/tag/"
+// ------------------------------------------------------------------ updates (runtime/updater.c)
+// Asked once on the start screen (Settings > Game files changes it); when on, the newest release is looked up as the
+// start screen opens, and a newer one offered in the lower right corner: "Update now" downloads, checks and installs
+// it (Windows release folders), then restarts.
+static bool g_update_popup;  // (the corner link was clicked: open the update window)
 
-static long long tag_rank(const std::string &t) {
-    int n, a, b, c;
-    char end;
-    if (sscanf(t.c_str(), "beta_%d%c", &n, &end) == 1 && n > 0) return n;
-    if (sscanf(t.c_str(), "v%d.%d.%d%c", &a, &b, &c, &end) == 3 && a >= 1 && b >= 0 && c >= 0 && b < 4096 && c < 4096)
-        return (1LL << 48) + ((long long)a << 24) + ((long long)b << 12) + c;
-    return -1;
-}
-
-// "Beta 2" / "1.0.0" (with_word: "Version 1.0.0")
-static std::string tag_label(const std::string &t, bool with_word) {
-    int n;
-    char end;
-    if (sscanf(t.c_str(), "beta_%d%c", &n, &end) == 1) return "Beta " + std::to_string(n);
-    std::string v = t.size() > 1 && t[0] == 'v' ? t.substr(1) : t;
-    return with_word ? "Version " + v : v;
-}
-
-static std::string g_update_tag;  // a newer release's tag (g_update_lock)
-static pthread_mutex_t g_update_lock = PTHREAD_MUTEX_INITIALIZER;
-
-static void *update_thread(void *) {
-    std::string body;
-    if (const char *t = getenv("LARECOMP_UPDATE_TAGS")) {  // (test) "beta_2,v1.0.0": these releases, no network
-        for (const char *p = t; *p;) {
-            const char *c = strchr(p, ',');
-            body += "\"tag_name\": \"" + std::string(p, c ? c - p : strlen(p)) + "\"\n";
-            p = c ? c + 1 : p + strlen(p);
+static void update_window(float s, bool ask) {  // ask: the one-time question too (the main page)
+    if (g_update_popup) ImGui::OpenPopup("##update"), g_update_popup = false;
+    static bool test_run = getenv("LARECOMP_LAUNCHER_SHOT") || getenv("LARECOMP_LAUNCHER_AUTOPLAY");  // (no question in tests)
+    if (ask && g_settings.update_check == UPDATE_ASK && !test_run && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
+        ImGui::OpenPopup("##updask");
+    ImVec2 ds = ImGui::GetIO().DisplaySize;
+    auto begin = [&](const char *id) {
+        ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.8f, 820 * s), 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(36 * s, 28 * s));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16 * s);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.03f, 0.04f, 0.05f, 0.94f));
+        bool open = ImGui::BeginPopupModal(id, NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                           ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
+        if (open) ImGui::SetWindowFontScale(1.25f), ImGui::PushTextWrapPos(0);
+        return open;
+    };
+    auto end = [&]() { ImGui::PopTextWrapPos(); ImGui::EndPopup(); };
+    float bw = 300 * s, gap = 20 * s;
+    if (begin("##updask")) {  // the one-time question
+        ImGui::TextUnformatted("Check for updates?");
+        ImGui::Spacing();
+        ImGui::TextUnformatted(RT_APP_NAME " can look for a new version each time it starts, and install it for you.");
+        ImGui::TextDisabled("It asks git.onerag90.de which version is the newest. That request carries your IP address and "
+                            "this version number, as any download does; nothing else is sent. You can change this any time "
+                            "in Settings > Game files.");
+        ImGui::Dummy(ImVec2(0, 14 * s));
+        ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 2 * bw - gap) * 0.5f);
+        ImGui::SetItemDefaultFocus();
+        int pick = -1;
+        if (ImGui::Button("Yes, check for updates", ImVec2(bw, 44 * s))) pick = UPDATE_ON;
+        ImGui::SameLine(0, gap);
+        if (ImGui::Button("No thanks", ImVec2(bw, 44 * s))) pick = UPDATE_OFF;
+        if (pick >= 0) {
+            g_settings.update_check = pick;
+            settings_save();
+            if (pick == UPDATE_ON) updater_check(FE3H_VERSION);
+            ImGui::CloseCurrentPopup();
         }
-    } else {
-#ifdef _WIN32
-        const char *sr = getenv("SystemRoot");
-        std::string curl = std::string(sr ? sr : "C:\\Windows") + "\\System32\\curl.exe";
-#else
-        std::string curl = "/usr/bin/curl";
-#endif
-        std::string out = std::string(rt_data_root()) + "/cache/releases.json";
-        mkdir((std::string(rt_data_root()) + "/cache").c_str(), 0755);
-        const char *av[] = {curl.c_str(), "-fsSL", "--max-time", "15", "-H", "Accept: application/vnd.github+json",
-                            "-A", "LASRecomp/" LARECOMP_VERSION, RELEASES_URL, NULL};
-        PlatProc p = plat_spawn(av, out.c_str(), false);
-        if (!p || plat_proc_wait(p, true) != 0) { remove(out.c_str()); return NULL; }
-        if (FILE *f = fopen(out.c_str(), "rb")) {
-            char buf[8192];
-            size_t n;
-            while ((n = fread(buf, 1, sizeof buf, f)) > 0 && body.size() < (8u << 20)) body.append(buf, n);
-            fclose(f);
+        end();
+    }
+    if (begin("##update")) {  // a newer release: install, release notes, later
+        UpdStatus u;
+        updater_status(&u);
+        bool busy = u.state == UPD_DOWNLOADING || u.state == UPD_VERIFYING || u.state == UPD_INSTALLING || u.state == UPD_READY;
+        ImGui::Text("Version %s", u.version);
+        ImGui::Spacing();
+        if (u.state == UPD_AVAILABLE) {
+            ImGui::Text("A new version of " RT_APP_NAME " is available (this is %s).", FE3H_VERSION);
+            if (updater_can_install())
+                ImGui::TextDisabled("Update now downloads it and replaces the program files, then restarts. Your game files, "
+                                    "mods, saves, settings and cheats stay as they are.");
+            else
+                ImGui::TextDisabled("This copy can't update itself (not a Windows release folder): download it from the "
+                                    "release page.");
+        } else if (u.state == UPD_DOWNLOADING) {
+            ImGui::TextUnformatted("Downloading...");
+            ImGui::ProgressBar(u.progress >= 0 ? u.progress : -1.0f * (float)ImGui::GetTime(), ImVec2(-1, 0));
+        } else if (busy || u.state == UPD_FAILED || u.state == UPD_BROKEN) {
+            ImGui::TextUnformatted(u.msg);
         }
-        remove(out.c_str());
+        bool blocked = updater_blocked();
+        if (blocked && (u.state == UPD_AVAILABLE || u.state == UPD_FAILED))
+            ImGui::TextColored(ImVec4(1, 0.72f, 0.4f, 1), "Wait until the game files are set up, then update.");
+        if (u.state == UPD_READY) {  // (a few frames shown, then the new version starts: once)
+            static int frames;
+            static bool restarted;
+            if (++frames > 2 && !restarted) restarted = true, updater_restart();
+        }
+        ImGui::Dummy(ImVec2(0, 14 * s));
+        if (!busy) {
+            bool can = updater_can_install() && !blocked && (u.state == UPD_AVAILABLE || u.state == UPD_FAILED);
+            int nb = can ? 3 : 2;
+            ImGui::SetCursorPosX((ImGui::GetWindowWidth() - nb * bw - (nb - 1) * gap) * 0.5f);
+            if (can) {
+                ImGui::SetItemDefaultFocus();
+                if (ImGui::Button(u.state == UPD_FAILED ? "Try again" : "Update now", ImVec2(bw, 44 * s))) updater_install();
+                ImGui::SameLine(0, gap);
+            }
+            if (ImGui::Button("What's new", ImVec2(bw, 44 * s))) SDL_OpenURL(updater_release_page());
+            ImGui::SameLine(0, gap);
+            if (ImGui::Button("Later", ImVec2(bw, 44 * s)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
+                ImGui::CloseCurrentPopup();
+        }
+        end();
     }
-    std::string best;
-    long long best_rank = tag_rank(LARECOMP_VERSION);
-    for (size_t at = 0; (at = body.find("\"tag_name\"", at)) != std::string::npos;) {
-        size_t q1 = body.find('"', body.find(':', at) + 1), q2 = q1 == std::string::npos ? q1 : body.find('"', q1 + 1);
-        if (q2 == std::string::npos) break;
-        std::string tag = body.substr(q1 + 1, q2 - q1 - 1);
-        if (tag_rank(tag) > best_rank) best_rank = tag_rank(tag), best = tag;
-        at = q2;
-    }
-    if (!best.empty()) fprintf(stderr, "[launcher] update available: %s (this build %s)\n", best.c_str(), LARECOMP_VERSION);
-    pthread_mutex_lock(&g_update_lock);
-    g_update_tag = best;
-    pthread_mutex_unlock(&g_update_lock);
-    return NULL;
 }
 
 // ------------------------------------------------------------------ game files
@@ -985,6 +1010,40 @@ static void prelaunch_tab(float sc) {
                             "every pack there as owned.");
         ImGui::PopTextWrapPos();
     }
+    ImGui::Spacing();
+    ImGui::Spacing();
+    heading("Updates");
+    {  // runtime/updater.c: the start screen's check, and a check now
+        bool on = g_settings.update_check == UPDATE_ON;
+        if (ImGui::Checkbox("Check for updates when " RT_APP_NAME " starts", &on)) {
+            g_settings.update_check = on ? UPDATE_ON : UPDATE_OFF;
+            settings_save();
+        }
+        UpdStatus u;
+        updater_status(&u);
+        bool checking = u.state == UPD_CHECKING, busy = u.state >= UPD_DOWNLOADING && u.state != UPD_FAILED;
+        if (checking || busy) ImGui::BeginDisabled();
+        if (ImGui::Button("Check now")) updater_check(FE3H_VERSION);
+        if (checking || busy) ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (checking) ImGui::TextUnformatted("Checking...");
+        else if (u.state == UPD_LATEST) ImGui::Text("%s is the newest version.", FE3H_VERSION);
+        else if (u.state == UPD_CHECK_FAILED) ImGui::TextUnformatted(u.msg);
+        else if (u.state >= UPD_AVAILABLE) {
+            ImGui::TextColored(gold, "Version %s is available.", u.version);
+            ImGui::SameLine();
+            if (ImGui::Button(updater_can_install() ? "Update..." : "Release page")) {
+                if (updater_can_install()) g_update_popup = true;  // (update_window, below)
+                else SDL_OpenURL(updater_release_page());
+            }
+        } else ImGui::TextDisabled("This is version %s.", FE3H_VERSION);
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("The check asks git.onerag90.de which version is the newest (the request carries your IP address "
+                            "and this version number). Updating replaces the program files only: game files, mods, saves, "
+                            "settings and cheats stay as they are.");
+        ImGui::PopTextWrapPos();
+        update_window(sc, false);
+    }
     // (no "Game font" section: Three Houses has its own fonts and never asks for the console's shared ones, pl.c)
     if (!kSystemFonts) return;
     ImGui::Spacing();
@@ -1268,7 +1327,14 @@ extern "C" void launcher_mods_tab(float sc) {  // (menu.mm declares it inside ex
 extern "C" void launcher_run(const char *root) {
     g_root = root;
     g_start_screen = 1;
-    // (no update check: it asks LAS Recomp's GitHub releases, and this fork has none)
+    {  // updates (runtime/updater.c): what the last update left, then the check (once per run, if the player agreed)
+        static bool once;
+        if (!once) {
+            once = true;
+            updater_startup();
+            if (g_settings.update_check == UPDATE_ON) updater_check(FE3H_VERSION);
+        }
+    }
     ui_window_init();
     SDL_Window *win = ui_window();
     g_launcher_win = win;
@@ -1397,6 +1463,12 @@ extern "C" void launcher_run(const char *root) {
     }
     while (!play) {
         menu_apply_window_requests(win);  // (the Video tab's Fullscreen)
+        {  // no update while the setup / a game-code build uses the program folder's helpers (lasgen, zig)
+            pthread_mutex_lock(&g_lock);
+            bool b = g_busy;
+            pthread_mutex_unlock(&g_lock);
+            updater_set_blocked(b);
+        }
         // the seed PLAY would start, kept current (Settings > Gameplay greys out what that seed forces)
         snprintf(g_settings.rando_seed, sizeof g_settings.rando_seed, "%s", choice ? choices[choice].c_str() : "");
         if (g_files_deleted) {  // (Settings > Prelaunch deleted them)
@@ -1596,6 +1668,7 @@ extern "C" void launcher_run(const char *root) {
                     else ImGui::OpenPopup("##menutip");
                 }
                 if (menu_tip(s)) play = true;
+                update_window(s, true);  // (the one-time update question; a newer release's window)
                 if (hov && status.empty()) {
                     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft))
                         choice = (choice + (int)choices.size() - 1) % (int)choices.size();
@@ -1909,12 +1982,12 @@ extern "C" void launcher_run(const char *root) {
                 float vs = fs * 1.4f, y = ImGui::GetWindowPos().y + ds.y - 134 * s;
                 ImVec2 vsz = font->CalcTextSizeA(vs, FLT_MAX, 0, ver.c_str());
                 text(ImVec2(right - vsz.x, y), vs, IM_COL32(255, 255, 255, 255), ver.c_str(), false);
-                pthread_mutex_lock(&g_update_lock);
-                std::string upd = g_update_tag;
-                pthread_mutex_unlock(&g_update_lock);
-                if (!upd.empty()) {
+                UpdStatus upd;
+                updater_status(&upd);
+                if (upd.state >= UPD_AVAILABLE) {
                     const char *arrow = font->FindGlyphNoFallback(0x2192) ? " \xe2\x86\x92" : " \xe2\x96\xb8";
-                    std::string pre = "Update available!  ", link = "DOWNLOAD " + tag_label(upd, false) + arrow;
+                    std::string pre = "Update available!  ", link = std::string(updater_can_install() ? "UPDATE TO " : "DOWNLOAD ") +
+                                                                      upd.version + arrow;
                     float wp = font->CalcTextSizeA(fs, FLT_MAX, 0, pre.c_str()).x;
                     ImVec2 lsz = font->CalcTextSizeA(fs, FLT_MAX, 0, link.c_str());
                     ImVec2 lp(right - lsz.x, y + vsz.y + 2 * s);
@@ -1931,7 +2004,7 @@ extern "C" void launcher_run(const char *root) {
                         dl->AddLine(ImVec2(lp.x, lp.y + lsz.y), ImVec2(lp.x + lsz.x, lp.y + lsz.y), col, 1.5f * s);
                         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                     }
-                    if (click) SDL_OpenURL((RELEASE_PAGE + upd).c_str());
+                    if (click) g_update_popup = true;  // (update_window)
                 }
             }
             ImGui::PopFont();
