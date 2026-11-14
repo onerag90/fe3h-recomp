@@ -7,6 +7,7 @@ This answers four things that matter before the temporal upscalers (NVIDIA DLSS,
 3. [How the DLSS path talks to the driver, and what a driver update can do to it](#2-how-the-dlss-path-talks-to-the-driver)
 4. [What happens on failure, the FSR 1 fallback and the crash guard, and what was tested](#3-failure-and-fallback)
 5. [Whether the DLSS SDK licence allows this](#4-licences)
+6. [Requirements, build and run, settings, switches, and the line-endings pitfall](#5-building-running-and-settings)
 
 What is verified against the code or the files on disk is stated as fact. What is not verified is marked **unverified**. The licence section is a reading of the licence texts shipped with the SDKs, not legal advice.
 
@@ -305,3 +306,77 @@ The FidelityFX SDK licence allows installing, copying and distributing the Softw
 - [ ] Written answer from NVIDIA on direct use of the NGX core's exports (or switch to NVIDIA's own library)
 - [ ] The remaining cases of [§3.3](#33-what-was-tested) run on other drivers and on AMD hardware, and the open items of [§3.4](#34-still-to-do-before-shipping) done
 - [ ] FSR 4 tested on a Radeon, or removed from the menu until it is
+
+---
+
+## 5. Building, running and settings
+
+### 5.1 Requirements
+
+| Upscaler | Needs | Tested |
+|---|---|---|
+| NVIDIA DLSS | A GeForce RTX GPU and an NVIDIA driver that provides the NGX core (`_nvngx.dll`); `nvngx_dlss.dll` next to the exe | RTX 4090, driver 621.14 (`_nvngx.dll` 32.0.16.2114) |
+| AMD FSR 3 | A Vulkan 1.3 GPU; `amd_fidelityfx_upscaler_vk.dll` next to the exe | Only on the RTX 4090 above; no AMD GPU |
+| AMD FSR 4 | A Radeon RX 9000 and a FidelityFX DLL with a 4.x provider. The DLL shipped here has none, so this runs FSR 3 ([§1.2](#12-how-fsr-4-is-reached)) | Not tested on any AMD GPU |
+| AMD FSR 1 (the fallback, and an upscaler of its own) | Nothing extra | Yes |
+
+Everything else is the game's own requirement (the README: Windows 10+ x86-64, a CPU with AVX2, a GPU with Vulkan 1.3).
+
+### 5.2 Build and run
+
+1. Fetch the SDK files: [§1.4](#14-getting-the-sdk-files).
+2. Build as the README says (setup script, game files, `make`). `upscale.c` is compiled with `-fms-extensions` (a per-file flag in the Makefile) for the crash guard; nothing else changes.
+3. After a build, `build/` holds `fe3hrecomp.exe` and, next to it, `amd_fidelityfx_upscaler_vk.dll` and `nvngx_dlss.dll`. The Makefile copies them on every build, and `make dist` puts them in the release folder. They must stay next to the exe ([§1.3](#13-dlls-that-must-sit-next-to-the-exe)).
+4. Start the game, open the settings (F1) and choose the upscaler on the Video tab ([§5.3](#53-settings)).
+
+A build of this code from a copy of the source tree, with the SDK files fetched as in §1.4, gave an exe and the two DLLs, and ran DLSS and the fallback cases in [§3.3](#33-what-was-tested). **Not tried:** a build from a fresh clone of the repository itself.
+
+### 5.3 Settings
+
+Video tab (Windows):
+
+| Row | What it does with a temporal upscaler chosen |
+|---|---|
+| Upscaler | Bilinear, AMD FSR 1, AMD FSR 3, AMD FSR 4, NVIDIA DLSS |
+| Upscaler quality | Native (DLAA with DLSS, Native AA with FSR), Quality, Balanced, Performance, Ultra Performance: the render size as a share of the display. Greyed out unless a temporal upscaler is chosen |
+| Internal resolution | Greyed out: Upscaler quality sets the render size instead |
+| Anti-aliasing | Greyed out: the upscalers anti-alias the image themselves |
+| Sharpening | RCAS after the upscaler. Default leaves a Native image alone; Low and High sharpen it too |
+
+The same settings in `fe3hrecomp.ini`:
+
+| Key | Values | Default |
+|---|---|---|
+| `upscaler` | `bilinear`, `fsr1`, `fsr3`, `fsr4`, `dlss` | `fsr1` (Windows) |
+| `upscaler_quality` | `native`, `quality`, `balanced`, `performance`, `ultra_performance` | `quality` |
+
+Render size as a share of the display: Quality 67%, Balanced 59%, Performance 50%, Ultra Performance 33%, Native 100%. At 4K those are 2560×1440, 2259×1271, 1920×1080, 1280×720 and 3840×2160. The `resolution` key has no effect while `upscaler` is `fsr3`, `fsr4` or `dlss`.
+
+### 5.4 Switches
+
+| Switch | Effect |
+|---|---|
+| `--debug-overlay` (command line) | A window with the target and render sizes, the upscaler in use (and the one chosen, if it fell back) and what ran on the last frame |
+| `LARECOMP_NO_DLSS=1` | DLSS off; falls back to FSR 1 ([§3](#3-failure-and-fallback)) |
+| `LARECOMP_NGX_FAULT_TEST=init\|create\|eval\|ffx\|hard` | Test hook for the crash guard: faults on purpose at that call |
+| `LARECOMP_UPS_TRACE=1` | Logs each frame's reset flag, jitter, jittered draw count and the draw order into the presented image |
+| `LARECOMP_UPS_SHIFT=x,y` | A fixed viewport offset in render pixels, upscaler off: checks that the jitter moves the image |
+| `LARECOMP_UPS_JFLIP=x\|y\|xy`, `LARECOMP_DLSS_JITTER_FLIP=1` | Hand FSR or DLSS the jitter negated |
+| `LARECOMP_DLSS_LOG=1` | Verbose NGX log |
+| `LARECOMP_WINDOW_SHOT=<frame>[+<n>[*<stride>]]`, `LARECOMP_EXIT_AFTER_SHOT=1` | Save window frames as `build/window_N.png`, then exit |
+| `LARECOMP_SETTINGS=<file>` | Read the settings from another ini |
+
+### 5.5 Line endings and the game code id
+
+The game code (`extracted/fe3hgame.dll`) is stamped with an id, `GAMELIB_ID`: a hash of the generator sources and compiler flags, computed in the Makefile and stored next to the DLL in `fe3hgame.dll.id`. An exe only accepts game code with its own id.
+
+The Makefile hashes the source files **as they are on disk**. In a Windows checkout with `core.autocrlf=true` (the Git for Windows default) the files have CRLF line endings, so the id differs from the one a checkout with LF endings (Linux, CI, the release builds) produces. The same sources gave `9d3dff7813ae1386` from a CRLF tree and `cb99265e422a32dc` from an LF tree.
+
+What that does: an exe whose id differs from your game code's treats the game code as out of date. The launcher replaces it, which takes about 12 minutes on a 16-core machine, needs about 2 GB free, and needs the builder folders `lasgen` and `zig` next to the exe. Here it removed the existing game code first, and where the builder was missing the setup ended with "The game code didn't build".
+
+How to avoid it:
+- Build from LF sources: `git -c core.autocrlf=false clone ...`, or convert the tree before building.
+- Compare before you run: the id an exe expects is `make -pn | grep GAMELIB_ID` (the `GAMELIB_ID :=` line), and the id of your game code is in `extracted/fe3hgame.dll.id`.
+- Test a new build in a copy of your data folder, not in the one with your game code.
+
+The `Makefile` in this repository does not strip CR when it computes the id. A one-line change would make the id the same for both kinds of checkout; it is not part of this work.
