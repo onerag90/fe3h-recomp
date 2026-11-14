@@ -22,14 +22,14 @@ The code is in `runtime/nvn/vulkan/upscale.c`; `runtime/nvn/vulkan/upscale.h` is
 |---|---|---|
 | SDK | NVIDIA DLSS SDK, release **v310.9.16** | AMD FidelityFX SDK (the "FSR SDK"), release **v2.4.0** "Redstone" |
 | Source | `https://github.com/NVIDIA/DLSS`, tag `v310.9.16` | `https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK`, tag `v2.4.0` |
-| How it was fetched | `git clone --depth 1 --branch v310.9.16 --filter=blob:none --no-checkout`, then only the needed files checked out | `git clone --depth 1 --branch v2.4.0 --filter=blob:none --sparse`, then only the needed folders |
-| Lives in the tree at | `third_party/DLSS/` | `third_party/FidelityFX-SDK/` |
+| How to get it | [§1.4](#14-getting-the-sdk-files): a shallow, sparse clone of that tag | [§1.4](#14-getting-the-sdk-files): a shallow, sparse clone of that tag |
+| Goes in | `third_party/DLSS/` (**not in git**) | `third_party/FidelityFX-SDK/` (**not in git**) |
 | Headers used | `third_party/DLSS/include/nvsdk_ngx*.h` (NGX API version 1.5.0, `NVSDK_NGX_Version_API`) | `Kits/FidelityFX/api/include`, `Kits/FidelityFX/upscalers/include` |
 | Binary used | `third_party/DLSS/lib/Windows_x86_64/rel/nvngx_dlss.dll`, file version **310.9.16.0**, 56.2 MB | `Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll`, file version **4.1.2.4555** (product 4.1.2), 34.5 MB |
 | What it provides | The DLSS model (`nvngx_dlss.dll`). The NGX core that loads it is part of the NVIDIA **driver**, not the SDK. | The FidelityFX API (`ffxCreateContext`, `ffxQuery`, `ffxDispatch`, `ffxDestroyContext`) with the upscaler providers inside |
-| Licence file in the tree | `third_party/DLSS/LICENSE.txt` ("NVIDIA RTX SDKs LICENSE" plus the RTX supplement, both v. March 14, 2024) | `third_party/FidelityFX-SDK/docs/license.md` |
+| Licence file (comes with the SDK) | `third_party/DLSS/LICENSE.txt` ("NVIDIA RTX SDKs LICENSE" plus the RTX supplement, both v. March 14, 2024) | `third_party/FidelityFX-SDK/docs/license.md` |
 
-Only part of each repository was checked out. `third_party/DLSS/` holds the headers, the licence and the one DLL; no static libraries from the SDK are used (see [§2.5](#25-why-the-sdks-static-library-isnt-used)). The full FidelityFX checkout was larger (about 140 MB); the build needs only the two include folders and the DLL.
+Only part of each repository is needed. `third_party/DLSS/` holds the headers, the licence and the one DLL; no static libraries from the SDK are used (see [§2.5](#25-why-the-sdks-static-library-isnt-used)). The full FidelityFX repository is much larger (about 140 MB checked out); the build needs only the two include folders and the DLL.
 
 The FSR providers the shipped Vulkan DLL reports (`ffxQuery`, logged as `[fsr] provider ...` on first use; taken from the first FSR run of this work, not re-queried for this document) are:
 
@@ -79,6 +79,32 @@ UPS_DLLS := $(FFX_DIR)/signedbin/amd_fidelityfx_upscaler_vk.dll third_party/DLSS
 ```
 
 NGX also gets a data folder, `<exe folder>\cache`, for its own files.
+
+### 1.4 Getting the SDK files
+
+The SDK files are **not part of this repository** (the NVIDIA licence does not clearly allow redistributing them here; see [§4](#4-licences)). They have to be put under `third_party/` before building. Without them the build fails: `upscale.c` can't find the DLSS and FidelityFX headers, and the Makefile has nothing to copy next to the exe (expected; not tried on a clean clone).
+
+Run this from the repository root. It fetches exactly the files the build uses: 26 for DLSS (the 23 headers, the licence, the readme, `nvngx_dlss.dll`) and 15 for FidelityFX (the API and upscaler headers, the licence, the readme, `amd_fidelityfx_upscaler_vk.dll`), about 95 MB of downloads. It needs `git` 2.25 or newer.
+
+```bash
+export MSYS_NO_PATHCONV=1   # Git Bash / MSYS2 only: stops it rewriting the /paths below
+cd third_party
+
+# NVIDIA DLSS SDK v310.9.16
+git clone --depth 1 --branch v310.9.16 --filter=blob:none --sparse https://github.com/NVIDIA/DLSS.git DLSS
+git -C DLSS sparse-checkout set --no-cone /LICENSE.txt /README.md /include /lib/Windows_x86_64/rel/nvngx_dlss.dll
+
+# AMD FidelityFX SDK v2.4.0
+git clone --depth 1 --branch v2.4.0 --filter=blob:none --sparse https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git FidelityFX-SDK
+git -C FidelityFX-SDK sparse-checkout set --no-cone /readme.md /docs/license.md /Kits/FidelityFX/api/include /Kits/FidelityFX/upscalers/include /Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll
+```
+
+Notes:
+- Git prints "detached HEAD" advice and, for DLSS, a warning about the tag; both are harmless.
+- The two folders keep their own `.git`, so they are separate repositories nested in this one. A `git add` on them from here makes git warn about an embedded repository and record a single entry for each instead of the files. Leave them untracked.
+- The result was compared with the copies used while developing this: both folders are byte-identical (same file list and contents). The two DLLs are `nvngx_dlss.dll` 58,956,912 bytes and `amd_fidelityfx_upscaler_vk.dll` 36,135,696 bytes.
+- To use a different version, change the tag, then rebuild and run the cases in [§3.3](#33-what-was-tested): the DLSS path is tied to the core's exports (see [§2](#2-how-the-dlss-path-talks-to-the-driver)), and the FidelityFX provider list can differ.
+- An end user needs none of this: a release folder just contains the two DLLs next to the exe (`make dist` copies them).
 
 ---
 
@@ -253,7 +279,7 @@ The texts read are `third_party/DLSS/LICENSE.txt` (NVIDIA RTX SDKs LICENSE v. Ma
 | Clause | What it says (summary) | Where the project stands |
 |---|---|---|
 | 1c, 2 | You may distribute SDK materials "as incorporated in object code format" in an application, if the application has material additional functionality, you pass the licence on under at least as protective terms, and you report known non-compliant use | `nvngx_dlss.dll` can be shipped with the game. **Needs:** terms for end users that are at least as protective as NVIDIA's (the project's MIT licence is not), and a way to tell NVIDIA about non-compliant use. Not done. |
-| 4b | Apart from what 1c allows, you may not copy or distribute any part of the SDK. The grant covers object code and sample source, not the headers. | **The SDK headers (`third_party/DLSS/include`) and the DLL must not be committed to the public repository.** That distributes them in source / as a stand-alone file. Fetch them at build time from NVIDIA's repository (as this work did) and keep `third_party/DLSS` out of git. |
+| 4b | Apart from what 1c allows, you may not copy or distribute any part of the SDK. The grant covers object code and sample source, not the headers. | **The SDK headers (`third_party/DLSS/include`) and the DLL must not be committed to the public repository.** That distributes them in source / as a stand-alone file. Fetch them from NVIDIA's repository ([§1.4](#14-getting-the-sdk-files)) and keep `third_party/DLSS` out of git. |
 | 4e | You may not use the SDK in a way that makes it subject to an open source licence | The project is MIT. Shipping the DLL next to an MIT program is not by itself that, but the SDK files must stay outside the MIT-licensed tree, and the release's licence text must say the DLL is NVIDIA's, under NVIDIA's terms. |
 | 4a | No reverse engineering, decompiling or disassembling any portion of **the SDK**; no removing proprietary notices | The core `_nvngx.dll` is part of the driver, not the SDK, and no disassembly was done (§2.3). The signatures were found by calling the exports in a test program. **Ask** whether black-box probing of driver exports is acceptable, and whether the answer changes for `nvngx_dlss.dll`, which *is* SDK. |
 | 4d | You may not bypass or circumvent any technical limitation or authentication mechanism in the SDK | **Ask:** whether skipping NVIDIA's static library and calling the core's exports directly counts. The licence does not require using the library, but it does not address calling the core directly either. |
@@ -271,7 +297,8 @@ The FidelityFX SDK licence allows installing, copying and distributing the Softw
 
 ### 4.3 Checklist before a public release
 
-- [ ] `third_party/DLSS` and `third_party/FidelityFX-SDK` kept out of git; fetched by a build script; the Makefile copies the DLLs
+- [x] `third_party/DLSS` and `third_party/FidelityFX-SDK` kept out of git; [§1.4](#14-getting-the-sdk-files) has the fetch commands; the Makefile copies the DLLs
+- [ ] A fetch script and `.gitignore` entries for the two folders, so they can't be added by accident
 - [ ] NVIDIA attribution and marks in the about / credits screen
 - [ ] End-user terms for the NVIDIA DLL at least as protective as NVIDIA's, and AMD's notice reproduced
 - [ ] NVIDIA notified before release, if the release counts as commercial
