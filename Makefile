@@ -96,10 +96,27 @@ LDFLAGS  := -fuse-ld=lld -Wl,--stack,16777216 $(if $(DEPS),-L$(DEPS)/lib) -lSDL3
 BACKEND_SRC := $(wildcard runtime/nvn/vulkan/*.c) $(wildcard runtime/nvn/vulkan/*.cpp)
 BACKEND_OBJ := $(patsubst runtime/%.cpp,$(B)/rt/%.o,$(patsubst runtime/%.c,$(B)/rt/%.o,$(BACKEND_SRC)))
 BACKEND_OBJ += $(B)/rt/platform/windows_rc.o  # the .exe's icon (Explorer, taskbar)
-# temporal upscalers (runtime/nvn/vulkan/upscale.c): the FidelityFX API and NGX headers; their DLLs go next to the exe
-FFX_DIR  := third_party/FidelityFX-SDK/Kits/FidelityFX
-UPS_INC  := -I$(FFX_DIR)/api/include -I$(FFX_DIR)/upscalers/include -Ithird_party/DLSS/include
-UPS_DLLS := $(FFX_DIR)/signedbin/amd_fidelityfx_upscaler_vk.dll third_party/DLSS/lib/Windows_x86_64/rel/nvngx_dlss.dll
+# temporal upscalers (runtime/nvn/vulkan/upscale.c, upscaling.md). AMD FSR 3 / 4: AMD's MIT-licensed API headers are
+# in third_party/fidelityfx; AMD's DLL isn't in the repository: tools/fetch_ffx_sdk.sh (after accepting AMD's licence).
+# NVIDIA DLSS: only with NVIDIA's SDK in third_party/DLSS (tools/fetch_dlss_sdk.sh, after accepting NVIDIA's licence);
+# DLSS=0 builds without it although it's there. Their DLLs are copied next to the exe when present; make dist ships
+# neither vendor's files and never builds DLSS in.
+FFX_DLL  := third_party/FidelityFX-SDK/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll
+NGX_DIR  := third_party/DLSS
+NGX_LIB  := $(NGX_DIR)/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib
+NGX_DLL  := $(NGX_DIR)/lib/Windows_x86_64/rel/nvngx_dlss.dll
+DLSS     ?= $(if $(wildcard $(NGX_LIB)),1,0)
+ifneq ($(PLATFORM),windows)
+override DLSS := 0
+endif
+override DLSS := $(filter 1,$(DLSS))
+UPS_INC  := -Ithird_party/fidelityfx/api/include -Ithird_party/fidelityfx/upscalers/include \
+            $(if $(DLSS),-I$(NGX_DIR)/include -DUPS_DLSS)
+UPS_DLLS := $(wildcard $(FFX_DLL)) $(if $(DLSS),$(NGX_DLL))
+# NVIDIA's library is built with MSVC: the MSVC runtime pieces it needs (platform/ngx_msvc_shim.c), and empty stand-ins
+# for the MSVC-only libraries it names (msvcprt, oldnames: the MinGW runtime provides what it uses)
+UPS_LINK := $(if $(DLSS),$(B)/rt/platform/ngx_msvc_shim.o $(NGX_LIB) -L$(B)/ngx-stub)
+UPS_DEPS := $(if $(DLSS),$(B)/rt/platform/ngx_msvc_shim.o $(B)/ngx-stub/libmsvcprt.a $(B)/ngx-stub/libOLDNAMES.a)
 WINDRES  ?= windres
 IMGUI_OBJ += $(B)/imgui/imgui_impl_vulkan.o
 UIFLAGS  := -x c++ $(OSFLAGS)  # the .mm UI sources are plain C++ apart from __APPLE__ blocks
@@ -133,6 +150,9 @@ $(B)/obj/tools/gamelib_entry.o: tools/gamelib_entry.c $(GAMELIB_SRCS)
 # the shader translator's id: cached translations (cache/xlat, runtime/nvn/vulkan/exec.c) from another one aren't used
 TRANSLATOR_ID := $(shell cat runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h runtime/nvn/maxwell/scf*.[ch] | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
 $(B)/rt/nvn/vulkan/exec.o: runtime/nvn/maxwell/translate.c $(wildcard runtime/nvn/maxwell/scf*.[ch])
+$(B)/rt/nvn/vulkan/upscale.o: $(B)/ups-dlss$(if $(DLSS),1,0)  # (rebuilt when DLSS comes or goes)
+$(B)/ups-dlss0 $(B)/ups-dlss1:
+	@mkdir -p $(dir $@) && rm -f $(B)/ups-dlss0 $(B)/ups-dlss1 && touch $@
 $(B)/rt/nvn/vulkan/upscale.o: RTFLAGS += -fms-extensions  # (__try / __except around the calls into the NGX core and the FidelityFX DLL)
 $(B)/rt/nvn/vulkan/exec.o: RTFLAGS += -DTRANSLATOR_ID='"$(TRANSLATOR_ID)"'
 $(B)/rt/gamelib.o: $(GAMELIB_SRCS)
@@ -166,11 +186,14 @@ $(B)/rt/%.o: runtime/%.m $(RT_HDRS)
 # linked to a temp file, then renamed over: a copy of the game still running keeps its (old) file - relinking in
 # place gets running copies killed by macOS (code signature of the changed pages). The temp file keeps the real name
 # (in a folder of its own): on Windows the import library records the name the game code library loads it by.
-$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ)
+$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(UPS_DEPS)
 	@mkdir -p $(dir $@)link
-	$(CXX) -o $(dir $@)link/$(notdir $@) $^ $(LDFLAGS)
+	$(CXX) -o $(dir $@)link/$(notdir $@) $(filter-out $(UPS_DEPS),$^) $(UPS_LINK) $(LDFLAGS)
 	mv -f $(dir $@)link/$(notdir $@) $@
-	$(if $(UPS_DLLS),cp -u $(UPS_DLLS) $(dir $@))
+	$(if $(strip $(UPS_DLLS)),cp -u $(UPS_DLLS) $(dir $@))
+$(B)/ngx-stub/libmsvcprt.a $(B)/ngx-stub/libOLDNAMES.a:
+	@mkdir -p $(dir $@)
+	printf "!<arch>\n" > $@  # (an empty archive)
 
 # its id file (<library>.id) says what it was built from without loading it (runtime/gamelib.c)
 $(GAMELIB): $(GEN_OBJ) | $(EXE)
@@ -251,8 +274,9 @@ dist:
 	@[ -f build/gen-venv/.ok ] || { echo "make gen-helper first (the game code generator)"; exit 1; }
 	$(MAKE) build/helper/lasgen/.built  # (again when tools/*.py changed: a release never ships an older generator)
 	@[ -x build/zig/zig.exe ] || { echo "tools/fetch_zig.sh first (the compiler)"; exit 1; }
-	$(MAKE) B=$(WIN_B) DEPS=$(CURDIR)/build/deps-win RELEASE=1 $(WIN_B)/fe3hrecomp.exe
+	$(MAKE) B=$(WIN_B) DEPS=$(CURDIR)/build/deps-win RELEASE=1 DLSS=0 $(WIN_B)/fe3hrecomp.exe
 	! nm $(WIN_B)/fe3hrecomp.exe | grep ' f_70' >/dev/null  # (no game code inside)
+	! nm $(WIN_B)/fe3hrecomp.exe | grep -i ' NVSDK_NGX' >/dev/null  # (no NVIDIA code inside: DLSS is never in a release)
 	rm -rf build/dist && mkdir -p "$(DIST)/gamelib-src"
 	cp $(WIN_B)/fe3hrecomp.exe $(WIN_B)/fe3hrecomp.dll.a "$(DIST)/"
 	tools/zig_slim.sh $(strip $(filter-out -Iruntime,$(GENFLAGS)))  # (zig with its runtime built ahead of time)
@@ -265,13 +289,13 @@ dist:
 	cp third_party/fonts/Baloo2/OFL.txt "$(DIST)/Baloo2-OFL.txt"
 	cp third_party/fonts/EBGaramond/EBGaramond12-Regular.ttf "$(DIST)/"  # (menu and start screen font, OFL)
 	cp third_party/fonts/EBGaramond/OFL.txt "$(DIST)/EBGaramond-OFL.txt"
-	cp $(UPS_DLLS) "$(DIST)/"  # (AMD FSR 3 / 4 and NVIDIA DLSS: runtime/nvn/vulkan/upscale.c)
 	cp README.md CHANGELOG.md LICENSE "$(DIST)/"  # (licenses and source links of the bundled components: README "License")
 	tools/third_party_notices.sh "$(DIST)/THIRD-PARTY-NOTICES.txt"  # (MIT code built in: Ryujinx, FSR 1, SMAA, Dear ImGui)
 	cp build/deps-win/src/ffmpeg/COPYING.LGPLv2.1 "$(DIST)/FFmpeg-LGPL-2.1.txt"  # (the FFmpeg DLLs' licence)
 	PATH="$(CURDIR)/build/deps-win/bin:$$PATH" ldd $(WIN_B)/fe3hrecomp.exe | awk '(/ucrt64/ || /deps-win/) && !/vulkan-1/ {print $$3}' | sort -u | \
 	    xargs -I{} cp -u {} "$(DIST)/"
 	! ls "$(DIST)" | grep -iE 'x264|x265|xvid|postproc'  # (no GPL codec libraries in the release)
+	! ls "$(DIST)" | grep -iE 'nvngx|nvsdk|fidelityfx'  # (no NVIDIA or AMD upscaler files: each player fetches AMD's)
 	cd "$(DIST)" && { find . -type f ! -name files.txt | sed 's|^\./||' | LC_ALL=C sort; echo files.txt; } > files.txt  # (what an update replaces: runtime/updater.c)
 	cd build/dist && if command -v zip >/dev/null; then zip -qr "FE3H-Recomp-$(VERSION)-windows.zip" "FE3H Recomp"; \
 	    else /c/Windows/System32/tar.exe -a -cf "FE3H-Recomp-$(VERSION)-windows.zip" "FE3H Recomp"; fi
