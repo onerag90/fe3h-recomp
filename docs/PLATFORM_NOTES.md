@@ -141,7 +141,11 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     and the menu messages (0033) work; the DLL copy step needed 0034. FSR 4 Native adds ~1 GB commit.
   - Known: the game's UI is drawn at the render size, so below Native menus and text are soft (0036 says so in the
     menu). Drawing the UI at the output size is the real fix: to discuss with Jack, not for the first release.
-  - To validate: RX 6800 XT (FSR 4 -> FSR 3 fallback); DLSS through the library on the RTX 3050 Ti; the MSYS2 link with the SDK (guess: msvcprt / oldnames are the only missing default libs there);
+  - DLSS through NVIDIA's library validated on the RTX 3050 Ti laptop (driver 621.01, 1080p, 2026-11-14): super
+    sampling available, every quality level and DLAA, quality changes, ~3.5 min without a fault. Needed 0039: MinGW's
+    CFG dispatch pointer pointed into .rdata (fault "executing" during Init_with_ProjectID; 0038 logs where a caught
+    fault happened). The first DLSS frame stalls ~6.5 s (feature creation / model load).
+  - To validate: RX 6800 XT (FSR 4 -> FSR 3 fallback); the MSYS2 link with the SDK (guess: msvcprt / oldnames are the only missing default libs there);
     UI sharpness on Performance (the UI is drawn at the render size, then composited); a build without SDKs; Linux.
   - Release players: FSR 3 / 4 only with the DLL placed by hand until the start screen can fetch it (after AMD's
     licence). DLSS never in releases.

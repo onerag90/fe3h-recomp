@@ -129,8 +129,12 @@ shim, and that path was replaced before release.)
   as NVIDIA asks of projects without an NVIDIA-issued application id.
 - **The core's fingerprint** (its file size and write time, from the registry path NVIDIA's loader also reads) is
   still taken, for the crash guard (§3.2) only. On a machine without an NVIDIA driver, NGX is never called.
-- **Unverified until tested on an NVIDIA GPU:** that the shimmed library runs (it links; its run time on a
-  GeForce RTX is the first test), and the MSVC thread-local `_Init_thread_epoch` under MinGW's TLS.
+- **Control Flow Guard pointers:** the library calls through `__guard_check_icall_fptr` /
+  `__guard_dispatch_icall_fptr`, which MinGW's runtime defines; with MSYS2's runtime one pointed into `.rdata`, so
+  NGX's init faulted executing there. `ngx_guard_pointers_fix()` (called before NGX is first used) points any whose
+  target isn't executable at no-op code of ours. The log says when it did.
+- **Tested** on an RTX 3050 Ti laptop (driver 621.01): every quality level and DLAA. The first DLSS frame takes
+  about 6.5 s (NGX creating the feature).
 
 ---
 
@@ -242,7 +246,8 @@ The FidelityFX SDK licence allows installing, copying and distributing the Softw
 - [x] Releases (`make dist`) built without DLSS and without NVIDIA's or AMD's files (checked by `make dist`)
 - [x] DLSS through NVIDIA's own library, not the driver's exports
 - [x] Credits name both vendors' technologies and trademarks (README)
-- [ ] The NGX library path run on a GeForce RTX, and the cases of [§3.3](#33-what-was-tested) on it
+- [x] The NGX library path run on a GeForce RTX (RTX 3050 Ti laptop, driver 621.01: every quality level and DLAA; the CFG pointer fix in `ngx_msvc_shim.c` was needed)
+- [ ] The guard cases of [§3.3](#33-what-was-tested) on the library path
 - [x] FSR 3 and FSR 4 tested on a Radeon RX 9070 (driver 26.8.1): AMD's Vulkan DLL offers FSR 4.1.2 there; every quality level, quality changes (context per render size)
 - [ ] FSR 4 on an older Radeon (expected: FSR 3 instead)
 - [ ] A way for players to get AMD's DLL without building (the start screen fetching it after showing AMD's licence): until then FSR 3 / 4 are for those who place the DLL themselves
