@@ -29,6 +29,8 @@ void ups_jitter_px(float *x, float *y);
 VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh);
 // a temporal upscaler is chosen (Video tab) and its library loaded
 bool ups_temporal_selected(void);
+// an NVIDIA GPU without a usable fe3h-dlss.dll: the menu offers Get NVIDIA DLSS (runtime/addons.c)
+bool ups_dlss_needs_files(void);
 // what the menu shows: "" when the chosen upscaler works here, else why not (static string)
 const char *ups_status(int upscaler);
 // What scales the image: the chosen upscaler, or UPSCALE_FSR1 when a temporal one is chosen but unavailable (missing DLL,

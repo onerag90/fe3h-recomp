@@ -35,6 +35,7 @@ void save_editor_draw(float scale);  // save_editor.mm
 extern "C" int game_in_play(void);  // hle/warp.c
 #ifndef __APPLE__
 extern "C" const char *ups_status(int upscaler);  // nvn/vulkan/upscale.c: why the chosen upscaler is unavailable, or ""
+extern "C" bool ups_dlss_needs_files(void);       // (same file: an NVIDIA GPU, but no usable fe3h-dlss.dll)
 #endif
 void save_editor_on_open(void);
 void rando_tab_draw(float scale);
@@ -48,6 +49,7 @@ float ui_body_px(float h);  // launcher.mm: its body text size
 #include "../input_bind.h"
 #include "../paths.h"
 #include "../gamebuild.h"
+#include "../addons.h"
 }
 
 // ------------------------------------------------------------------ state shared with the main thread
@@ -464,6 +466,123 @@ extern "C" double output_scale_dynamic_factor(void);
 // Upscalers (Windows): the Upscaler row lists AMD FSR 3 / FSR 4 and NVIDIA DLSS next to Bilinear and FSR 1; Upscaler quality
 // sets their render size, and Internal resolution is greyed out while one is chosen; Anti-aliasing is greyed out too (they
 // anti-alias the image themselves); Sharpening's text says how Default treats Native. Help texts follow the chosen upscaler.
+#ifdef _WIN32
+// The vendor's licence, before Get AMD FSR / Get NVIDIA DLSS downloads anything: read it here (scrolls with the
+// mouse wheel, the d-pad / left stick, L / R a page) or in a browser; Accept starts the download, Cancel / B backs out.
+static void addon_license_popup(AddonKind k, const AddonStatus &s, float scale) {
+    static const char *pid = "##addon_license";
+    if (s.state == ADDON_LICENSE && !ImGui::IsPopupOpen(pid)) ImGui::OpenPopup(pid);
+    ImGuiIO &io = ImGui::GetIO();
+    ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x * 0.72f, io.DisplaySize.y * 0.82f), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(pid, NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                               ImGuiWindowFlags_NoSavedSettings))
+        return;
+    if (s.state != ADDON_LICENSE) {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+    bool fsr = k == ADDON_FSR;
+    ImGui::TextUnformatted(fsr ? "AMD's licence for AMD FSR 3 / 4" : "NVIDIA's licence for NVIDIA DLSS");
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextDisabled("%s", fsr ? "AMD FSR 3 / 4 need a file from AMD's FidelityFX SDK, which can't be included with the game. If you "
+                                    "accept AMD's licence below, the game downloads it (36 MB) from AMD's GitHub page and puts it "
+                                    "next to fe3hrecomp.exe, with a copy of the licence. You only do this once."
+                                  : "NVIDIA DLSS needs files from NVIDIA's DLSS SDK, which can't be included with the game. If you "
+                                    "accept NVIDIA's licence below, the game downloads them (63 MB) from NVIDIA's GitHub page, "
+                                    "builds the small bridge it uses to reach DLSS (fe3h-dlss.dll, a few seconds) and puts them "
+                                    "next to fe3hrecomp.exe, with a copy of the licence. You only do this once.");
+    ImGui::PopTextWrapPos();
+    float bar = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2;
+    ImGui::BeginChild("##license_text", ImVec2(0, -bar), ImGuiChildFlags_Borders);
+    float line = ImGui::GetTextLineHeightWithSpacing(), page = ImGui::GetWindowHeight() * 0.85f, dy = 0;
+    if (ImGui::IsKeyDown(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyDown(ImGuiKey_GamepadLStickDown) ||
+        ImGui::IsKeyDown(ImGuiKey_DownArrow) || ImGui::IsKeyDown(ImGuiKey_GamepadR2))
+        dy += line * 0.6f;
+    if (ImGui::IsKeyDown(ImGuiKey_GamepadDpadUp) || ImGui::IsKeyDown(ImGuiKey_GamepadLStickUp) ||
+        ImGui::IsKeyDown(ImGuiKey_UpArrow) || ImGui::IsKeyDown(ImGuiKey_GamepadL2))
+        dy -= line * 0.6f;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1) || ImGui::IsKeyPressed(ImGuiKey_PageDown)) dy += page;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1) || ImGui::IsKeyPressed(ImGuiKey_PageUp)) dy -= page;
+    if (dy != 0) ImGui::SetScrollY(ImGui::GetScrollY() + dy);
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextUnformatted(addons_license(k));
+    ImGui::PopTextWrapPos();
+    ImGui::EndChild();
+    ImGui::Spacing();
+    if (ImGui::Button(fsr ? "I accept AMD's licence: download" : "I accept NVIDIA's licence: download")) {
+        addons_accept(k);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Read it in a browser")) SDL_OpenURL(addons_license_url(k));
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        addons_cancel(k);
+        ImGui::CloseCurrentPopup();
+    }
+    (void)scale;
+    ImGui::EndPopup();
+}
+
+// Below the Upscaler row, while the chosen FSR 3 / 4 or DLSS still needs its vendor's files: the row that gets them
+// (runtime/addons.c), what it's doing, and how it went.
+static void addon_rows(float scale) {
+    int u = g_settings.upscaler;
+    if (u != UPSCALE_FSR3 && u != UPSCALE_FSR4 && u != UPSCALE_DLSS) return;
+    AddonKind k = u == UPSCALE_DLSS ? ADDON_DLSS : ADDON_FSR;
+    AddonStatus s;
+    addons_status(k, &s);
+    bool needed = k == ADDON_FSR ? !addons_ready(k) : ups_dlss_needs_files() && !addons_generation(k);
+    if (s.state == ADDON_IDLE && !needed) return;
+    bool fsr = k == ADDON_FSR;
+    const char *label = fsr ? "Get AMD FSR" : "Get NVIDIA DLSS";
+    char value[64] = "", desc[900];
+    int n = snprintf(desc, sizeof desc, "%s",
+                     fsr ? "Downloads AMD's FidelityFX file for AMD FSR 3 / 4 (36 MB) from AMD's GitHub page and puts it next to "
+                           "fe3hrecomp.exe. AMD's licence is shown first: nothing is downloaded unless you accept it. Once "
+                           "only; FSR 3 / 4 work right away."
+                         : "Downloads NVIDIA's DLSS files (63 MB) from NVIDIA's GitHub page, builds the small bridge the game "
+                           "uses to reach DLSS, and puts them next to fe3hrecomp.exe. NVIDIA's licence is shown first: nothing "
+                           "is downloaded unless you accept it. Once only; DLSS works from the next start.");
+    switch (s.state) {
+    case ADDON_GETTING_LICENSE: snprintf(value, sizeof value, "Getting the licence..."); break;
+    case ADDON_LICENSE: snprintf(value, sizeof value, "Read the licence"); break;
+    case ADDON_WORKING:
+        snprintf(value, sizeof value, "%d%%", (int)(s.progress * 100));
+        n += snprintf(desc + n, sizeof desc - (size_t)n, "\n\n%s", s.step);
+        break;
+    case ADDON_DONE:
+        snprintf(value, sizeof value, fsr ? "Done" : "Done: restart");
+        n += snprintf(desc + n, sizeof desc - (size_t)n, "\n\n%s", s.msg);
+        break;
+    case ADDON_FAILED:
+        snprintf(value, sizeof value, "Didn't work: try again");
+        n += snprintf(desc + n, sizeof desc - (size_t)n, "\n\n%s", s.msg);
+        break;
+    default: break;
+    }
+    if (!addons_supported(k)) {
+        snprintf(desc + n, sizeof desc - (size_t)n, "\n\n%s", addons_unsupported_why(k));
+        opt_disable_next();
+    } else if (addons_busy() && s.state != ADDON_LICENSE) {
+        opt_disable_next();  // (one at a time; a running one has its Cancel row)
+    }
+    opt_indent(1);
+    if (opt_action(label, value, desc)) {
+        if (s.state == ADDON_IDLE || s.state == ADDON_FAILED) addons_get_license(k);
+        else if (s.state == ADDON_DONE) addons_cancel(k);  // (clears the message)
+    }
+    if (s.state == ADDON_WORKING &&
+        opt_action("Cancel", "", "Stops the download. Nothing is changed next to fe3hrecomp.exe; what was already "
+                                 "downloaded is kept for the next try."))
+        addons_cancel(k);
+    opt_indent(-1);
+    addon_license_popup(k, s, scale);
+}
+#endif
+
 static void tab_display(void) {
     float scale = ImGui::GetFontSize() / 34;
     opt_begin("##video", scale);
@@ -539,6 +658,9 @@ static void tab_display(void) {
         const char *why = ups_status(g_settings.upscaler);
         if (why && *why) snprintf(udm + n, sizeof udm - (size_t)n, "\n\n%s", why);
         if (opt_choice("Upscaler", &ui, ups, 5, 1, udm)) g_settings.upscaler = upv[ui];
+#ifdef _WIN32
+        addon_rows(scale);
+#endif
         // FSR 3 / 4, DLSS: the render size, as games offer it (in place of Internal resolution). Native is each
         // vendor's own name for it: DLAA (NVIDIA), Native AA (AMD)
         const char *qual[UPQ_N] = {ups_native_name(g_settings.upscaler), "Quality", "Balanced", "Performance", "Ultra Performance"};

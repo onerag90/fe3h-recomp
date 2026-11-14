@@ -159,6 +159,8 @@ static PlatProc curl_start(const char *url, const char *out, int max_s) {
     return plat_spawn(max_s ? quick : slow, log, false);
 }
 
+intptr_t updater_curl_start(const char *url, const char *out, int max_s) { return curl_start(url, out, max_s); }
+
 static bool curl_get(const char *url, const char *out, int max_s) {
     PlatProc p = curl_start(url, out, max_s);
     return p && plat_proc_wait(p, true) == 0 && exists(out);

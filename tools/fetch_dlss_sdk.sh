@@ -2,8 +2,9 @@
 # NVIDIA's DLSS SDK, for building NVIDIA DLSS in (runtime/nvn/vulkan/upscale.c, upscaling.md): its headers, its static
 # library (nvsdk_ngx_d.lib) and DLSS's runtime (nvngx_dlss.dll), into third_party/DLSS - not part of this repository.
 # They are NVIDIA's, under NVIDIA's licence (the NVIDIA RTX SDKs licence): this asks you to accept it first (or pass
-# --accept-nvidia-license). The next `make` builds DLSS in and copies nvngx_dlss.dll next to the exe.
-# Builds made with it are for you: don't share or post them. Releases (make dist) never include DLSS.
+# --accept-nvidia-license). The next `make` builds fe3h-dlss.dll (runtime/dlss/) and copies it and nvngx_dlss.dll next
+# to the exe. Builds made with it are for you: don't share or post them. Releases (make dist) never include DLSS: players
+# get it with the menu's Get NVIDIA DLSS (runtime/addons.c), which fetches the same pinned files.
 # Fetched with git at a pinned commit of NVIDIA's repository (git checks every file against it).
 set -euo pipefail
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'  # (MSYS2 / Git Bash: keep the /paths below for git as they are)
@@ -36,4 +37,4 @@ rm -rf "$DEST" && mkdir -p "$DEST"
 for f in "${FILES[@]}"; do f=${f#/}; f=${f%/}; mkdir -p "$DEST/$(dirname "$f")"; cp -R "$TMP/$f" "$DEST/$f"; done
 echo "NVIDIA DLSS SDK $TAG ($COMMIT), licence accepted $(date -u +%Y-%m-%d)" > "$DEST/ACCEPTED.txt"
 rm -rf "$TMP"
-echo "$DEST: NVIDIA DLSS SDK $TAG. The next make builds DLSS in (DLSS=0: without it). Don't share builds made with it."
+echo "$DEST: NVIDIA DLSS SDK $TAG. The next make builds fe3h-dlss.dll (DLSS=0: not). Don't share builds made with it."

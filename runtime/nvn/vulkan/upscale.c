@@ -1,8 +1,9 @@
 // Temporal upscalers: AMD FSR 3 / FSR 4 (FidelityFX SDK 2.4, amd_fidelityfx_upscaler_vk.dll: both in one signed DLL,
-// picked by version override, through AMD's MIT-licensed API headers in third_party/fidelityfx) and NVIDIA DLSS (only
-// in builds made with NVIDIA's DLSS SDK: UPS_DLSS, see below). Neither vendor's DLLs are in the repository or the
-// releases: tools/fetch_ffx_sdk.sh / tools/fetch_dlss_sdk.sh fetch them after their licence is accepted. How the
-// game's frame is turned into their inputs: upscale.h. Windows only (the DLLs); elsewhere nothing is selected and the
+// picked by version override, through AMD's MIT-licensed API headers in third_party/fidelityfx) and NVIDIA DLSS
+// (through fe3h-dlss.dll, a bridge built from NVIDIA's SDK on the player's PC: runtime/dlss/). Neither vendor's files
+// are in the repository or the releases: the menu's "Get AMD FSR" / "Get NVIDIA DLSS" (runtime/addons.c) fetch them
+// after their licence is accepted, as do tools/fetch_ffx_sdk.sh / tools/fetch_dlss_sdk.sh for builds from source. How
+// the game's frame is turned into their inputs: upscale.h. Windows only (the DLLs); elsewhere nothing is selected and the
 // callers keep their own path. (Jack's work, upstream of this project's own changes: upscaling.md.)
 #include <SDL3/SDL_timer.h>
 #include <math.h>
@@ -22,10 +23,8 @@
 #include "ffx_api_types.h"
 #include "vk/ffx_api_vk.h"
 #include "ffx_upscale.h"
-#ifdef UPS_DLSS
-#include "nvsdk_ngx.h"
-#include "nvsdk_ngx_vk.h"
-#endif
+#include "../../addons.h"
+#include "../../dlss/fe3h_dlss.h"
 #endif
 
 bool renderer_texture_presented(NvnTexture *t);
@@ -382,12 +381,22 @@ static struct {
     char ver[32];
 } fx;
 
+// After the menu's Get AMD FSR put the DLL in (runtime/addons.c), a run that found none tries it again.
+static int fx_gen;
+static void ffx_retry_check(void) {
+    if (fx.tried && !fx.ok && !fx.faulted && !fx.dll && addons_generation(ADDON_FSR) != fx_gen) {
+        LOG("[fsr] amd_fidelityfx_upscaler_vk.dll is there now: trying it\n");
+        fx.tried = false;
+    }
+}
+
 static void ffx_msg(uint32_t type, const wchar_t *m) { LOG("[fsr] %s: %ls\n", type == FFX_API_MESSAGE_TYPE_ERROR ? "error" : "warning", m); }
 
 // Loads amd_fidelityfx_upscaler_vk.dll and its four entry points, once. false: FSR 3 / FSR 4 unavailable.
 static bool ffx_load(void) {
     if (fx.tried) return fx.ok;
     fx.tried = true;
+    fx_gen = addons_generation(ADDON_FSR);
     fx.dll = load_next_to_exe("amd_fidelityfx_upscaler_vk.dll");
     if (!fx.dll) { LOG("[fsr] amd_fidelityfx_upscaler_vk.dll not found\n"); return false; }
     fx.create = (PfnFfxCreateContext)(void *)GetProcAddress(fx.dll, "ffxCreateContext");
@@ -603,27 +612,32 @@ static void fault_test(const char *where) {  // (test hook, see above)
     *(volatile int *)0 = 1;
 }
 
-#ifdef UPS_DLSS
-// ---------------------------------------------------------------- NVIDIA DLSS (NGX, through NVIDIA's SDK library)
-// Built only with NVIDIA's DLSS SDK in third_party/DLSS (tools/fetch_dlss_sdk.sh, after accepting NVIDIA's licence):
-// NVIDIA's static library nvsdk_ngx_d.lib loads the driver's NGX core and nvngx_dlss.dll (next to the exe). It is an
-// MSVC library; platform/ngx_msvc_shim.c supplies the few MSVC runtime pieces it needs. Release builds (make dist)
-// never have it: NVIDIA's files are NVIDIA's, and builds made with them are not shared.
+// ---------------------------------------------------------------- NVIDIA DLSS (through fe3h-dlss.dll)
+// The game has no NVIDIA code in it. fe3h-dlss.dll (runtime/dlss/: our own bridge, linked with NVIDIA's NGX library
+// from NVIDIA's DLSS SDK) is built on the player's PC after they accept NVIDIA's licence (the menu's "Get NVIDIA
+// DLSS", runtime/addons.c), or by the Makefile when the SDK is in third_party/DLSS. It is loaded at start-up if it is
+// next to the exe, with nvngx_dlss.dll (NVIDIA's DLSS itself); NGX needs Vulkan extensions when the device is made,
+// so DLSS fetched during a run is used from the next start.
 static struct {
     bool tried, ok, init_tried, init_ok;
-    NVSDK_NGX_Parameter *caps;    // capability parameters (NGX owns them)
-    NVSDK_NGX_Parameter *params;  // the feature's parameters (ours: NVSDK_NGX_VULKAN_AllocateParameters)
-    NVSDK_NGX_Handle *feat;
+    HMODULE dll;
+    Fe3hDlssGuardFixFn guard_fix;
+    Fe3hDlssRequiredExtensionsFn req_ext;
+    Fe3hDlssInitFn init;
+    Fe3hDlssCreateFn create;
+    Fe3hDlssEvaluateFn evaluate;
+    Fe3hDlssReleaseFn release;
+    bool feat;
     uint32_t rw, rh, ow, oh;
-    int flags;
-    int q;         // the feature's NVSDK_NGX_PerfQuality_Value
+    int inverted;
+    int q;         // the feature's FE3H_DLSS_* quality
     // crash guard (see above)
     wchar_t core_file[MAX_PATH];  // the driver's NGX core (only its fingerprint is used: NVIDIA's library loads it)
     char fp[48];                  // its fingerprint (size - last write time): a driver update changes it
     int fail;                     // NG_*: why DLSS is off (for the menu)
     bool guard_done, guard_pending;
 } ng;
-enum { NG_NONE, NG_NO_CORE, NG_DISABLED, NG_BLOCKED, NG_FAULT };
+enum { NG_NONE, NG_NO_CORE, NG_DISABLED, NG_BLOCKED, NG_FAULT, NG_NO_BRIDGE, NG_OLD_BRIDGE };
 
 static void guard_file(char *out, size_t n) { snprintf(out, n, "%s\\cache\\dlss_guard.txt", rt_data_root()); }
 
@@ -699,16 +713,16 @@ static void ngx_fault(const char *where, DWORD code) {
     ng.fail = NG_FAULT;
     ng.init_tried = true;
     ng.init_ok = false;
-    ng.feat = NULL;  // (its state is unknown: not released)
+    ng.feat = false;  // (its state is unknown: not released)
     guard_write("blocked");
 }
 
 // NGX's required Vulkan extensions, guarded. false: unavailable (blocked, faulted, or an error return).
-typedef struct { unsigned ni, nd; const char **ie, **de; int r; } ExtArgs;
+typedef struct { unsigned ni, nd; const char *const *ie, *const *de; int r; } ExtArgs;
 static void ngx_req_ext_thunk(void *p) {
     ExtArgs *a = p;
     seh_phase = "RequiredExtensions";
-    a->r = NVSDK_NGX_VULKAN_RequiredExtensions(&a->ni, &a->ie, &a->nd, &a->de);
+    a->r = ng.req_ext(&a->ni, &a->ie, &a->nd, &a->de);
 }
 static bool ngx_required_extensions(ExtArgs *a) {
     memset(a, 0, sizeof *a);
@@ -725,7 +739,7 @@ static bool ngx_required_extensions(ExtArgs *a) {
         if (st[0]) guard_write_raw(st, fp);
         else guard_remove();
     }
-    return a->r == NVSDK_NGX_Result_Success;
+    return a->r == 0;
 }
 
 static bool ngx_core_path(wchar_t *out, DWORD n) {  // the NGX core's folder (registry, as NVIDIA's loader reads it)
@@ -745,8 +759,60 @@ static bool ngx_core_path(wchar_t *out, DWORD n) {  // the NGX core's folder (re
 }
 
 
-// Finds the driver's NGX core (registry) for the crash guard's fingerprint, once. false: not an NVIDIA driver (NGX is
-// then never called), or DLSS switched off.
+// fe3h-dlss.dll next to the exe, if it is there (with nvngx_dlss.dll) and from this version of the bridge
+// (FE3H_DLSS_API_VERSION). Loaded under the crash guard too, as RequiredExtensions is: NVIDIA's library runs its own
+// start-up code then, so "running" is in the guard file while it loads (unless this core is proven), then put back.
+static void ngx_bridge_thunk(void *p) {
+    seh_phase = "loading fe3h-dlss.dll";
+    *(HMODULE *)p = load_next_to_exe("fe3h-dlss.dll");
+}
+static bool ngx_bridge(void) {
+    if (!present_next_to_exe("fe3h-dlss.dll") || !present_next_to_exe("nvngx_dlss.dll")) {
+        ng.fail = NG_NO_BRIDGE;
+        LOG("[dlss] fe3h-dlss.dll / nvngx_dlss.dll aren't there (the menu's Get NVIDIA DLSS sets them up)\n");
+        return false;
+    }
+    if (!ngx_guard_check()) return false;
+    char st[16], fp[48];
+    guard_read(st, sizeof st, fp, sizeof fp);
+    bool proven = !strcmp(st, "ok") && !strcmp(fp, ng.fp);
+    if (!proven) guard_write("running");
+    DWORD code = 0;
+    if (!seh_call(ngx_bridge_thunk, &ng.dll, &code)) { ngx_fault("loading fe3h-dlss.dll", code); return false; }
+    if (!proven) {
+        if (st[0]) guard_write_raw(st, fp);
+        else guard_remove();
+    }
+    if (!ng.dll) {
+        ng.fail = NG_OLD_BRIDGE;
+        LOG("[dlss] fe3h-dlss.dll doesn't load (error %lu): Get NVIDIA DLSS sets it up again\n", (unsigned long)GetLastError());
+        return false;
+    }
+    Fe3hDlssApiFn api = (Fe3hDlssApiFn)(void *)GetProcAddress(ng.dll, "fe3h_dlss_api");
+    Fe3hDlssSdkFn sdk = (Fe3hDlssSdkFn)(void *)GetProcAddress(ng.dll, "fe3h_dlss_sdk");
+#define SYM(f, t, n) ng.f = (t)(void *)GetProcAddress(ng.dll, n)
+    SYM(guard_fix, Fe3hDlssGuardFixFn, "fe3h_dlss_guard_fix");
+    SYM(req_ext, Fe3hDlssRequiredExtensionsFn, "fe3h_dlss_required_extensions");
+    SYM(init, Fe3hDlssInitFn, "fe3h_dlss_init");
+    SYM(create, Fe3hDlssCreateFn, "fe3h_dlss_create");
+    SYM(evaluate, Fe3hDlssEvaluateFn, "fe3h_dlss_evaluate");
+    SYM(release, Fe3hDlssReleaseFn, "fe3h_dlss_release");
+#undef SYM
+    if (!api || api() != FE3H_DLSS_API_VERSION || !sdk || !ng.guard_fix || !ng.req_ext || !ng.init || !ng.create ||
+        !ng.evaluate || !ng.release) {
+        LOG("[dlss] fe3h-dlss.dll is from another version of the game (interface %d, this one %d): unused - Get NVIDIA DLSS "
+            "builds it again\n", api ? api() : -1, FE3H_DLSS_API_VERSION);
+        FreeLibrary(ng.dll);
+        ng.dll = NULL;
+        ng.fail = NG_OLD_BRIDGE;
+        return false;
+    }
+    LOG("[dlss] fe3h-dlss.dll (DLSS SDK %s)\n", sdk());
+    return true;
+}
+
+// Finds the driver's NGX core (registry) for the crash guard's fingerprint, then the bridge, once. false: not an
+// NVIDIA driver (NGX is then never called), no bridge, or DLSS switched off.
 static bool ngx_load(void) {
     if (ng.tried) return ng.ok;
     ng.tried = true;
@@ -760,24 +826,16 @@ static bool ngx_load(void) {
     snprintf(ng.fp, sizeof ng.fp, "%lx%08lx-%lx%08lx", (unsigned long)fad.nFileSizeHigh, (unsigned long)fad.nFileSizeLow,
              (unsigned long)fad.ftLastWriteTime.dwHighDateTime, (unsigned long)fad.ftLastWriteTime.dwLowDateTime);
     LOG("[dlss] NGX core %ls (%s)\n", ng.core_file, ng.fp);
-    {
-        extern int ngx_guard_pointers_fix(void);  // (platform/ngx_msvc_shim.c)
-        int f = ngx_guard_pointers_fix();
-        if (f) LOG("[dlss] Control Flow Guard pointers pointed at data (MinGW runtime): replaced (%d)\n", f);
-    }
+    if (!ngx_bridge()) return false;
+    int f = ng.guard_fix();
+    if (f) LOG("[dlss] Control Flow Guard pointers pointed at data (MinGW runtime): replaced (%d)\n", f);
     ng.ok = true;
     return true;
 }
 
-static void p_setf(const char *k, float v) { NVSDK_NGX_Parameter_SetF(ng.params, k, v); }
-static void p_setui(const char *k, unsigned v) { NVSDK_NGX_Parameter_SetUI(ng.params, k, v); }
-static void p_seti(const char *k, int v) { NVSDK_NGX_Parameter_SetI(ng.params, k, v); }
-static void p_setp(const char *k, void *v) { NVSDK_NGX_Parameter_SetVoidPointer(ng.params, k, v); }
+static void ngx_log(const char *m) { LOG("[ngx] %s", m); }
 
-static void ngx_log(const char *m, NVSDK_NGX_Logging_Level l, NVSDK_NGX_Feature f) { (void)l; (void)f; LOG("[ngx] %s", m); }
-
-// Initialises NGX (with a project id of our own and the custom engine type, as NVIDIA asks of projects without an
-// NVIDIA-issued application id) and checks that super sampling is available.
+// Initialises NGX (fe3h_dlss_init: our own project id) and checks that super sampling is available.
 static bool ngx_init(void) {
     if (ng.init_tried) return ng.init_ok;
     ng.init_tried = true;
@@ -789,29 +847,13 @@ static bool ngx_init(void) {
     wchar_t *s = wcsrchr(exe_dir, L'\\');
     if (s) *s = 0;
     _snwprintf(data, MAX_PATH, L"%ls\\cache", exe_dir);
-    static const wchar_t *paths[1];  // (nvngx_dlss.dll: next to the exe)
-    paths[0] = exe_dir;
-    NVSDK_NGX_FeatureCommonInfo fi = {0};
-    fi.PathListInfo.Path = paths;
-    fi.PathListInfo.Length = 1;
-    fi.LoggingInfo.LoggingCallback = ngx_log;
-    fi.LoggingInfo.MinimumLoggingLevel = getenv("LARECOMP_DLSS_LOG") ? NVSDK_NGX_LOGGING_LEVEL_VERBOSE : NVSDK_NGX_LOGGING_LEVEL_OFF;
+    Fe3hDlssInit in = {g_vk.inst, g_vk.phys, g_vk.dev, (void *)vkGetInstanceProcAddr, (void *)vkGetDeviceProcAddr,
+                       exe_dir, data, ngx_log, getenv("LARECOMP_DLSS_LOG") != NULL};
     fault_test("init");
-    seh_phase = "NVSDK_NGX_VULKAN_Init_with_ProjectID";
-    NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_Init_with_ProjectID("6f3e2c1a-4b7d-4e8a-9c5f-fe3d0b1a7c42", NVSDK_NGX_ENGINE_TYPE_CUSTOM,
-                                                              "1.0", data, g_vk.inst, g_vk.phys, g_vk.dev, vkGetInstanceProcAddr,
-                                                              vkGetDeviceProcAddr, &fi, NVSDK_NGX_Version_API);
-    if (NVSDK_NGX_FAILED(r)) { LOG("[dlss] NGX init failed: %#x\n", (unsigned)r); return false; }
-    seh_phase = "GetCapabilityParameters";
-    r = NVSDK_NGX_VULKAN_GetCapabilityParameters(&ng.caps);
-    if (NVSDK_NGX_FAILED(r) || !ng.caps) { LOG("[dlss] no NGX capability parameters: %#x\n", (unsigned)r); return false; }
-    seh_phase = "AllocateParameters";
-    r = NVSDK_NGX_VULKAN_AllocateParameters(&ng.params);
-    if (NVSDK_NGX_FAILED(r) || !ng.params) { LOG("[dlss] no NGX parameters: %#x\n", (unsigned)r); return false; }
+    seh_phase = "Init_with_ProjectID";
     int avail = 0, upd = 0;
-    seh_phase = "capability queries";
-    NVSDK_NGX_Parameter_GetI(ng.caps, NVSDK_NGX_Parameter_SuperSampling_Available, &avail);
-    NVSDK_NGX_Parameter_GetI(ng.caps, NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &upd);
+    int r = ng.init(&in, &avail, &upd);
+    if (r) { LOG("[dlss] NGX init failed: %#x\n", (unsigned)r); return false; }
     LOG("[dlss] super sampling %s%s\n", avail ? "available" : "not available", upd ? " (needs a newer driver)" : "");
     ng.init_ok = avail != 0;
     return ng.init_ok;
@@ -821,20 +863,14 @@ static bool ngx_init(void) {
 static void ngx_release(void) {
     if (!ng.feat) return;
     vkDeviceWaitIdle(g_vk.dev);
-    NVSDK_NGX_VULKAN_ReleaseFeature(ng.feat);
-    ng.feat = NULL;
+    ng.release();
+    ng.feat = false;
 }
 
-// Wraps one of our images as an NGX resource (rw: DLSS writes it).
-static NVSDK_NGX_Resource_VK ngx_res(TexBackend *b, bool rw) {
-    NVSDK_NGX_Resource_VK r = {.Type = NVSDK_NGX_RESOURCE_VK_TYPE_VK_IMAGEVIEW, .ReadWrite = rw};
-    r.Resource.ImageViewInfo.ImageView = view_of(b, VK_IMAGE_ASPECT_COLOR_BIT);
-    r.Resource.ImageViewInfo.Image = b->image;
-    r.Resource.ImageViewInfo.SubresourceRange = (VkImageSubresourceRange){VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    r.Resource.ImageViewInfo.Format = b->format;
-    r.Resource.ImageViewInfo.Width = b->width;
-    r.Resource.ImageViewInfo.Height = b->height;
-    return r;
+// One of our images, as the bridge takes it
+static Fe3hDlssImage ngx_img(TexBackend *b) {
+    return (Fe3hDlssImage){(uint64_t)(uintptr_t)b->image, (uint64_t)(uintptr_t)view_of(b, VK_IMAGE_ASPECT_COLOR_BIT),
+                           (int32_t)b->format, b->width, b->height};
 }
 
 // Runs DLSS from the scene snapshot into `out` (window size). The feature is created when the sizes, flags or
@@ -842,68 +878,40 @@ static NVSDK_NGX_Resource_VK ngx_res(TexBackend *b, bool rw) {
 // render pixels, as in ffx_run(); no bias mask is given (the UI is not part of the input).
 static bool ngx_run(VkCommandBuffer cb, TexBackend *color, TexBackend *out, bool reset, float dt_ms) {
     if (!ngx_init()) return false;
-    int flags = NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | (g.inverted ? NVSDK_NGX_DLSS_Feature_Flags_DepthInverted : 0);
-    if (!ng.feat || ng.ow != out->width || ng.oh != out->height || ng.rw != g.rw || ng.rh != g.rh || ng.flags != flags) {
+    int inv = g.inverted ? 1 : 0;
+    if (!ng.feat || ng.ow != out->width || ng.oh != out->height || ng.rw != g.rw || ng.rh != g.rh || ng.inverted != inv) {
         ngx_release();
         // quality: DLAA at the same size, else the preset nearest the ratio (the render size is the menu's own)
         float ratio = (float)out->width / (float)g.rw;
-        int q = ratio < 1.05f ? NVSDK_NGX_PerfQuality_Value_DLAA : ratio < 1.6f ? NVSDK_NGX_PerfQuality_Value_MaxQuality :
-                ratio < 1.85f ? NVSDK_NGX_PerfQuality_Value_Balanced : ratio < 2.5f ? NVSDK_NGX_PerfQuality_Value_MaxPerf :
-                NVSDK_NGX_PerfQuality_Value_UltraPerformance;
-        seh_phase = "the feature's parameters";
-        p_setui(NVSDK_NGX_Parameter_CreationNodeMask, 1);
-        p_setui(NVSDK_NGX_Parameter_VisibilityNodeMask, 1);
-        p_setui(NVSDK_NGX_Parameter_Width, g.rw);
-        p_setui(NVSDK_NGX_Parameter_Height, g.rh);
-        p_setui(NVSDK_NGX_Parameter_OutWidth, out->width);
-        p_setui(NVSDK_NGX_Parameter_OutHeight, out->height);
-        p_seti(NVSDK_NGX_Parameter_PerfQualityValue, q);
-        p_seti(NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags, flags);
-        p_seti(NVSDK_NGX_Parameter_DLSS_Enable_Output_Subrects, 0);
+        int q = ratio < 1.05f ? FE3H_DLSS_DLAA : ratio < 1.6f ? FE3H_DLSS_QUALITY : ratio < 1.85f ? FE3H_DLSS_BALANCED :
+                ratio < 2.5f ? FE3H_DLSS_PERFORMANCE : FE3H_DLSS_ULTRA_PERFORMANCE;
         fault_test("create");
         seh_phase = "CreateFeature1";
-        NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_CreateFeature1(g_vk.dev, cb, NVSDK_NGX_Feature_SuperSampling, ng.params, &ng.feat);
-        if (NVSDK_NGX_FAILED(r) || !ng.feat) {
+        int r = ng.create(cb, g.rw, g.rh, out->width, out->height, q, inv);
+        if (r) {
             LOG("[dlss] feature creation failed: %#x\n", (unsigned)r);
-            ng.feat = NULL;
             ng.init_ok = false;  // (don't retry every frame)
             return false;
         }
-        ng.rw = g.rw; ng.rh = g.rh; ng.ow = out->width; ng.oh = out->height; ng.flags = flags; ng.q = q;
+        ng.feat = true;
+        ng.rw = g.rw; ng.rh = g.rh; ng.ow = out->width; ng.oh = out->height; ng.inverted = inv; ng.q = q;
         LOG("[dlss] %ux%u -> %ux%u (quality %d)\n", g.rw, g.rh, out->width, out->height, q);
         reset = true;
     }
-    NVSDK_NGX_Resource_VK rc = ngx_res(color, false), ro = ngx_res(out, true), rd = ngx_res(&imgs[IMG_DEPTH], false),
-                          rm = ngx_res(&imgs[IMG_MV], false);
     static float sign = 0;
     if (sign == 0) sign = getenv("LARECOMP_DLSS_JITTER_FLIP") ? -1.0f : 1.0f;
-    p_setp(NVSDK_NGX_Parameter_Color, &rc);
-    p_setp(NVSDK_NGX_Parameter_Output, &ro);
-    p_setp(NVSDK_NGX_Parameter_Depth, &rd);
-    p_setp(NVSDK_NGX_Parameter_MotionVectors, &rm);
-    p_setp(NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, NULL);  // (scene alone: the UI goes on after)
-    p_setf(NVSDK_NGX_Parameter_Jitter_Offset_X, sign * g.jx);
-    p_setf(NVSDK_NGX_Parameter_Jitter_Offset_Y, sign * g.jy);
-    p_setf(NVSDK_NGX_Parameter_MV_Scale_X, (float)g.rw);
-    p_setf(NVSDK_NGX_Parameter_MV_Scale_Y, (float)g.rh);
-    p_seti(NVSDK_NGX_Parameter_Reset, reset ? 1 : 0);
-    p_setf(NVSDK_NGX_Parameter_Sharpness, 0.0f);
-    p_setui(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, g.rw);
-    p_setui(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, g.rh);
-    p_setf(NVSDK_NGX_Parameter_DLSS_Pre_Exposure, 1.0f);
-    p_setf(NVSDK_NGX_Parameter_DLSS_Exposure_Scale, 1.0f);
-    p_setf(NVSDK_NGX_Parameter_FrameTimeDeltaInMsec, dt_ms);
+    Fe3hDlssEval e = {ngx_img(color), ngx_img(out), ngx_img(&imgs[IMG_DEPTH]), ngx_img(&imgs[IMG_MV]),
+                      sign * g.jx, sign * g.jy, (float)g.rw, (float)g.rh, g.rw, g.rh, reset, dt_ms};
     fault_test("eval");
     seh_phase = "EvaluateFeature_C";
-    NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_EvaluateFeature_C(cb, ng.feat, ng.params, NULL);
-    if (NVSDK_NGX_FAILED(r)) {
+    int r = ng.evaluate(cb, &e);
+    if (r) {
         static int n;
         if (n++ < 5) LOG("[dlss] evaluate failed: %#x\n", (unsigned)r);
         return false;
     }
     return true;
 }
-#endif  // UPS_DLSS
 #endif  // _WIN32
 
 static char g_dbg[128];  // the last present's upscale, for the upscaler overlay (ups_overlay_line)
@@ -917,16 +925,23 @@ const char *ups_overlay_line(void) {
     return g_dbg;
 }
 
+// An NVIDIA GPU, but no fe3h-dlss.dll this game can use (none, another version's, or one that doesn't load): the
+// menu offers Get NVIDIA DLSS (runtime/addons.c).
+bool ups_dlss_needs_files(void) {
+#ifdef _WIN32
+    return ng.fail == NG_NO_BRIDGE || ng.fail == NG_OLD_BRIDGE;
+#else
+    return false;
+#endif
+}
+
 // A temporal upscaler (FSR 3 / FSR 4 / DLSS) is chosen and has not failed to load: exec.c and the menu ask this.
 bool ups_temporal_selected(void) {
 #ifdef _WIN32
     int u = g_settings.upscaler;
     if (!temporal(u)) return false;
-#ifdef UPS_DLSS
-    if (u == UPSCALE_DLSS) return !ng.init_tried || ng.init_ok;  // (decided on first use)
-#else
-    if (u == UPSCALE_DLSS) return false;  // (not in this build)
-#endif
+    if (u != UPSCALE_DLSS) ffx_retry_check();
+    if (u == UPSCALE_DLSS) return ng.ok && (!ng.init_tried || ng.init_ok);  // (loaded at start-up; started on first use)
     return !fx.tried || fx.ok;
 #else
     return false;
@@ -937,23 +952,27 @@ bool ups_temporal_selected(void) {
 const char *ups_status(int u) {
 #ifdef _WIN32
     if (u == UPSCALE_DLSS) {
-#ifndef UPS_DLSS
-        return "NVIDIA DLSS isn't in this build: it needs NVIDIA's DLSS SDK when building from source (upscaling.md). "
-               "AMD FSR 1 is used instead.";
-#else
         if (ng.fail == NG_DISABLED) return "NVIDIA DLSS is turned off (LARECOMP_NO_DLSS). AMD FSR 1 is used instead.";
         if (ng.fail == NG_BLOCKED)
             return "NVIDIA DLSS crashed the last time it started with this driver, so it is off. AMD FSR 1 is used instead. "
                    "It is tried again after a driver update, or when cache\\dlss_guard.txt is deleted.";
         if (ng.fail == NG_FAULT) return "NVIDIA DLSS failed inside the driver and was switched off (see fe3hrecomp.log). AMD FSR 1 is used instead.";
-        if (ng.tried && !ng.ok) return "NVIDIA DLSS needs an NVIDIA RTX GPU and driver. AMD FSR 1 is used instead.";
+        if ((ng.fail == NG_NO_BRIDGE || ng.fail == NG_OLD_BRIDGE) && addons_generation(ADDON_DLSS))
+            return "NVIDIA DLSS is set up: restart the game to use it. Until then AMD FSR 1 is used.";
+        if (ng.fail == NG_NO_BRIDGE)
+            return "NVIDIA DLSS needs NVIDIA's DLSS files, which can't be included with the game. Get NVIDIA DLSS (below) "
+                   "downloads them from NVIDIA and sets them up, once. Until then AMD FSR 1 is used.";
+        if (ng.fail == NG_OLD_BRIDGE)
+            return "NVIDIA DLSS was set up for another version of the game, or its files are damaged: Get NVIDIA DLSS (below) "
+                   "sets it up again. "
+                   "Until then AMD FSR 1 is used.";
+        if (ng.fail == NG_NO_CORE || (ng.tried && !ng.ok)) return "NVIDIA DLSS needs an NVIDIA RTX GPU and driver. AMD FSR 1 is used instead.";
         if (ng.init_tried && !ng.init_ok) return "NVIDIA DLSS couldn't start on this GPU (see fe3hrecomp.log). AMD FSR 1 is used instead.";
-#endif
     } else if (u == UPSCALE_FSR3 || u == UPSCALE_FSR4) {
         if (fx.faulted) return "AMD FSR 3 / 4 failed inside its DLL and was switched off (see fe3hrecomp.log). AMD FSR 1 is used instead.";
         if ((fx.tried && !fx.ok) || (!fx.tried && !present_next_to_exe("amd_fidelityfx_upscaler_vk.dll")))
-            return "AMD FSR 3 / 4 need AMD's amd_fidelityfx_upscaler_vk.dll next to fe3hrecomp.exe. It isn't included (it's AMD's, "
-                   "under AMD's licence): see upscaling.md. AMD FSR 1 is used instead.";
+            return "AMD FSR 3 / 4 need AMD's FidelityFX file, which can't be included with the game. Get AMD FSR (below) "
+                   "downloads it from AMD and sets it up, once. Until then AMD FSR 1 is used.";
         if (u == UPSCALE_FSR4 && fx.fsr4_checked && !fx.fsr4_ok) return "AMD FSR 4 needs a supported AMD Radeon GPU: FSR 3 is used instead.";
     }
     return "";
@@ -1014,12 +1033,10 @@ static void frame_end(bool upscaled, uint32_t ow, uint32_t oh) {
 // ---------------------------------------------------------------- guarded runs (see the crash guard above)
 #ifdef _WIN32  // (seh_call, DWORD: Windows only, like the upscalers)
 typedef struct { VkCommandBuffer cb; TexBackend *color, *out; bool reset; float dt; int kind; bool ok; } RunArgs;
-#ifdef UPS_DLSS
 static void ngx_run_thunk(void *p) {
     RunArgs *a = p;
     a->ok = ngx_run(a->cb, a->color, a->out, a->reset, a->dt);
 }
-#endif
 static void ffx_run_thunk(void *p) {
     RunArgs *a = p;
     fault_test("ffx");
@@ -1028,7 +1045,6 @@ static void ffx_run_thunk(void *p) {
 
 // ngx_run() under the crash guard: a fault inside the core switches DLSS off for good (ngx_fault), and the first
 // frame that completes marks this core as proven in the guard file.
-#ifdef UPS_DLSS
 static bool ngx_run_guarded(VkCommandBuffer cb, TexBackend *color, TexBackend *out, bool reset, float dt) {
     RunArgs a = {cb, color, out, reset, dt, 0, false};
     DWORD code = 0;
@@ -1036,12 +1052,6 @@ static bool ngx_run_guarded(VkCommandBuffer cb, TexBackend *color, TexBackend *o
     if (a.ok && ng.guard_pending) { guard_write("ok"); ng.guard_pending = false; }
     return a.ok;
 }
-#else
-static bool ngx_run_guarded(VkCommandBuffer cb, TexBackend *color, TexBackend *out, bool reset, float dt) {
-    (void)cb; (void)color; (void)out; (void)reset; (void)dt;
-    return false;
-}
-#endif
 
 // ffx_run() under SEH: a fault inside the FidelityFX DLL switches FSR 3 / FSR 4 off for the rest of the run.
 static bool ffx_run_guarded(VkCommandBuffer cb, int kind, TexBackend *color, TexBackend *out, bool reset, float dt) {
@@ -1160,11 +1170,7 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
         if (!ups_temporal_selected()) g_dbg[0] = 0;
         else if (!ok) snprintf(g_dbg, sizeof g_dbg, "idle (no 3D scene this frame)");
         else snprintf(g_dbg, sizeof g_dbg, "%s %ux%u -> %ux%u",
-#ifdef UPS_DLSS
-                      u == UPSCALE_DLSS ? (ng.q == NVSDK_NGX_PerfQuality_Value_DLAA ? "DLSS (DLAA)" : "DLSS")
-#else
-                      u == UPSCALE_DLSS ? "DLSS"
-#endif
+                      u == UPSCALE_DLSS ? (ng.q == FE3H_DLSS_DLAA ? "DLSS (DLAA)" : "DLSS")
                                         : u == UPSCALE_FSR4 && fx.fsr4_ok ? "FSR 4" : "FSR 3",
                       g.rw, g.rh, ow, oh);
     }
@@ -1181,12 +1187,12 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
 
 // ================================================================== device extensions (DLSS)
 int ups_instance_extensions(const char **out, int max) {
-#if defined(UPS_DLSS) && defined(_WIN32)
+#ifdef _WIN32
     if (!ngx_load()) return 0;
     ExtArgs x;
     if (!ngx_required_extensions(&x)) return 0;
     unsigned ni = x.ni, nd = x.nd;
-    const char **ie = x.ie, **de = x.de;
+    const char *const *ie = x.ie, *const *de = x.de;
     (void)nd; (void)de;
     int n = 0;
     for (unsigned i = 0; i < ni && n < max; i++) out[n++] = ie[i];
@@ -1199,12 +1205,12 @@ int ups_instance_extensions(const char **out, int max) {
 
 // The Vulkan device extensions DLSS asks for through NGX that this GPU also has (device.c adds them).
 int ups_device_extensions(VkPhysicalDevice pd, const char **out, int max) {
-#if defined(UPS_DLSS) && defined(_WIN32)
+#ifdef _WIN32
     if (!ngx_load()) return 0;
     ExtArgs x;
     if (!ngx_required_extensions(&x)) return 0;
     unsigned nd = x.nd;
-    const char **de = x.de;
+    const char *const *de = x.de;
     uint32_t ne = 0;
     vkEnumerateDeviceExtensionProperties(pd, NULL, &ne, NULL);
     VkExtensionProperties *ep = calloc(ne ? ne : 1, sizeof *ep);

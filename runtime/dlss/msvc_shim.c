@@ -1,12 +1,36 @@
 // What NVIDIA's NGX static library (nvsdk_ngx_d.lib, built with MSVC) expects from Microsoft's C / C++ runtime, for a
-// MinGW-ABI build (zig cc): memory, the stack-cookie and thread-safe-static helpers, two std:: error throwers and the
-// CFG / exception-handler hooks. Only linked when DLSS is built in (Makefile: the NVIDIA SDK is present). Every
-// definition is weak: where the MinGW runtime has its own (stack cookies, the CFG thunk), that one is used.
-#ifdef _WIN32
-#include <windows.h>
-#include <limits.h>
-#include <stdint.h>
-#include <stdlib.h>
+// MinGW-ABI build (MSYS2's clang, or the zig shipped with the game): memory, the stack-cookie and thread-safe-static
+// helpers, two std:: error throwers and the CFG / exception-handler hooks. Part of fe3h-dlss.dll (fe3h_dlss.h). Every
+// definition is weak: where the MinGW runtime has its own (stack cookies, the CFG thunk), that one is used. No
+// <windows.h> (the zig shipped with the game doesn't have it): the few Windows functions and types used are declared
+// here, as the Windows SDK declares them for x64.
+#include "sys.h"
+
+typedef unsigned long DWORD;
+typedef int BOOL;
+typedef struct { void *Ptr; } SRWLOCK, CONDITION_VARIABLE;
+#define SRWLOCK_INIT {0}
+#define CONDITION_VARIABLE_INIT {0}
+#define INFINITE 0xFFFFFFFFul
+typedef struct {
+    void *BaseAddress, *AllocationBase;
+    DWORD AllocationProtect;
+    unsigned short PartitionId;
+    size_t RegionSize;
+    DWORD State, Protect, Type;
+} MEMORY_BASIC_INFORMATION;
+enum { PAGE_READWRITE = 0x04, PAGE_EXECUTE = 0x10, PAGE_EXECUTE_READ = 0x20, PAGE_EXECUTE_READWRITE = 0x40,
+       PAGE_EXECUTE_WRITECOPY = 0x80 };
+typedef enum { ExceptionContinueExecution, ExceptionContinueSearch, ExceptionNestedException, ExceptionCollidedUnwind } EXCEPTION_DISPOSITION;
+#define IMP __declspec(dllimport)
+IMP size_t VirtualQuery(const void *a, MEMORY_BASIC_INFORMATION *mi, size_t n);
+IMP BOOL VirtualProtect(void *a, size_t n, DWORD prot, DWORD *old);
+IMP BOOL FlushInstructionCache(void *process, const void *a, size_t n);
+IMP void *GetCurrentProcess(void);
+IMP void AcquireSRWLockExclusive(SRWLOCK *l);
+IMP void ReleaseSRWLockExclusive(SRWLOCK *l);
+IMP BOOL SleepConditionVariableSRW(CONDITION_VARIABLE *cv, SRWLOCK *l, DWORD ms, unsigned long flags);
+IMP void WakeAllConditionVariable(CONDITION_VARIABLE *cv);
 
 #define W __attribute__((weak))
 
@@ -34,7 +58,7 @@ W void ngx_security_check_cookie(uintptr_t c) { if (c != ngx_security_cookie) ab
 // (nothing to do), __GSHandlerCheck_EH frames with try / catch or destructors: MSVC's C++ exception handling,
 // __CxxFrameHandler3 (and _CxxThrowException), comes from the Universal CRT, which MinGW-UCRT programs use anyway
 // (the handler data starts with the function's EH info, as __CxxFrameHandler3 expects). An exception NVIDIA's code
-// doesn't catch travels on to upscale.c seh_call, which switches DLSS off.
+// doesn't catch travels on to upscale.c seh_call (in the game), which switches DLSS off.
 EXCEPTION_DISPOSITION __CxxFrameHandler3(void *rec, void *frame, void *ctx, void *disp);
 EXCEPTION_DISPOSITION ngx_gs_handler(void *rec, void *frame, void *ctx, void *disp) __asm__("__GSHandlerCheck");
 EXCEPTION_DISPOSITION ngx_gs_handler_eh(void *rec, void *frame, void *ctx, void *disp) __asm__("__GSHandlerCheck_EH");
@@ -58,9 +82,11 @@ __attribute__((weak, naked)) void ngx_guard_dispatch(void) { __asm__ volatile("j
 // (cfguard support), but with MSYS2's runtime it pointed into a data section, so the first call faulted "executing"
 // there (RTX 3050 Ti, 2026-11-14: fe3hrecomp.exe+0x2667d0, just before __guard_dispatch_icall_fptr in .rdata, during
 // Init_with_ProjectID). Before NGX is first called, both pointers are checked and, if their target isn't executable,
-// pointed at no-op code of ours (the image has no CFG, so the loader never sets them). 1: something was replaced.
-extern void *__guard_check_icall_fptr, *__guard_dispatch_icall_fptr;
+// pointed at no-op code of ours (the image has no CFG, so the loader never sets them). 1, 2: something was replaced.
+// (Where the runtime has no such pointers - zig's - ours are used, already pointing at code.)
 __attribute__((naked)) static void ngx_guard_check_nop(void) { __asm__ volatile("ret"); }
+W void *__guard_check_icall_fptr = (void *)ngx_guard_check_nop;
+W void *__guard_dispatch_icall_fptr = (void *)ngx_guard_dispatch;
 static int guard_fix(void **slot, void *code) {
     MEMORY_BASIC_INFORMATION mi;
     if (VirtualQuery(*slot, &mi, sizeof mi) && (mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
@@ -100,4 +126,3 @@ W void ngx_init_thread_footer(int *once) {
     ReleaseSRWLockExclusive(&init_lock);
     WakeAllConditionVariable(&init_cv);
 }
-#endif

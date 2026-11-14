@@ -45,7 +45,8 @@ GEN_OBJ  := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(GEN_SRC))) $(B)/
 RT_SRC   := $(wildcard runtime/*.c) $(wildcard runtime/hle/*.c) $(wildcard runtime/services/*.c) \
             $(wildcard runtime/nvn/*.c) $(wildcard runtime/nvn/maxwell/*.c) runtime/platform/$(PLATFORM).c
 RT_HDRS  := $(wildcard runtime/*.h) $(wildcard runtime/platform/*.h) $(wildcard runtime/nvn/*.h) \
-            $(wildcard runtime/nvn/maxwell/*.h) $(wildcard runtime/nvn/vulkan/*.h) $(wildcard runtime/ui/*.h)
+            $(wildcard runtime/nvn/maxwell/*.h) $(wildcard runtime/nvn/vulkan/*.h) $(wildcard runtime/ui/*.h) \
+            runtime/dlss/fe3h_dlss.h
 UI_SRC   := $(wildcard runtime/ui/*.mm)
 UI_OBJ   := $(patsubst runtime/%.mm,$(B)/rt/%.o,$(UI_SRC))
 IMGUI_OBJ := $(B)/imgui/imgui.o $(B)/imgui/imgui_draw.o $(B)/imgui/imgui_tables.o $(B)/imgui/imgui_widgets.o \
@@ -98,9 +99,10 @@ BACKEND_OBJ := $(patsubst runtime/%.cpp,$(B)/rt/%.o,$(patsubst runtime/%.c,$(B)/
 BACKEND_OBJ += $(B)/rt/platform/windows_rc.o  # the .exe's icon (Explorer, taskbar)
 # temporal upscalers (runtime/nvn/vulkan/upscale.c, upscaling.md). AMD FSR 3 / 4: AMD's MIT-licensed API headers are
 # in third_party/fidelityfx; AMD's DLL isn't in the repository: tools/fetch_ffx_sdk.sh (after accepting AMD's licence).
-# NVIDIA DLSS: only with NVIDIA's SDK in third_party/DLSS (tools/fetch_dlss_sdk.sh, after accepting NVIDIA's licence);
-# DLSS=0 builds without it although it's there. Their DLLs are copied next to the exe when present; make dist ships
-# neither vendor's files and never builds DLSS in.
+# NVIDIA DLSS: the exe never has NVIDIA code in it; it loads fe3h-dlss.dll (runtime/dlss/), built here only with
+# NVIDIA's SDK in third_party/DLSS (tools/fetch_dlss_sdk.sh, after accepting NVIDIA's licence; DLSS=0 skips it). The
+# fetched DLLs are copied next to the exe; make dist ships neither vendor's files (players get them with the menu's
+# Get AMD FSR / Get NVIDIA DLSS: runtime/addons.c).
 FFX_DLL  := third_party/FidelityFX-SDK/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll
 NGX_DIR  := third_party/DLSS
 NGX_LIB  := $(NGX_DIR)/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib
@@ -110,14 +112,9 @@ ifneq ($(PLATFORM),windows)
 override DLSS := 0
 endif
 override DLSS := $(filter 1,$(DLSS))
-UPS_INC  := -Ithird_party/fidelityfx/api/include -Ithird_party/fidelityfx/upscalers/include \
-            $(if $(DLSS),-I$(NGX_DIR)/include -DUPS_DLSS)
+UPS_INC  := -Ithird_party/fidelityfx/api/include -Ithird_party/fidelityfx/upscalers/include
 UPS_DLLS := $(wildcard $(FFX_DLL)) $(if $(DLSS),$(NGX_DLL))
-UPS_COPIES = $(addprefix $(dir $(EXE)),$(notdir $(UPS_DLLS)))  # (= : EXE is set further down)
-# NVIDIA's library is built with MSVC: the MSVC runtime pieces it needs (platform/ngx_msvc_shim.c), and empty stand-ins
-# for the MSVC-only libraries it names (msvcprt, oldnames: the MinGW runtime provides what it uses)
-UPS_LINK := $(if $(DLSS),$(B)/rt/platform/ngx_msvc_shim.o $(NGX_LIB) -L$(B)/ngx-stub)
-UPS_DEPS := $(if $(DLSS),$(B)/rt/platform/ngx_msvc_shim.o $(B)/ngx-stub/libmsvcprt.a $(B)/ngx-stub/libOLDNAMES.a)
+UPS_COPIES = $(addprefix $(dir $(EXE)),$(notdir $(UPS_DLLS)) $(if $(DLSS),fe3h-dlss.dll))  # (= : EXE is set further down)
 WINDRES  ?= windres
 IMGUI_OBJ += $(B)/imgui/imgui_impl_vulkan.o
 UIFLAGS  := -x c++ $(OSFLAGS)  # the .mm UI sources are plain C++ apart from __APPLE__ blocks
@@ -151,10 +148,7 @@ $(B)/obj/tools/gamelib_entry.o: tools/gamelib_entry.c $(GAMELIB_SRCS)
 # the shader translator's id: cached translations (cache/xlat, runtime/nvn/vulkan/exec.c) from another one aren't used
 TRANSLATOR_ID := $(shell cat runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h runtime/nvn/maxwell/scf*.[ch] | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
 $(B)/rt/nvn/vulkan/exec.o: runtime/nvn/maxwell/translate.c $(wildcard runtime/nvn/maxwell/scf*.[ch])
-$(B)/rt/nvn/vulkan/upscale.o: $(B)/ups-dlss$(if $(DLSS),1,0)  # (rebuilt when DLSS comes or goes)
-$(B)/ups-dlss0 $(B)/ups-dlss1:
-	@mkdir -p $(dir $@) && rm -f $(B)/ups-dlss0 $(B)/ups-dlss1 && touch $@
-$(B)/rt/nvn/vulkan/upscale.o: RTFLAGS += -fms-extensions  # (__try / __except around the calls into the NGX core and the FidelityFX DLL)
+$(B)/rt/nvn/vulkan/upscale.o: RTFLAGS += -fms-extensions  # (__try / __except around the calls into fe3h-dlss.dll and the FidelityFX DLL)
 $(B)/rt/nvn/vulkan/exec.o: RTFLAGS += -DTRANSLATOR_ID='"$(TRANSLATOR_ID)"'
 $(B)/rt/gamelib.o: $(GAMELIB_SRCS)
 $(B)/rt/gamelib.o: RTFLAGS += -DGAMELIB_ID='"$(GAMELIB_ID)"'
@@ -187,15 +181,25 @@ $(B)/rt/%.o: runtime/%.m $(RT_HDRS)
 # linked to a temp file, then renamed over: a copy of the game still running keeps its (old) file - relinking in
 # place gets running copies killed by macOS (code signature of the changed pages). The temp file keeps the real name
 # (in a folder of its own): on Windows the import library records the name the game code library loads it by.
-$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(UPS_DEPS)
+$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ)
 	@mkdir -p $(dir $@)link
-	$(CXX) -o $(dir $@)link/$(notdir $@) $(filter-out $(UPS_DEPS),$^) $(UPS_LINK) $(LDFLAGS)
+	$(CXX) -o $(dir $@)link/$(notdir $@) $^ $(LDFLAGS)
 	mv -f $(dir $@)link/$(notdir $@) $@
 # the fetched upscaler DLLs next to the exe (also after fetching them into an up-to-date build)
 $(dir $(EXE))amd_fidelityfx_upscaler_vk.dll: $(FFX_DLL)
 	cp $< $@
 $(dir $(EXE))nvngx_dlss.dll: $(NGX_DLL)
 	cp $< $@
+# fe3h-dlss.dll, the bridge to DLSS (runtime/dlss/fe3h_dlss.h): what the menu's Get NVIDIA DLSS builds on a player's PC
+# (runtime/addons.c), here with NVIDIA's SDK from tools/fetch_dlss_sdk.sh. NVIDIA's library is built with MSVC: the MSVC
+# runtime pieces it needs (dlss/msvc_shim.c), and empty stand-ins for the MSVC-only libraries it names (msvcprt,
+# oldnames: the MinGW runtime provides what it uses). Builds with NVIDIA's files are never shared.
+DLSS_OBJ := $(B)/dlss/fe3h_dlss.o $(B)/dlss/msvc_shim.o
+$(B)/dlss/%.o: runtime/dlss/%.c runtime/dlss/fe3h_dlss.h runtime/dlss/sys.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -Wall -Wextra -Iruntime/dlss -I$(NGX_DIR)/include -c $< -o $@
+$(dir $(EXE))fe3h-dlss.dll: $(DLSS_OBJ) $(NGX_LIB) $(B)/ngx-stub/libmsvcprt.a $(B)/ngx-stub/libOLDNAMES.a
+	$(CC) -shared -o $@ $(DLSS_OBJ) $(NGX_LIB) -L$(B)/ngx-stub
 $(B)/ngx-stub/libmsvcprt.a $(B)/ngx-stub/libOLDNAMES.a:
 	@mkdir -p $(dir $@)
 	printf "!<arch>\n" > $@  # (an empty archive)
@@ -281,7 +285,7 @@ dist:
 	@[ -x build/zig/zig.exe ] || { echo "tools/fetch_zig.sh first (the compiler)"; exit 1; }
 	$(MAKE) B=$(WIN_B) DEPS=$(CURDIR)/build/deps-win RELEASE=1 DLSS=0 $(WIN_B)/fe3hrecomp.exe
 	! nm $(WIN_B)/fe3hrecomp.exe | grep ' f_70' >/dev/null  # (no game code inside)
-	! nm $(WIN_B)/fe3hrecomp.exe | grep -i ' NVSDK_NGX' >/dev/null  # (no NVIDIA code inside: DLSS is never in a release)
+	! nm $(WIN_B)/fe3hrecomp.exe | grep -i ' NVSDK_NGX' >/dev/null  # (no NVIDIA code inside: it is only ever in fe3h-dlss.dll)
 	rm -rf build/dist && mkdir -p "$(DIST)/gamelib-src"
 	cp $(WIN_B)/fe3hrecomp.exe $(WIN_B)/fe3hrecomp.dll.a "$(DIST)/"
 	tools/zig_slim.sh $(strip $(filter-out -Iruntime,$(GENFLAGS)))  # (zig with its runtime built ahead of time)
@@ -289,6 +293,8 @@ dist:
 	cp -R build/zig-slim "$(DIST)/zig"
 	cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gamelib_entry.c runtime/hle/hle_symbols.txt \
 	    "$(DIST)/gamelib-src/"
+	mkdir -p "$(DIST)/dlss-src" && cp runtime/dlss/fe3h_dlss.c runtime/dlss/fe3h_dlss.h runtime/dlss/msvc_shim.c \
+	    runtime/dlss/sys.h "$(DIST)/dlss-src/"  # (our bridge's source: Get NVIDIA DLSS builds it on the player's PC)
 	cp docs/icon/icon_1024.png "$(DIST)/icon.png"
 	cp third_party/fonts/Baloo2/Baloo2-SemiBold.ttf "$(DIST)/"  # (start screen font, OFL)
 	cp third_party/fonts/Baloo2/OFL.txt "$(DIST)/Baloo2-OFL.txt"
@@ -300,7 +306,7 @@ dist:
 	PATH="$(CURDIR)/build/deps-win/bin:$$PATH" ldd $(WIN_B)/fe3hrecomp.exe | awk '(/ucrt64/ || /deps-win/) && !/vulkan-1/ {print $$3}' | sort -u | \
 	    xargs -I{} cp -u {} "$(DIST)/"
 	! ls "$(DIST)" | grep -iE 'x264|x265|xvid|postproc'  # (no GPL codec libraries in the release)
-	! ls "$(DIST)" | grep -iE 'nvngx|nvsdk|fidelityfx'  # (no NVIDIA or AMD upscaler files: each player fetches AMD's)
+	! ls "$(DIST)" "$(DIST)/dlss-src" | grep -iE 'nvngx|nvsdk|fidelityfx|fe3h-dlss'  # (no NVIDIA or AMD files: each player fetches them)
 	cd "$(DIST)" && { find . -type f ! -name files.txt | sed 's|^\./||' | LC_ALL=C sort; echo files.txt; } > files.txt  # (what an update replaces: runtime/updater.c)
 	cd build/dist && if command -v zip >/dev/null; then zip -qr "FE3H-Recomp-$(VERSION)-windows.zip" "FE3H Recomp"; \
 	    else /c/Windows/System32/tar.exe -a -cf "FE3H-Recomp-$(VERSION)-windows.zip" "FE3H Recomp"; fi
