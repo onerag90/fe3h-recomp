@@ -199,7 +199,7 @@ $(B)/dlss/%.o: runtime/dlss/%.c runtime/dlss/fe3h_dlss.h runtime/dlss/sys.h
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -Wall -Wextra -Iruntime/dlss -I$(NGX_DIR)/include -c $< -o $@
 $(dir $(EXE))fe3h-dlss.dll: $(DLSS_OBJ) $(NGX_LIB) $(B)/ngx-stub/libmsvcprt.a $(B)/ngx-stub/libOLDNAMES.a
-	$(CC) -shared -o $@ $(DLSS_OBJ) $(NGX_LIB) -L$(B)/ngx-stub
+	$(CC) -shared -fuse-ld=lld -o $@ $(DLSS_OBJ) $(NGX_LIB) -L$(B)/ngx-stub  # (lld: GNU ld can't read MSVC's library)
 $(B)/ngx-stub/libmsvcprt.a $(B)/ngx-stub/libOLDNAMES.a:
 	@mkdir -p $(dir $@)
 	printf "!<arch>\n" > $@  # (an empty archive)
