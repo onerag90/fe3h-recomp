@@ -92,7 +92,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Why the driver hangs on them now (they built in under 0.25 s around 0.1.5) is open. Ruled out: the 0.2.1 edge clamp
   (`LARECOMP_EDGE_CLAMP=0`: still stuck, still grew). Not tested: fp16 snap (only touches fragment shaders, so unlikely).
 
-## Next release (0.2.4): plan
+## 0.2.4 (2026-11-14): what went in
 - Open from 0.2.3 (below): the Steam Deck with the new UI sizes; NVIDIA without resizable BAR; quick taps confirmed
   by players; Linux write tracking (opt-in).
 - **Settings window spacing** (1440p screenshots, 2026-11-13, 0.2.3): implemented in 0026 (page panel margin
@@ -169,7 +169,9 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
   the temporal upscalers (asked 2026-11-13: full source, SDK versions, how DLSS reaches the driver, licence).
 
-## Current state (2026-11-13, session 05)
+## Current state (2026-11-14, session 06)
+- **0.2.4 (2026-11-14):** Batch 3 (0020-0030) and the upscalers (Jack's PR + 0031-0046: Get AMD FSR / Get NVIDIA
+  DLSS, the DLSS bridge, the zig runtime for the game's CPU). Known: UI soft below Native with a temporal upscaler.
 - **0.2.3 (2026-11-13):** UI scaling (0004-0006, 0016) and upstream Batch 2 (0007-0014).
   - UI: ui_scale (launcher.mm; layout 1 at 1080 lines, half the growth above, `LARECOMP_UI_SCALE`), body text
     ui_body_px (27 px x ui_scale where larger, else 0.2.2's 39 px x h/1080 up to 29 px: the Deck, 800 lines, keeps

@@ -2,7 +2,7 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.2.4 (2026-11-14)
 
 ### Upscalers (by Jack)
 - **AMD FSR 3, AMD FSR 4 and NVIDIA DLSS** as Video > Upscaler choices (Windows), with **Upscaler quality** (Native,
@@ -15,6 +15,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   work right away; DLSS (the game builds a small bridge to it, `fe3h-dlss.dll`, on your PC) after a restart.
   Nothing is downloaded unless you accept. The game itself contains no NVIDIA code.
 - `--upscaler-overlay` shows the target and render sizes and which upscaler ran.
+- **Known:** with FSR 3 / 4 or DLSS below Native, the game's menus and text are softer than with FSR 1, because the
+  game draws them at the lower render size. To be addressed in a later version.
 
 ### Controllers
 - **Rumble.** The controller vibrates when the game makes it rumble. Settings > Controls has Rumble (on by default)
