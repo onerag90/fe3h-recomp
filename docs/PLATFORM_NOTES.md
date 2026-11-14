@@ -128,6 +128,18 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     plat_notice shows its SDL box off the main thread.
   - **Deferred:** upstream's confirm / back button convention (needs pad_nav, and the Deck is where it matters: no
     Deck tester). Only as an opt-in if ever.
+- **Temporal upscalers** (Jack's PR, merged session 06; follow-up 0031-0032): FSR 3 / FSR 4 / DLSS, default stays
+  FSR 1. Follow-up (implemented, compile- and link-checked here, not run): Hookshot's model for vendor files - AMD's MIT
+  API headers vendored (third_party/fidelityfx), AMD's DLL and NVIDIA's SDK fetched by tools/fetch_*_sdk.sh after
+  their licence is accepted, never committed or shipped; make dist builds DLSS=0 and checks for NVIDIA symbols and
+  vendor files. DLSS now through NVIDIA's nvsdk_ngx_d.lib (not the driver's exports) with
+  runtime/platform/ngx_msvc_shim.c (13 MSVC runtime symbols, weak) and empty libmsvcprt.a / libOLDNAMES.a stand-ins
+  (build/ngx-stub). Linux build fixed (guarded runs were outside _WIN32). Jack's own test: RTX 4090, direct-call DLSS.
+  - To validate: FSR 3 / FSR 4 on the RX 9070 (FSR 4) and RX 6800 XT (FSR 3 fallback); DLSS through the library on the
+    RTX 3050 Ti; the MSYS2 link with the SDK (guess: msvcprt / oldnames are the only missing default libs there);
+    UI sharpness on Performance (the UI is drawn at the render size, then composited); a build without SDKs; Linux.
+  - Release players: FSR 3 / 4 only with the DLL placed by hand until the start screen can fetch it (after AMD's
+    licence). DLSS never in releases.
 - d92cc2a (BRX jump-table targets) as a single test for the hung AMD compute
   shaders (translator change: every shader rebuilds once).
 - Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for

@@ -106,10 +106,12 @@ Requirements: Windows 10+ x86-64, a CPU with AVX2 and a GPU with Vulkan 1.3.
    [docs/BUILD-windows.md](docs/BUILD-windows.md), which LAS wrote for Link's Awakening; the steps are the same.
 2. **Game files:** put your extracted `exefs/` and `romfs/` in `extracted/` and set them up on the start screen as
    in LAS. The game reads `extracted/romfs/` directly (no `romfs.bin` image any more).
-3. **Upscaler SDK files** (NVIDIA DLSS, AMD FSR 3 / FSR 4): `third_party/DLSS` and `third_party/FidelityFX-SDK` are not in
-   the repository. Fetch them with the commands in [upscaling.md](upscaling.md#14-getting-the-sdk-files) before building;
-   without them `upscale.c` doesn't compile. Also see its [line-endings note](upscaling.md#55-line-endings-and-the-game-code-id)
-   if you build from a Windows checkout.
+3. **Optional: the upscalers' vendor files** (AMD FSR 3 / FSR 4, NVIDIA DLSS). They aren't in the repository or the
+   releases; each script shows the vendor's licence and downloads only if you accept it:
+   `tools/fetch_ffx_sdk.sh` (AMD's DLL) and `tools/fetch_dlss_sdk.sh` (NVIDIA's DLSS SDK: the build then has DLSS;
+   **don't share builds made with it**). Without them the build has FSR 1 and bilinear. See
+   [upscaling.md](upscaling.md#14-getting-the-sdk-files), and its
+   [line-endings note](upscaling.md#55-line-endings-and-the-game-code-id) if you build from a Windows checkout.
 4. **Build**, from an MSYS2 UCRT64 shell:
    ```
    make gen          # once: recompile the game code from extracted/exefs into generated/
@@ -166,7 +168,9 @@ Translation mods replace one English text: the US one (Settings > Game > Languag
   keeps battles much smoother (the battle lighting's cost grows with the pixel count). 150% or 200% renders above
   your display and shrinks the image to it: the smoothest edges, if your GPU has room. **Sharpening** (Default, High,
   Low or Off) sets how crisp the final image is; Default doesn't sharpen at Match display.
-- **Upscaler:** AMD FSR 3, AMD FSR 4 (Radeon RX 9000) and NVIDIA DLSS (GeForce RTX) are temporal upscalers. While
+- **Upscaler:** AMD FSR 3, AMD FSR 4 (Radeon RX 9000) and NVIDIA DLSS (GeForce RTX) are temporal upscalers. FSR 3 / 4
+  need AMD's `amd_fidelityfx_upscaler_vk.dll` next to `fe3hrecomp.exe` (not included: AMD's, under AMD's licence; see
+  [upscaling.md](upscaling.md#52-build-and-run)); DLSS is only in builds made with NVIDIA's SDK. While
   one of them is selected, **Upscaler quality** sets the render size instead of Internal resolution. Its Native level
   is anti-aliasing only: DLAA with DLSS, Native AA with FSR. Anti-aliasing (SMAA) is greyed out, because they
   anti-alias the image themselves. See [upscaling.md](upscaling.md).
@@ -256,6 +260,14 @@ Nothing owned by Nintendo is ever committed: no game files, no extracted or gene
   1.1, `third_party/fonts/EBGaramond/OFL.txt`).
 - **[AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR)** (MIT) and
   **[SMAA](https://github.com/iryoku/smaa)** (MIT), as used by LAS.
+- **Temporal upscalers** by Jack (ImJacksLackOfBeetus): AMD FSR 3 / FSR 4 and NVIDIA DLSS, the crash guard and the
+  upscaler overlay ([upscaling.md](upscaling.md)).
+- **AMD FSR 3 and FSR 4:** builds use AMD FidelityFX Super Resolution 3 and 4 through AMD's MIT-licensed FidelityFX
+  API headers (`third_party/fidelityfx`); AMD's DLL is never bundled (each player or builder fetches it under AMD's
+  licence). AMD, Radeon and FidelityFX are trademarks of Advanced Micro Devices, Inc.
+- **NVIDIA DLSS:** builds made with NVIDIA's DLSS SDK (optional, downloaded by each build after accepting NVIDIA's
+  licence, never bundled) use NVIDIA DLSS Super Resolution, NVIDIA's technology. NVIDIA and DLSS are trademarks of
+  NVIDIA Corporation.
 - **Libraries:** [SDL 3](https://libsdl.org) (zlib), [FFmpeg](https://ffmpeg.org) (LGPL),
   [Dear ImGui](https://github.com/ocornut/imgui) (MIT),
   [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) (MIT),

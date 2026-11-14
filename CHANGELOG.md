@@ -4,6 +4,16 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ## Unreleased
 
+### Upscalers (by Jack)
+- **AMD FSR 3, AMD FSR 4 and NVIDIA DLSS** as Video > Upscaler choices (Windows), with **Upscaler quality** (Native,
+  Quality, Balanced, Performance, Ultra Performance). Native is anti-aliasing only: DLAA with DLSS, Native AA with FSR.
+  The default stays AMD FSR 1. If a temporal upscaler can't run or fails, the game falls back to FSR 1 by itself, and
+  a crash guard keeps a faulting driver or DLL from taking the game down.
+- **Neither vendor's files are included.** FSR 3 / 4 need AMD's `amd_fidelityfx_upscaler_vk.dll` next to the exe
+  (upscaling.md says where to get it, under AMD's licence). DLSS is only in builds made from source with NVIDIA's SDK
+  (`tools/fetch_dlss_sdk.sh`, after accepting NVIDIA's licence); the releases don't have it.
+- `--upscaler-overlay` shows the target and render sizes and which upscaler ran.
+
 ### Controllers
 - **Rumble.** The controller vibrates when the game makes it rumble. Settings > Controls has Rumble (on by default)
   and Rumble intensity (25 / 50 / 75 / 100%). It stops while the menu is open or the window is in the background.
@@ -28,7 +38,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - The log: `[rumble] unavailable: ...` once when a controller can't rumble; `[input] gamepad: <name> (switched)` when
   the game moves to another controller; `[save] SAVE FAILED ...` with the reason.
 
-From LAS Recomp; thanks to peiikai and its contributors (gitarre1234rr5, hjqcan).
+From LAS Recomp; thanks to peiikai and its contributors (gitarre1234rr5, hjqcan). The upscalers are Jack's
+(ImJacksLackOfBeetus) work.
 
 ## 0.2.3 (2026-11-13)
 
