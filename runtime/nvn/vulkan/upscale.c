@@ -353,6 +353,17 @@ static HMODULE load_next_to_exe(const char *name) {
     return LoadLibraryA(name);
 }
 
+// Whether a DLL sits next to fe3hrecomp.exe, without loading it (the menu asks before the first upscaled frame).
+static bool present_next_to_exe(const char *name) {
+    char p[1100];
+    if (!plat_exe_path(p, sizeof p - 64)) return true;  // (can't tell: say nothing)
+    char *s = strrchr(p, '\\'), *f = strrchr(p, '/');
+    if (f > s) s = f;
+    if (!s) return true;
+    snprintf(s + 1, sizeof p - (size_t)(s + 1 - p), "%s", name);
+    return GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES;
+}
+
 static VkFormat rgba_unorm(VkFormat f) { return f == VK_FORMAT_R8G8B8A8_SRGB ? VK_FORMAT_R8G8B8A8_UNORM : f == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM : f; }
 
 // ---------------------------------------------------------------- AMD FSR 3 / 4 (FidelityFX API)
@@ -896,7 +907,7 @@ const char *ups_status(int u) {
 #endif
     } else if (u == UPSCALE_FSR3 || u == UPSCALE_FSR4) {
         if (fx.faulted) return "AMD FSR 3 / 4 failed inside its DLL and was switched off (see fe3hrecomp.log). AMD FSR 1 is used instead.";
-        if (fx.tried && !fx.ok)
+        if ((fx.tried && !fx.ok) || (!fx.tried && !present_next_to_exe("amd_fidelityfx_upscaler_vk.dll")))
             return "AMD FSR 3 / 4 need AMD's amd_fidelityfx_upscaler_vk.dll next to fe3hrecomp.exe. It isn't included (it's AMD's, "
                    "under AMD's licence): see upscaling.md. AMD FSR 1 is used instead.";
         if (u == UPSCALE_FSR4 && fx.fsr4_checked && !fx.fsr4_ok) return "AMD FSR 4 needs a supported AMD Radeon GPU: FSR 3 is used instead.";
