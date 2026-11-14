@@ -290,9 +290,10 @@ The FidelityFX SDK licence allows installing, copying and distributing the Softw
 - [ ] The guard cases of [§3.3](#33-what-was-tested) on the library path
 - [x] FSR 3 and FSR 4 tested on a Radeon RX 9070 (driver 26.8.1): AMD's Vulkan DLL offers FSR 4.1.2 there; every quality level, quality changes (context per render size)
 - [ ] FSR 4 on an older Radeon (expected: FSR 3 instead)
-- [ ] Get AMD FSR (the menu fetches AMD's DLL after showing AMD's licence): implemented, not tested yet
-- [ ] Get NVIDIA DLSS (the menu fetches NVIDIA's SDK after showing NVIDIA's licence and builds `fe3h-dlss.dll`): implemented, not tested yet
-- [ ] DLSS through the bridge on a GeForce RTX (built by `make`, and by Get NVIDIA DLSS)
+- [x] Get AMD FSR from a release folder on the RX 9070 (2026-11-14): licence, download, FSR 4.1.2 running without a restart
+- [x] Get NVIDIA DLSS from a release folder on the RTX 3050 Ti laptop (2026-11-14): licence, download, the bridge built with the shipped zig, DLSS 1280x720 -> 1920x1080 after a restart. Needed 0044: the shipped zig's runtime had been built for the build machine's CPU (illegal instruction inside the bridge on the laptop)
+- [ ] The bridge built by `make` (MSYS2 clang, 0043) run on a GeForce RTX
+- [ ] Cancel, offline, a read-only game folder
 
 ---
 

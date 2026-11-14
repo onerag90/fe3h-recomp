@@ -147,7 +147,12 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     fault happened). The first DLSS frame stalls ~6.5 s (feature creation / model load).
   - To validate: RX 6800 XT (FSR 4 -> FSR 3 fallback); the MSYS2 link with the SDK (guess: msvcprt / oldnames are the only missing default libs there);
     UI sharpness on Performance (the UI is drawn at the render size, then composited); a build without SDKs; Linux.
-  - Get AMD FSR / Get NVIDIA DLSS (0041+, implemented, compile-checked; not run yet): Settings > Video rows under
+  - Get AMD FSR / Get NVIDIA DLSS (0041-0044). Validated 2026-11-14 from release folders: Get AMD FSR on the RX 9070
+    (FSR 4.1.2 without a restart); Get NVIDIA DLSS on the RTX 3050 Ti laptop (bridge built there, DLSS after a
+    restart). The first laptop try faulted (0xC000001D, illegal instruction) inside the bridge: tools/zig_slim.sh had
+    built the shipped zig's runtime for the desktop's CPU (no -mcpu on the probe link). 0044 builds it for the game's
+    CPU and stops make dist on AVX-512 in it. The game code links against the same runtime: a fresh game-code build
+    from a 0044 release is still to be checked. Design: Settings > Video rows under
     the Upscaler (runtime/addons.c, menu.mm addon_rows). Licence first (downloaded, shown, or opened in a browser),
     then the pinned files from raw.githubusercontent.com with curl.exe, each checked by size + SHA-256. AMD's DLL is
     used without a restart (ffx_retry_check). DLSS: the exe no longer links NGX at all; runtime/dlss/ is our bridge
