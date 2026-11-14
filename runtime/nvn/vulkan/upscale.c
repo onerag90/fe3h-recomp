@@ -376,7 +376,7 @@ static struct {
     PfnFfxDispatch dispatch;
     ffxContext ctx;
     int kind;                 // UPSCALE_FSR3 / UPSCALE_FSR4 the context was made for
-    uint32_t ow, oh, flags;
+    uint32_t ow, oh, rw, rh, flags;
     bool fsr4_ok, fsr4_checked;
     bool faulted;  // a call into the DLL raised an exception (ffx_run_guarded)
     char ver[32];
@@ -428,10 +428,13 @@ static void ffx_destroy(void) {
     fx.ctx = NULL;
 }
 
-// The FidelityFX context for this upscaler kind, output size and flags; (re)created when any of them changes.
-// FSR 4 asks for the 4.x provider, FSR 3 for the 3.x one.
-static bool ffx_context(int kind, uint32_t ow, uint32_t oh, uint32_t flags) {
-    if (fx.ctx && fx.kind == kind && fx.ow == ow && fx.oh == oh && fx.flags == flags) return true;
+// The FidelityFX context for this upscaler kind, output size, render size and flags; (re)created when any of them
+// changes. FSR 4 asks for the 4.x provider, FSR 3 for the 3.x one. (The render size too: a quality change replaces the
+// input images, and FSR 4 kept running on a context from before crashed inside the DLL going from Balanced back to
+// Quality - RX 9070, 2026-11-14. Guess: a new image with an old one's handle. A quality change now costs a context.)
+static bool ffx_context(int kind, uint32_t ow, uint32_t oh, uint32_t rw, uint32_t rh, uint32_t flags) {
+    if (fx.ctx && fx.kind == kind && fx.ow == ow && fx.oh == oh && fx.rw == rw && fx.rh == rh && fx.flags == flags)
+        return true;
     ffx_destroy();
     char name[32] = "";
     uint64_t id = ffx_version(kind == UPSCALE_FSR4 ? 4 : 3, name, sizeof name);
@@ -449,9 +452,9 @@ static bool ffx_context(int kind, uint32_t ow, uint32_t oh, uint32_t flags) {
         fx.ctx = NULL;
         return false;
     }
-    fx.kind = kind; fx.ow = ow; fx.oh = oh; fx.flags = flags;
+    fx.kind = kind; fx.ow = ow; fx.oh = oh; fx.rw = rw; fx.rh = rh; fx.flags = flags;
     snprintf(fx.ver, sizeof fx.ver, "%s", name);
-    LOG("[fsr] FSR %s context: up to %ux%u\n", name, ow, oh);
+    LOG("[fsr] FSR %s context: %ux%u -> %ux%u\n", name, rw, rh, ow, oh);
     return true;
 }
 
@@ -491,7 +494,7 @@ static bool ffx_run(VkCommandBuffer cb, int kind, TexBackend *color, TexBackend 
     if (!ffx_load()) return false;
     uint32_t flags = (g.inverted ? FFX_UPSCALE_ENABLE_DEPTH_INVERTED : 0) | (g.infinite ? FFX_UPSCALE_ENABLE_DEPTH_INFINITE : 0) |
                      FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE;
-    if (!ffx_context(kind, out->width, out->height, flags)) return false;
+    if (!ffx_context(kind, out->width, out->height, g.rw, g.rh, flags)) return false;
     struct ffxDispatchDescUpscale d = {.header = {.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE}, .commandList = cb};
     d.color = ffx_res(color, false);
     d.depth = ffx_res(&imgs[IMG_DEPTH], false);
