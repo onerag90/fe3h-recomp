@@ -113,6 +113,7 @@ override DLSS := $(filter 1,$(DLSS))
 UPS_INC  := -Ithird_party/fidelityfx/api/include -Ithird_party/fidelityfx/upscalers/include \
             $(if $(DLSS),-I$(NGX_DIR)/include -DUPS_DLSS)
 UPS_DLLS := $(wildcard $(FFX_DLL)) $(if $(DLSS),$(NGX_DLL))
+UPS_COPIES = $(addprefix $(dir $(EXE)),$(notdir $(UPS_DLLS)))  # (= : EXE is set further down)
 # NVIDIA's library is built with MSVC: the MSVC runtime pieces it needs (platform/ngx_msvc_shim.c), and empty stand-ins
 # for the MSVC-only libraries it names (msvcprt, oldnames: the MinGW runtime provides what it uses)
 UPS_LINK := $(if $(DLSS),$(B)/rt/platform/ngx_msvc_shim.o $(NGX_LIB) -L$(B)/ngx-stub)
@@ -138,7 +139,7 @@ RT_OBJ   := $(patsubst runtime/%.c,$(B)/rt/%.o,$(RT_SRC))
 RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(DEPINC) $(OSFLAGS) $(UPS_INC)
 CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn $(DEPINC)
 
-all: $(EXE) $(if $(GEN_SRC),$(GAMELIB))
+all: $(EXE) $(if $(GEN_SRC),$(GAMELIB)) $(UPS_COPIES)
 
 $(B)/obj/%.o: $(GEN)/%.c runtime/cpu.h
 	@mkdir -p $(dir $@)
@@ -190,7 +191,11 @@ $(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(UPS_DEPS)
 	@mkdir -p $(dir $@)link
 	$(CXX) -o $(dir $@)link/$(notdir $@) $(filter-out $(UPS_DEPS),$^) $(UPS_LINK) $(LDFLAGS)
 	mv -f $(dir $@)link/$(notdir $@) $@
-	$(if $(strip $(UPS_DLLS)),cp -u $(UPS_DLLS) $(dir $@))
+# the fetched upscaler DLLs next to the exe (also after fetching them into an up-to-date build)
+$(dir $(EXE))amd_fidelityfx_upscaler_vk.dll: $(FFX_DLL)
+	cp $< $@
+$(dir $(EXE))nvngx_dlss.dll: $(NGX_DLL)
+	cp $< $@
 $(B)/ngx-stub/libmsvcprt.a $(B)/ngx-stub/libOLDNAMES.a:
 	@mkdir -p $(dir $@)
 	printf "!<arch>\n" > $@  # (an empty archive)
