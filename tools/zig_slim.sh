@@ -22,6 +22,8 @@ flags=()  # (the game code's flags as gamebuild.c add_cflags passes them to zig)
 for f in "$@"; do
     case $f in -march=*) c=${f#-march=}; flags+=("-mcpu=${c//-/_}") ;; *) flags+=("$f") ;; esac
 done
+cpu=()  # (the CPU the runtime is built for: the game's, never this machine's - zig builds its libc and compiler_rt
+for f in "${flags[@]}"; do case $f in -mcpu=*) cpu+=("$f") ;; esac; done  # for the link's target CPU, native if none)
 
 # 1. the headers: what the generated C (cpu.h, simd.h) and tools/gamelib_entry.c include
 printf '#include "cpu.h"\n#include "simd.h"\n' > $W/probe.c
@@ -43,7 +45,7 @@ printf 'LIBRARY lasrecomp.exe\nEXPORTS\nprobe_host\n' > $W/host.def
 printf 'void probe_host(void);\n__declspec(dllexport) void probe(void) { probe_host(); }\n' > $W/dll.c
 ZA=$PWD/$Z/zig.exe
 (cd $W && $ZA dlltool -d host.def -l host.a -m i386:x86-64 && $ZA cc "${flags[@]}" -c dll.c -o dll.o &&
-    $ZA cc -shared -o probe.dll dll.o host.a -v 2> link.log) || { echo "tools/zig_slim.sh: probe link failed ($W/link.log)"; exit 1; }
+    $ZA cc "${cpu[@]}" -shared -o probe.dll dll.o host.a -v 2> link.log) || { echo "tools/zig_slim.sh: probe link failed ($W/link.log)"; exit 1; }
 line=$(grep '^lld-link ' $W/link.log | tail -1 | tr -d '\r')
 [ -n "$line" ] || { echo "tools/zig_slim.sh: no lld-link line in $W/link.log"; exit 1; }
 : > $O/rt/link.rsp
@@ -80,6 +82,11 @@ if [ -f third_party/DLSS/include/nvsdk_ngx.h ]; then
         "-LIBPATH:$(cygpath -w "$OA/rt")" -NODEFAULTLIB:MSVCRT -NODEFAULTLIB:OLDNAMES -NODEFAULTLIB:msvcprt \
         -NODEFAULTLIB:uuid.lib) || { echo "tools/zig_slim.sh: the slim zig's DLSS bridge link failed"; exit 1; }
     echo "fe3h-dlss.dll links with the slim zig ($W/fe3h-dlss.dll: a check, not shipped)"
+fi
+# no AVX-512 in the runtime: built for an AVX-512 build machine, it would fault on players' PCs without it
+# (suspected cause of an illegal instruction inside fe3h-dlss.dll on the RTX 3050 Ti laptop, 2026-11-14)
+if objdump -d $O/rt/*.lib $O/rt/*.obj 2>/dev/null | grep -q '%zmm'; then
+    echo "tools/zig_slim.sh: the runtime in $O/rt uses AVX-512: it must be built for the game's CPU (${cpu[*]:-none given})"; exit 1
 fi
 built=$(find $W/cache2 -name '*.lib' | wc -l)
 [ "$built" = 0 ] || { echo "tools/zig_slim.sh: the slim zig still built $built libraries"; exit 1; }
