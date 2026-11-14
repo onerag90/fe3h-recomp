@@ -49,9 +49,34 @@ W EXCEPTION_DISPOSITION ngx_gs_handler_eh(void *rec, void *frame, void *ctx, voi
 // floating point is used (MSVC's marker)
 W int ngx_fltused __asm__("_fltused") = 0x9875;
 
-// Control Flow Guard's indirect-call dispatch, without CFG: jump to the target in rax (__guard_check_icall_fptr,
-// which the library also calls through, comes from the MinGW runtime)
-__asm__(".weak __guard_dispatch_icall_dummy\n__guard_dispatch_icall_dummy:\n\tjmp *%rax\n");
+// Control Flow Guard's indirect-call dispatch, without CFG: jump to the target in rax. A naked function, so it is
+// in .text whatever section a top-level asm statement would land in.
+void ngx_guard_dispatch(void) __asm__("__guard_dispatch_icall_dummy");
+__attribute__((weak, naked)) void ngx_guard_dispatch(void) { __asm__ volatile("jmp *%rax"); }
+
+// NVIDIA's library calls through __guard_check_icall_fptr before indirect calls. MinGW's runtime defines that pointer
+// (cfguard support), but with MSYS2's runtime it pointed into a data section, so the first call faulted "executing"
+// there (RTX 3050 Ti, 2026-11-14: fe3hrecomp.exe+0x2667d0, just before __guard_dispatch_icall_fptr in .rdata, during
+// Init_with_ProjectID). Before NGX is first called, both pointers are checked and, if their target isn't executable,
+// pointed at no-op code of ours (the image has no CFG, so the loader never sets them). 1: something was replaced.
+extern void *__guard_check_icall_fptr, *__guard_dispatch_icall_fptr;
+__attribute__((naked)) static void ngx_guard_check_nop(void) { __asm__ volatile("ret"); }
+static int guard_fix(void **slot, void *code) {
+    MEMORY_BASIC_INFORMATION mi;
+    if (VirtualQuery(*slot, &mi, sizeof mi) && (mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
+                                                              PAGE_EXECUTE_WRITECOPY)))
+        return 0;  // (executable: fine)
+    DWORD old;
+    if (!VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) return 0;
+    *slot = code;
+    VirtualProtect(slot, sizeof *slot, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), NULL, 0);
+    return 1;
+}
+int ngx_guard_pointers_fix(void) {
+    return guard_fix(&__guard_check_icall_fptr, (void *)ngx_guard_check_nop) |
+           guard_fix(&__guard_dispatch_icall_fptr, (void *)ngx_guard_dispatch) << 1;
+}
 
 // Thread-safe function-local statics (MSVC's _Init_thread_*): *once is 0 before, -1 while one thread runs the
 // initializer, then the epoch it finished in; each thread's _Init_thread_epoch is the newest epoch it has seen.

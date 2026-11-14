@@ -760,6 +760,11 @@ static bool ngx_load(void) {
     snprintf(ng.fp, sizeof ng.fp, "%lx%08lx-%lx%08lx", (unsigned long)fad.nFileSizeHigh, (unsigned long)fad.nFileSizeLow,
              (unsigned long)fad.ftLastWriteTime.dwHighDateTime, (unsigned long)fad.ftLastWriteTime.dwLowDateTime);
     LOG("[dlss] NGX core %ls (%s)\n", ng.core_file, ng.fp);
+    {
+        extern int ngx_guard_pointers_fix(void);  // (platform/ngx_msvc_shim.c)
+        int f = ngx_guard_pointers_fix();
+        if (f) LOG("[dlss] Control Flow Guard pointers pointed at data (MinGW runtime): replaced (%d)\n", f);
+    }
     ng.ok = true;
     return true;
 }
