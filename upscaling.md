@@ -243,7 +243,8 @@ The FidelityFX SDK licence allows installing, copying and distributing the Softw
 - [x] DLSS through NVIDIA's own library, not the driver's exports
 - [x] Credits name both vendors' technologies and trademarks (README)
 - [ ] The NGX library path run on a GeForce RTX, and the cases of [§3.3](#33-what-was-tested) on it
-- [ ] FSR 3 and FSR 4 tested on Radeon GPUs, or FSR 4 removed from the menu until it is
+- [x] FSR 3 and FSR 4 tested on a Radeon RX 9070 (driver 26.8.1): AMD's Vulkan DLL offers FSR 4.1.2 there; every quality level, quality changes (context per render size)
+- [ ] FSR 4 on an older Radeon (expected: FSR 3 instead)
 - [ ] A way for players to get AMD's DLL without building (the start screen fetching it after showing AMD's licence): until then FSR 3 / 4 are for those who place the DLL themselves
 
 ---

@@ -135,8 +135,13 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   vendor files. DLSS now through NVIDIA's nvsdk_ngx_d.lib (not the driver's exports) with
   runtime/platform/ngx_msvc_shim.c (13 MSVC runtime symbols, weak) and empty libmsvcprt.a / libOLDNAMES.a stand-ins
   (build/ngx-stub). Linux build fixed (guarded runs were outside _WIN32). Jack's own test: RTX 4090, direct-call DLSS.
-  - To validate: FSR 3 / FSR 4 on the RX 9070 (FSR 4) and RX 6800 XT (FSR 3 fallback); DLSS through the library on the
-    RTX 3050 Ti; the MSYS2 link with the SDK (guess: msvcprt / oldnames are the only missing default libs there);
+  - Validated on the RX 9070 (26.8.1, 1440p, 2026-11-14): AMD's DLL offers FSR 4.1.2 / 3.1.6 / 2.3.4; FSR 4 and FSR 3
+    run at every quality level, 60 fps. A quality change crashed inside AMD's DLL (caught: FSR 1 for the rest of the
+    run) until 0035 (new context per render size): fixed there, cycled both ways several times. The build without SDKs
+    and the menu messages (0033) work; the DLL copy step needed 0034. FSR 4 Native adds ~1 GB commit.
+  - Known: the game's UI is drawn at the render size, so below Native menus and text are soft (0036 says so in the
+    menu). Drawing the UI at the output size is the real fix: to discuss with Jack, not for the first release.
+  - To validate: RX 6800 XT (FSR 4 -> FSR 3 fallback); DLSS through the library on the RTX 3050 Ti; the MSYS2 link with the SDK (guess: msvcprt / oldnames are the only missing default libs there);
     UI sharpness on Performance (the UI is drawn at the render size, then composited); a build without SDKs; Linux.
   - Release players: FSR 3 / 4 only with the DLL placed by hand until the start screen can fetch it (after AMD's
     licence). DLSS never in releases.
