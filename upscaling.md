@@ -218,7 +218,7 @@ What triggers the fallback:
 | A hardware or C++ exception inside the FidelityFX DLL (caught) | Fallback for the rest of the run | "AMD FSR 3 / 4 failed inside its DLL and was switched off ... AMD FSR 1 is used instead." |
 | FSR 4 unavailable | FSR 3 (not FSR 1) | "AMD FSR 4 needs a supported AMD Radeon GPU: FSR 3 is used instead." |
 
-The `--debug-overlay` window shows it too: **Upscaler** reads "AMD FSR 1 (fallback)", **Chosen** shows what was selected, and **Running** says "fallback: AMD FSR 1 (DLSS off)". A frame with no 3D scene still reads "idle".
+The `--upscaler-overlay` window shows it too: **Upscaler** reads "AMD FSR 1 (fallback)", **Chosen** shows what was selected, and **Running** says "fallback: AMD FSR 1 (DLSS off)". A frame with no 3D scene still reads "idle".
 
 ### 3.2 The crash guard
 
@@ -356,7 +356,7 @@ Render size as a share of the display: Quality 67%, Balanced 59%, Performance 50
 
 | Switch | Effect |
 |---|---|
-| `--debug-overlay` (command line) | A window with the target and render sizes, the upscaler in use (and the one chosen, if it fell back) and what ran on the last frame |
+| `--upscaler-overlay` (command line) | A window with the target and render sizes, the upscaler in use (and the one chosen, if it fell back) and what ran on the last frame |
 | `LARECOMP_NO_DLSS=1` | DLSS off; falls back to FSR 1 ([§3](#3-failure-and-fallback)) |
 | `LARECOMP_NGX_FAULT_TEST=init\|create\|eval\|ffx\|hard` | Test hook for the crash guard: faults on purpose at that call |
 | `LARECOMP_UPS_TRACE=1` | Logs each frame's reset flag, jitter, jittered draw count and the draw order into the presented image |

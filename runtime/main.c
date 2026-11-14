@@ -163,11 +163,11 @@ static void boot(const char *root) {
     kernel_run_main(t, t->handle, 0, init_fn, fini_fn);  // nn::init::Start(thread_handle, args_region, init, fini)
 }
 
-// --debug-overlay: a small window over the game with the output and render resolutions and the upscaler (ui/menu.mm)
-bool g_debug_overlay;
+// --upscaler-overlay: a small window over the game with the output and render resolutions and the upscaler (ui/menu.mm)
+bool g_upscaler_overlay;
 
-// Upscalers (debugging): --debug-overlay turns on g_debug_overlay, a small window with the target and render resolutions,
-// the upscaler and what it ran last frame (ui/menu.mm debug_overlay_draw).
+// Upscalers (debugging): --upscaler-overlay turns on g_upscaler_overlay, a small window with the target and render resolutions,
+// the upscaler and what it ran last frame (ui/menu.mm upscaler_overlay_draw).
 int main(int argc, char **argv) {
     plat_init();
 #ifdef _WIN32
@@ -187,7 +187,7 @@ int main(int argc, char **argv) {
     static char arg_root[1024];
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--play")) skip_launcher = true;
-        else if (!strcmp(argv[i], "--debug-overlay")) g_debug_overlay = true;
+        else if (!strcmp(argv[i], "--upscaler-overlay")) g_upscaler_overlay = true;
         else if (argv[i][0] != '-' && !realpath(argv[i], arg_root)) root = argv[i];  // (relative to where we started)
         else if (argv[i][0] != '-') root = arg_root;
     }

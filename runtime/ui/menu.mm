@@ -946,17 +946,17 @@ void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, v
     g_font = f0, g_font_big = f1;
 }
 
-// --debug-overlay (main.c): output and render resolutions, the upscaler and its quality, and what it did this frame
-extern "C" bool g_debug_overlay;
+// --upscaler-overlay (main.c): output and render resolutions, the upscaler and its quality, and what it did this frame
+extern "C" bool g_upscaler_overlay;
 #ifndef __APPLE__
-extern "C" const char *ups_debug_line(void);  // nvn/vulkan/upscale.c
+extern "C" const char *ups_overlay_line(void);  // nvn/vulkan/upscale.c
 extern "C" int ups_effective_upscaler(void);  // (same file: the upscaler in use - AMD FSR 1 when the chosen temporal one is unavailable)
 #endif
-static void debug_overlay_draw(ImGuiIO &io, float scale, double tw, double th) {
+static void upscaler_overlay_draw(ImGuiIO &io, float scale, double tw, double th) {
     (void)io;
     ImGui::SetNextWindowPos(ImVec2(16 * scale, 16 * scale), 0, ImVec2(0, 0));
     ImGui::SetNextWindowBgAlpha(0.6f);
-    ImGui::Begin("##debug_overlay", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+    ImGui::Begin("##upscaler_overlay", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                                               ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing |
                                               ImGuiWindowFlags_NoSavedSettings);
     float sx, sy;
@@ -974,7 +974,7 @@ static void debug_overlay_draw(ImGuiIO &io, float scale, double tw, double th) {
     ImGui::SetWindowFontScale(0.6f);
     const char *why = NULL, *ran = NULL;
 #ifndef __APPLE__
-    if (UPSCALE_TEMPORAL(u)) { why = ups_status(u); ran = ups_debug_line(); }
+    if (UPSCALE_TEMPORAL(u)) { why = ups_status(u); ran = ups_overlay_line(); }
 #endif
     float col = ImGui::CalcTextSize("Upscaler").x + ImGui::GetStyle().ItemSpacing.x * 3;  // (the values' column)
     auto row = [col](const char *k, const char *v) {
@@ -995,7 +995,7 @@ static void debug_overlay_draw(ImGuiIO &io, float scale, double tw, double th) {
     ImGui::End();
 }
 
-// Upscalers: --debug-overlay (g_debug_overlay, main.c) keeps this running to draw debug_overlay_draw() even when no other
+// Upscalers: --upscaler-overlay (g_upscaler_overlay, main.c) keeps this running to draw upscaler_overlay_draw() even when no other
 // overlay is shown.
 #ifdef __APPLE__
 void menu_render(id<MTLDevice> dev, id<MTLCommandBuffer> cb, id<MTLTexture> target) {
@@ -1009,7 +1009,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     bool trk = !open && tracker_overlay_wanted();
     bool chaos = !open && chaos_overlay_wanted();
     bool kbd = g_kbd.load() == 1;
-    if (!open && !kbd && !g_settings.show_fps && !inv && !trk && !chaos && !g_debug_overlay) {
+    if (!open && !kbd && !g_settings.show_fps && !inv && !trk && !chaos && !g_upscaler_overlay) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         return;
     }
@@ -1064,7 +1064,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::End();
     }
 
-    if (g_debug_overlay) debug_overlay_draw(io, scale, tw, th);
+    if (g_upscaler_overlay) upscaler_overlay_draw(io, scale, tw, th);
 
     if (trk) tracker_overlay_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont());
     if (chaos) chaos_overlay_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont());

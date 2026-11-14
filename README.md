@@ -116,7 +116,7 @@ Requirements: Windows 10+ x86-64, a CPU with AVX2 and a GPU with Vulkan 1.3.
    make -j$(nproc)   # every core: after make gen, hundreds of files compile
    ```
 5. **Run:** `./build/fe3hrecomp.exe extracted --play > run.log 2>&1`
-   Add `--debug-overlay` to show a small window in the top-left corner with the output and render resolutions, the
+   Add `--upscaler-overlay` to show a small window in the top-left corner with the output and render resolutions, the
    upscaler, its quality level, and what it ran on the last frame.
 
 ### DLC

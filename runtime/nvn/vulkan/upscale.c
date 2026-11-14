@@ -924,8 +924,8 @@ static bool ngx_run(VkCommandBuffer cb, TexBackend *color, TexBackend *out, bool
 }
 #endif  // _WIN32
 
-static char g_dbg[128];  // the last present's upscale, for the debug overlay (ups_debug_line)
-const char *ups_debug_line(void) {
+static char g_dbg[128];  // the last present's upscale, for the upscaler overlay (ups_overlay_line)
+const char *ups_overlay_line(void) {
     int u = g_settings.upscaler;
     if (temporal(u) && !ups_temporal_selected()) {  // (ups_present isn't called any more: say what runs instead)
         static char fb[64];
@@ -947,7 +947,7 @@ bool ups_temporal_selected(void) {
 #endif
 }
 
-// Why the chosen upscaler can't be used here (shown in the menu and the debug overlay), or "" when it works.
+// Why the chosen upscaler can't be used here (shown in the menu and the upscaler overlay), or "" when it works.
 const char *ups_status(int u) {
 #ifdef _WIN32
     if (u == UPSCALE_DLSS) {
@@ -1116,7 +1116,7 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
 // Called once per presented frame (exec.c post_process). Returns the frame: the game's own image at the same size
 // (DLAA / Native AA, the upscaler already ran at the cut), or the UI composited over the upscaled scene. Returns
 // VK_NULL_HANDLE for a frame with no 3D scene (menus, title): exec.c then takes its ordinary path. Ends the frame's
-// tracking (frame_end) and records what ran for the debug overlay.
+// tracking (frame_end) and records what ran for the upscaler overlay.
 VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh) {
     VkImageView res = VK_NULL_HANDLE;
 #ifdef _WIN32
@@ -1146,7 +1146,7 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
         if (g.cut && g.up_ok) { g.last_rw = g.rw; g.last_rh = g.rh; g.last_ow = g.up_ow; g.last_oh = g.up_oh; }
     }
     if (!ok && b) { g.last_rw = b->width; g.last_rh = b->height; }
-    {   // (debug overlay: what ran this frame)
+    {   // (upscaler overlay: what ran this frame)
         int u = g_settings.upscaler;
         if (!ups_temporal_selected()) g_dbg[0] = 0;
         else if (!ok) snprintf(g_dbg, sizeof g_dbg, "idle (no 3D scene this frame)");

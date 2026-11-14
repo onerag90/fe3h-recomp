@@ -34,9 +34,9 @@ const char *ups_status(int upscaler);
 // What scales the image: the chosen upscaler, or UPSCALE_FSR1 when a temporal one is chosen but unavailable (missing DLL,
 // no NVIDIA driver, DLSS blocked after a crash, a fault inside a library): exec.c post_process uses this to fall back
 int ups_effective_upscaler(void);
-// debug overlay (--debug-overlay): what the last present did, e.g. "DLSS (DLAA) 3840x2160 -> 3840x2160"; "" when no
+// upscaler overlay (--upscaler-overlay): what the last present did, e.g. "DLSS (DLAA) 3840x2160 -> 3840x2160"; "" when no
 // temporal upscaler is chosen
-const char *ups_debug_line(void);
+const char *ups_overlay_line(void);
 // device.c: extensions DLSS needs (NVIDIA only; none elsewhere). Returns the count written to out (max).
 int ups_instance_extensions(const char **out, int max);
 int ups_device_extensions(VkPhysicalDevice pd, const char **out, int max);
