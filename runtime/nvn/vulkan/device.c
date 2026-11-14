@@ -14,6 +14,7 @@
 #include "../../settings.h"
 #include "../../ui/menu.h"
 #include "vk.h"
+#include "upscale.h"
 #include "../output_scale.h"
 #include "../renderer.h"
 
@@ -32,12 +33,29 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBi
 }
 
 // LARECOMP_VK_VALIDATION=1: Khronos validation layer (MSYS2 package vulkan-validation-layers)
+// Upscalers: adds the instance extensions NVIDIA DLSS (NGX) asks for, when the driver has them
+// (ups_instance_extensions); the extension array has room for them.
 static void create_instance(void) {
     Uint32 n_sdl = 0;
     const char *const *sdl_ext = SDL_Vulkan_GetInstanceExtensions(&n_sdl);
-    const char *ext[16];
+    const char *ext[32];
     uint32_t n_ext = 0;
     for (Uint32 i = 0; i < n_sdl && n_ext < 14; i++) ext[n_ext++] = sdl_ext[i];
+    {   // what NVIDIA DLSS needs (upscale.c; none without an NVIDIA driver), when the driver has it
+        const char *ue[8];
+        int nu = ups_instance_extensions(ue, 8);
+        uint32_t na = 0;
+        vkEnumerateInstanceExtensionProperties(NULL, &na, NULL);
+        VkExtensionProperties *ia = calloc(na ? na : 1, sizeof *ia);
+        vkEnumerateInstanceExtensionProperties(NULL, &na, ia);
+        for (int i = 0; i < nu && n_ext < 30; i++) {
+            bool dup = false, have = false;
+            for (uint32_t j = 0; j < n_ext; j++) dup |= !strcmp(ext[j], ue[i]);
+            for (uint32_t j = 0; j < na; j++) have |= !strcmp(ia[j].extensionName, ue[i]);
+            if (!dup && have) ext[n_ext++] = ue[i];
+        }
+        free(ia);
+    }
     bool validate = getenv("LARECOMP_VK_VALIDATION") != NULL;
     if (validate) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
     const char *layers[] = {"VK_LAYER_KHRONOS_validation"};
@@ -191,12 +209,13 @@ static void *pipeline_cache_saver(void *a) {  // every 3 minutes, when it change
     return NULL;
 }
 
+// Upscalers: adds the device extensions DLSS asks for (ups_device_extensions); the extension array grew from 10 to 32.
 static void create_device(void) {
     uint32_t ne = 0;
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL);
     VkExtensionProperties *ep = calloc(ne, sizeof *ep);
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, ep);
-    const char *ext[10];
+    const char *ext[32];
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
@@ -234,6 +253,15 @@ static void create_device(void) {
     g_vk.bias_unorm = dbc_ext && dbc_have.depthBiasControl && dbc_have.leastRepresentableValueForceUnormRepresentation;
     g_vk.bias_exact = g_vk.bias_unorm && dbc_have.depthBiasExact;
     if (g_vk.bias_unorm) ext[n_ext++] = VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME;
+    {   // NVIDIA DLSS's (upscale.c: those the driver lists as needed and the device has)
+        const char *ue[16];
+        int nu = ups_device_extensions(g_vk.phys, ue, 16);
+        for (int i = 0; i < nu && n_ext < 28; i++) {
+            bool dup = false;
+            for (uint32_t j = 0; j < n_ext; j++) dup |= !strcmp(ext[j], ue[i]);
+            if (!dup) ext[n_ext++] = ue[i];
+        }
+    }
     LOG("[vk] depth bias control: %s%s\n", g_vk.bias_unorm ? "yes" : "no", g_vk.bias_exact ? " (exact)" : "");
     VkPhysicalDeviceDepthBiasControlFeaturesEXT dbc = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT,
                                                        .depthBiasControl = VK_TRUE,
@@ -672,6 +700,8 @@ void backend_present(NvnTexture *t) {  // (one thread at a time in the backend: 
     backend_present_locked(t);
     vk_backend_unlock();
 }
+// Upscalers (test tooling): LARECOMP_WINDOW_SHOT=<frame>[+<n>[*<stride>]] saves a series of window frames
+// (build/window_1.png ...), used to compare consecutive frames for jitter.
 static void backend_present_locked(NvnTexture *t) {
     g_last_presented = t;
     TexBackend *b = vk_tex(t, true);
@@ -710,11 +740,22 @@ static void backend_present_locked(NvnTexture *t) {
         if (menu_at < 0) menu_at = getenv("LARECOMP_MENU_AT") ? atol(getenv("LARECOMP_MENU_AT")) : 0;
         if (menu_at && (long)total_frames + 1 == menu_at) { extern void menu_test_open(void); menu_test_open(); }
         menu_render((void *)cb, g_vk.sc_extent.width, g_vk.sc_extent.height);
-        static long win_shot = -1;
-        if (win_shot < 0) win_shot = getenv("LARECOMP_WINDOW_SHOT") ? atol(getenv("LARECOMP_WINDOW_SHOT")) : 0;
-        bool shot = win_shot && (long)total_frames + 1 == win_shot;
-        vk_frame_end(shot ? "build/window.png" : NULL);
-        if (shot && getenv("LARECOMP_EXIT_AFTER_SHOT")) { fflush(stderr); _exit(0); }
+        // LARECOMP_WINDOW_SHOT=<frame>[+<n>[*<stride>]]: n shots (window_1.png..), every stride-th frame
+        static long win_shot = -1, win_shots = 1, win_stride = 1;
+        if (win_shot < 0) {
+            const char *e = getenv("LARECOMP_WINDOW_SHOT");
+            win_shot = e ? atol(e) : 0;
+            const char *p = e ? strchr(e, '+') : NULL, *q = e ? strchr(e, '*') : NULL;
+            if (p && atol(p + 1) > 1) win_shots = atol(p + 1);
+            if (q && atol(q + 1) > 1) win_stride = atol(q + 1);
+        }
+        long k = (long)total_frames + 1 - win_shot;
+        bool shot = win_shot && k >= 0 && k % win_stride == 0 && k / win_stride < win_shots;
+        k /= win_stride;
+        char sp[64];
+        if (win_shots > 1) snprintf(sp, sizeof sp, "build/window_%ld.png", k + 1);
+        vk_frame_end(shot ? (win_shots > 1 ? sp : "build/window.png") : NULL);
+        if (shot && k == win_shots - 1 && getenv("LARECOMP_EXIT_AFTER_SHOT")) { fflush(stderr); _exit(0); }
     } else {
         renderer_submit();
     }

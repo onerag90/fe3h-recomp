@@ -96,6 +96,10 @@ LDFLAGS  := -fuse-ld=lld -Wl,--stack,16777216 $(if $(DEPS),-L$(DEPS)/lib) -lSDL3
 BACKEND_SRC := $(wildcard runtime/nvn/vulkan/*.c) $(wildcard runtime/nvn/vulkan/*.cpp)
 BACKEND_OBJ := $(patsubst runtime/%.cpp,$(B)/rt/%.o,$(patsubst runtime/%.c,$(B)/rt/%.o,$(BACKEND_SRC)))
 BACKEND_OBJ += $(B)/rt/platform/windows_rc.o  # the .exe's icon (Explorer, taskbar)
+# temporal upscalers (runtime/nvn/vulkan/upscale.c): the FidelityFX API and NGX headers; their DLLs go next to the exe
+FFX_DIR  := third_party/FidelityFX-SDK/Kits/FidelityFX
+UPS_INC  := -I$(FFX_DIR)/api/include -I$(FFX_DIR)/upscalers/include -Ithird_party/DLSS/include
+UPS_DLLS := $(FFX_DIR)/signedbin/amd_fidelityfx_upscaler_vk.dll third_party/DLSS/lib/Windows_x86_64/rel/nvngx_dlss.dll
 WINDRES  ?= windres
 IMGUI_OBJ += $(B)/imgui/imgui_impl_vulkan.o
 UIFLAGS  := -x c++ $(OSFLAGS)  # the .mm UI sources are plain C++ apart from __APPLE__ blocks
@@ -114,7 +118,7 @@ GAMELIB_SRCS := tools/gen.py tools/cheats.py tools/lifter.py tools/analyze.py to
 GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS)') | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
 
 RT_OBJ   := $(patsubst runtime/%.c,$(B)/rt/%.o,$(RT_SRC))
-RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(DEPINC) $(OSFLAGS)
+RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(DEPINC) $(OSFLAGS) $(UPS_INC)
 CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn $(DEPINC)
 
 all: $(EXE) $(if $(GEN_SRC),$(GAMELIB))
@@ -129,6 +133,7 @@ $(B)/obj/tools/gamelib_entry.o: tools/gamelib_entry.c $(GAMELIB_SRCS)
 # the shader translator's id: cached translations (cache/xlat, runtime/nvn/vulkan/exec.c) from another one aren't used
 TRANSLATOR_ID := $(shell cat runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h runtime/nvn/maxwell/scf*.[ch] | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
 $(B)/rt/nvn/vulkan/exec.o: runtime/nvn/maxwell/translate.c $(wildcard runtime/nvn/maxwell/scf*.[ch])
+$(B)/rt/nvn/vulkan/upscale.o: RTFLAGS += -fms-extensions  # (__try / __except around the calls into the NGX core and the FidelityFX DLL)
 $(B)/rt/nvn/vulkan/exec.o: RTFLAGS += -DTRANSLATOR_ID='"$(TRANSLATOR_ID)"'
 $(B)/rt/gamelib.o: $(GAMELIB_SRCS)
 $(B)/rt/gamelib.o: RTFLAGS += -DGAMELIB_ID='"$(GAMELIB_ID)"'
@@ -165,6 +170,7 @@ $(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ)
 	@mkdir -p $(dir $@)link
 	$(CXX) -o $(dir $@)link/$(notdir $@) $^ $(LDFLAGS)
 	mv -f $(dir $@)link/$(notdir $@) $@
+	$(if $(UPS_DLLS),cp -u $(UPS_DLLS) $(dir $@))
 
 # its id file (<library>.id) says what it was built from without loading it (runtime/gamelib.c)
 $(GAMELIB): $(GEN_OBJ) | $(EXE)
@@ -259,6 +265,7 @@ dist:
 	cp third_party/fonts/Baloo2/OFL.txt "$(DIST)/Baloo2-OFL.txt"
 	cp third_party/fonts/EBGaramond/EBGaramond12-Regular.ttf "$(DIST)/"  # (menu and start screen font, OFL)
 	cp third_party/fonts/EBGaramond/OFL.txt "$(DIST)/EBGaramond-OFL.txt"
+	cp $(UPS_DLLS) "$(DIST)/"  # (AMD FSR 3 / 4 and NVIDIA DLSS: runtime/nvn/vulkan/upscale.c)
 	cp README.md CHANGELOG.md LICENSE "$(DIST)/"  # (licenses and source links of the bundled components: README "License")
 	tools/third_party_notices.sh "$(DIST)/THIRD-PARTY-NOTICES.txt"  # (MIT code built in: Ryujinx, FSR 1, SMAA, Dear ImGui)
 	cp build/deps-win/src/ffmpeg/COPYING.LGPLv2.1 "$(DIST)/FFmpeg-LGPL-2.1.txt"  # (the FFmpeg DLLs' licence)

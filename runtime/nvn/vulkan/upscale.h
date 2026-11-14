@@ -1,0 +1,42 @@
+// Temporal upscalers (Video tab "Upscaler": AMD FSR 3, AMD FSR 4, NVIDIA DLSS) for the Vulkan backend: upscale.c.
+// The game gives none of their inputs, so they are made here from what its draws show (FE3H, deferred renderer):
+//   - camera: the view-projection the G-buffer pass's vertex uniform buffer (cbuf 3) starts with, each frame
+//   - jitter: a sub-pixel offset of the viewport of every draw that uses that camera at the scene's size (the same as
+//     offsetting clip space, whatever matrices the shaders use - patching the camera matrix itself moved nothing: the
+//     game's vertex shaders take their own), so the 3D scene and its 3D overlays jitter, the 2D UI, fullscreen passes
+//     and shadow maps do not
+//   - the cut: the first draw into the presented image that doesn't use the camera, after one that did (the 2D UI):
+//     there the image is snapshotted, the scene depth copied and camera motion vectors made (depth + the previous
+//     frame's matrix)
+//   - at the present: the upscaler runs on the snapshot (the scene alone, render size -> window size); pixels the UI
+//     changed since the snapshot form a mask, and there the final image (scaled up bilinearly) is laid over the result.
+//     (Feeding it the whole image, UI included, shook the UI by the jitter it never had.)
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "vk.h"
+
+// A vertex-stage uniform buffer bound for a draw (guest memory, read only)
+typedef struct { const float *p; uint64_t size; } UpsUbo;
+
+// exec.c draw(), before the pass begins: what the draw writes and the vertex stage's uniform buffers. true: jitter
+// this draw's viewport by ups_jitter_px (render pixels, +y down)
+bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *ubos, int n);
+void ups_jitter_px(float *x, float *y);
+// exec.c post_process: the temporal upscale of the presented image b to ow x oh, or VK_NULL_HANDLE (not this frame:
+// the caller uses its own path). Called once per presented frame; ends the frame's tracking.
+VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh);
+// a temporal upscaler is chosen (Video tab) and its library loaded
+bool ups_temporal_selected(void);
+// what the menu shows: "" when the chosen upscaler works here, else why not (static string)
+const char *ups_status(int upscaler);
+// What scales the image: the chosen upscaler, or UPSCALE_FSR1 when a temporal one is chosen but unavailable (missing DLL,
+// no NVIDIA driver, DLSS blocked after a crash, a fault inside a library): exec.c post_process uses this to fall back
+int ups_effective_upscaler(void);
+// upscaler overlay (--upscaler-overlay): what the last present did, e.g. "DLSS (DLAA) 3840x2160 -> 3840x2160"; "" when no
+// temporal upscaler is chosen
+const char *ups_overlay_line(void);
+// device.c: extensions DLSS needs (NVIDIA only; none elsewhere). Returns the count written to out (max).
+int ups_instance_extensions(const char **out, int max);
+int ups_device_extensions(VkPhysicalDevice pd, const char **out, int max);

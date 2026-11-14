@@ -14,6 +14,7 @@
 #include "../../kernel.h"
 #include "shaders.h"
 #include "vk.h"
+#include "upscale.h"
 #include "../renderer.h"
 #include "../../settings.h"
 
@@ -1204,12 +1205,20 @@ static inline bool ss_need(uint32_t bit, bool same) {
 static void vk_end_pass_at(int line);
 void vk_end_pass(void) { vk_end_pass_at(0); }
 #define vk_end_pass() vk_end_pass_at(__LINE__)
+// (debug frames) the attachments of the pass in progress: st.rt already holds the next pass's when this one ends
+static NvnTexture *dbg_color[8], *dbg_depth;
+static int dbg_ncolor;
+
+// Upscalers: the debug-frame dump of a pass uses the attachments begin_pass() saved (dbg_*), not st.rt: the
+// upscaler's cut ends a pass from inside draw_(), when st.rt already holds the next draw's targets.
 static void vk_end_pass_at(int line) {
     if (!in_pass) return;
     if (prof && line < 4096) prof_end_line[line]++;
     vkCmdEndRendering(vk_cmd());
     in_pass = false;
-    if (g_debug_frame && st.rt.ncolor && st.rt.color[0] && st.rt.color[0]->backend) {
+    struct { int ncolor; NvnTexture *color[8], *depth; } rt = {dbg_ncolor, {0}, dbg_depth};
+    memcpy(rt.color, dbg_color, sizeof rt.color);
+    if (g_debug_frame && rt.ncolor && rt.color[0] && rt.color[0]->backend) {
         char path[256];
         static uint64_t debug_pass_frame = ~0ull;
         static int multi = -1;
@@ -1217,28 +1226,33 @@ static void vk_end_pass_at(int line) {
         if (multi && renderer_present_count() != debug_pass_frame) { debug_pass_frame = renderer_present_count(); debug_pass_no = 0; }
         if (multi) snprintf(path, sizeof path, "build/pass_%llu_%03d.png", (unsigned long long)debug_pass_frame, debug_pass_no++);
         else snprintf(path, sizeof path, "build/pass_%03d.png", debug_pass_no++);
-        renderer_save_texture_tex(st.rt.color[0]->backend, path);
+        renderer_save_texture_tex(rt.color[0]->backend, path);
         path[strlen(path) - 4] = 0;
-        for (int i = 1; i < st.rt.ncolor && i < 8; i++) {  // the other color targets: build/pass_NNN_c<i>.png
-            if (!st.rt.color[i] || !st.rt.color[i]->backend) continue;
+        for (int i = 1; i < rt.ncolor && i < 8; i++) {  // the other color targets: build/pass_NNN_c<i>.png
+            if (!rt.color[i] || !rt.color[i]->backend) continue;
             char p2[280];
             snprintf(p2, sizeof p2, "%s_c%d.png", path, i);
-            renderer_save_texture_tex(st.rt.color[i]->backend, p2);
+            renderer_save_texture_tex(rt.color[i]->backend, p2);
         }
-        if (st.rt.depth && st.rt.depth->backend) {  // its depth / stencil too: build/pass_NNN_d.png, _s.png
+        if (rt.depth && rt.depth->backend) {  // its depth / stencil too: build/pass_NNN_d.png, _s.png
             void renderer_save_depth_tex(TexBackend *b, const char *prefix);
-            renderer_save_depth_tex(st.rt.depth->backend, path);
+            renderer_save_depth_tex(rt.depth->backend, path);
         }
     }
 }
 
 static uint32_t level_extent(uint32_t v, uint32_t lv) { v >>= lv; return v ? v : 1; }
 
+// Upscalers: also saves this pass's attachments (dbg_*) for the debug-frame dump made when the pass ends.
 static void begin_pass(void) {
     if (in_pass && !st.rt_dirty) return;
     vk_end_pass();
     if (dl_on == 2) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each pass its own submission)
     st.rt_dirty = false;
+    dbg_ncolor = st.rt.ncolor < 8 ? st.rt.ncolor : 8;
+    for (int i = 0; i < 8; i++) dbg_color[i] = i < dbg_ncolor ? st.rt.color[i] : NULL;
+    dbg_depth = st.rt.depth;
+    if (g_debug_frame) LOG("[pass] %03d begins\n", debug_pass_no);
     VkCommandBuffer cb = vk_cmd();
     vk_full_barrier(cb);  // passes, copies and dispatches see each other's results
     {
@@ -1357,6 +1371,9 @@ static void apply_scissor(void) {
 }
 
 // Metal convention (y up in NDC, origin top-left) through a negative-height viewport.
+static float ups_jx, ups_jy;  // this draw's viewport jitter (temporal upscalers, upscale.h): render pixels, +y down
+// Upscalers: callers add the temporal jitter (ups_jx, ups_jy) to x and y. A viewport offset moves the rasterised
+// result whatever matrices the shader uses, which patching the camera matrix did not.
 static void set_viewport(float x, float y, float w, float h, float zn, float zf) {
     if (w <= 0) w = 1;
     if (h == 0) h = 1;
@@ -3944,6 +3961,8 @@ static Pipe *get_pipe(const PipeKey *k) {  // the pipeline for a key (built on a
     return pp;
 }
 
+// Upscalers: before begin_pass() every draw is reported to ups_draw() (upscale.c): it finds the camera, says whether the
+// draw is jittered (ups_jx / ups_jy, applied to the viewport below) and triggers the scene / UI cut.
 static void draw_(CmdRec *r, bool indexed) {
     if (prof) prof_tp_ = SDL_GetTicksNS();
     if (!st.program) SKIP(SK_NO_PROG, "draw mode %llu with no program bound\n", (unsigned long long)r->x[0]);
@@ -4017,6 +4036,14 @@ static void draw_(CmdRec *r, bool indexed) {
     snap_reason = "draw-colorwrite";
     for (int i = 0; i < st.rt.ncolor; i++)
         if (st.rt.color[i] && ((st.channel_mask >> (i * 4)) & 0xF)) snapshots_invalidate(st.rt.color[i]);
+    ups_jx = ups_jy = 0;
+    if (ups_temporal_selected()) {  // (temporal upscalers: the camera, the scene / UI cut, the jitter; upscale.h)
+        UpsUbo u[18];
+        for (int i = 0; i < 18; i++)
+            u[i] = (pr->vi->cbuf_mask & (1u << (i + 3))) && st.ubuf[0][i].addr
+                       ? (UpsUbo){(const float *)(uintptr_t)st.ubuf[0][i].addr, st.ubuf[0][i].size} : (UpsUbo){NULL, 0};
+        if (ups_draw(st.rt.ncolor ? st.rt.color[0] : NULL, st.rt.ncolor, st.rt.depth, u, 18)) ups_jitter_px(&ups_jx, &ups_jy);
+    }
     begin_pass();
     VkCommandBuffer cb = vk_cmd();
 
@@ -4308,7 +4335,7 @@ static void draw_(CmdRec *r, bool indexed) {
         float k = widescreen_effect_stretch(g_cur_fs_hash);
         float vx = vp[0] * vp_sx + vp_ox, vw = vp[2] * vp_sx;
         if (k > 1.0f) { vx -= vw * (k - 1) / 2; vw *= k; }
-        set_viewport(vx, vp[1] * vp_sy + vp_oy, vw, vp[3] * vp_sy, zn, zf);
+        set_viewport(vx + ups_jx, vp[1] * vp_sy + vp_oy + ups_jy, vw, vp[3] * vp_sy, zn, zf);  // (+ a temporal upscaler's jitter)
         if (g_debug_frame) {
             VkRect2D sr = scissor_rect();
             LOG("[draw]   vp %.2f %.2f %.2f %.2f (stretch %.3f, fs hash %016llx) scissor %d %d %u %u | guest sc %d %d %d %d | pass %ux%u s %.4f %.4f\n",
@@ -4549,6 +4576,8 @@ static void dump_draw(Prog *pr, CmdRec *r, bool indexed) {
     LOG("[dump] d%03d: fs %016llx vs %llx\n", n, (unsigned long long)g_cur_fs_hash, (unsigned long long)vs->code_addr);
 }
 
+// Upscalers: also logs each draw's blend factors (blend0) and, with LARECOMP_DUMP_VSUBO, its vertex uniform buffers
+// (where the camera matrix is found).
 static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
     dump_draw(pr, r, indexed);
     LOG("[draw] %s inst %llu mode %llu count %llu prog vs=%llx fs=%llx | vs cb %#x fs cb %#x | rt %d", indexed ? "e" : "a",
@@ -4560,8 +4589,21 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
     LOG(" | vp %.0f %.0f %.0f %.0f | attrs %#x blend %#x ds %02x%02x%02x poly %02x%02x chmask %08x\n", st.viewport[0][0], st.viewport[0][1],
         st.viewport[0][2], st.viewport[0][3], pr->vi->attr_mask, st.color_state[0], st.ds[0], st.ds[1], st.ds[2], st.poly[0], st.poly[1],
         st.channel_mask);
+    LOG("[draw]   blend0 %02x %02x %02x %02x %02x %02x %02x %02x\n", st.blend[0][0], st.blend[0][1], st.blend[0][2], st.blend[0][3],
+        st.blend[0][4], st.blend[0][5], st.blend[0][6], st.blend[0][7]);
     if (st.poly[3] & 4)
         LOG("[draw]   depth bias: slope %g units %g clamp %g\n", st.poly_offset[0], st.poly_offset[1], st.poly_offset[2]);
+    static int dump_vs = -1;  // LARECOMP_DUMP_VSUBO: the vertex stage's uniform buffers (first 64 floats) of debug-frame draws
+    if (dump_vs < 0) dump_vs = getenv("LARECOMP_DUMP_VSUBO") != NULL;
+    if (dump_vs)
+        for (int i = 0; i < 18; i++) {
+            if (!(pr->vi->cbuf_mask & (1u << (i + 3))) || !st.ubuf[0][i].addr) continue;  // (slot i = cbuf i + 3)
+            const float *u = (const float *)(uintptr_t)st.ubuf[0][i].addr;
+            uint64_t n = st.ubuf[0][i].size / 4 < 64 ? st.ubuf[0][i].size / 4 : 64;
+            LOG("[vsubo] slot %d addr %llx size %llu:", i, (unsigned long long)st.ubuf[0][i].addr, (unsigned long long)st.ubuf[0][i].size);
+            for (uint64_t k = 0; k < n; k++) LOG(" %g", u[k]);
+            LOG("\n");
+        }
     LOG("[draw]   ds %02x %02x %02x %02x %02x %02x %02x %02x | stencil ref %u/%u mask %#x/%#x vmask %#x/%#x | depth range %g %g\n",
         st.ds[0], st.ds[1], st.ds[2], st.ds[3], st.ds[4], st.ds[5], st.ds[6], st.ds[7], st.stencil_ref[0], st.stencil_ref[1],
         st.stencil_mask[0], st.stencil_mask[1], st.stencil_vmask[0], st.stencil_vmask[1], st.depth_range[0][0], st.depth_range[0][1]);
@@ -5062,21 +5104,47 @@ static void post_pass(VkCommandBuffer cb, const char *fs, const VkImageView *src
 
 // The view the present samples: the game image, or its anti-aliased / upscaled version. ow x oh: the whole image's
 // size in the window (its crop is drawn into the viewport).
+// Upscalers: with FSR 3 / FSR 4 / DLSS chosen, ups_present() supplies the frame and the SMAA / FSR 1 / downscale paths
+// below are skipped for it. RCAS (Video > Sharpening) still runs after it; Default leaves a Native (same-size) image alone.
 static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, double oh_d) {
     VkImageView v = raw_view(b);
     bool smaa = g_settings.antialias == AA_SMAA;
     uint32_t ow = (uint32_t)lround(ow_d), oh = (uint32_t)lround(oh_d);
     if (ow > 16384) ow = 16384;
     if (oh > 16384) oh = 16384;
+    static const float stops[] = {-1.0f, 1.0f, 0.2f, 0.0f};  // (Off, Low, Default: AMD's 0.2 stops, High: the most)
+    float st = g_settings.sharpness >= 0 && g_settings.sharpness <= 3 ? stops[g_settings.sharpness] : 0.2f;
+    if (ups_temporal_selected()) {  // FSR 3 / FSR 4 / DLSS (upscale.c); frames it can't take go the ways below
+        extern void vk_frame_suspend(void);
+        extern void vk_frame_resume(void);
+        vk_frame_suspend();
+        VkImageView t = ups_present(cb, b, ow, oh);
+        // RCAS after it, as after FSR 1 (Video > Sharpening). Default leaves Native (DLAA / Native AA) alone, as it
+        // leaves Match display (see below): Low / High sharpen there too
+        bool native = b->width + 1 >= ow && b->height + 1 >= oh;
+        if (t && st >= 0 && (!native || g_settings.sharpness != SHARP_DEFAULT)) {
+            TexBackend *r = post_image(4, ow, oh);
+            float pr[8] = {exp2f(-st), 0, 0, 0, (float)ow, (float)oh};
+            VkImageView ri_[3] = {t};
+            post_pass(cb, "rcas.frag", ri_, 1, r, pr, false);
+            t = post_view(r);
+            vk_full_barrier(cb);
+        }
+        vk_frame_resume();
+        if (t) return t;
+    }
     // Three ways to the window: up (FSR 1 EASU, or the present's bilinear), the same size, or down (rendering above
     // the window: an area shrink here). Sharpening (RCAS, Video > Sharpening) after an FSR upscale or the shrink, and
     // at the same size with Low / High. It used to run only after EASU, so Match display and 2x and above reached the window unsharpened -
     // softer than emulators, which sharpen there too.
     bool up = ow > b->width + 1 || oh > b->height + 1;
     bool down = !up && (ow + 1 < b->width || oh + 1 < b->height);
-    bool fsr = up && g_settings.upscaler == UPSCALE_FSR1;
-    static const float stops[] = {-1.0f, 1.0f, 0.2f, 0.0f};  // (Off, Low, Default: AMD's 0.2 stops, High: the most)
-    float st = g_settings.sharpness >= 0 && g_settings.sharpness <= 3 ? stops[g_settings.sharpness] : 0.2f;
+    bool fsr = up && ups_effective_upscaler() == UPSCALE_FSR1;  // (also when a temporal upscaler is chosen but unavailable)
+    static bool fb_logged;
+    if (fsr && g_settings.upscaler != UPSCALE_FSR1 && !fb_logged) {
+        fb_logged = true;
+        LOG("[upscale] fallback: AMD FSR 1 (%d chosen, not available: see ups_status)\n", g_settings.upscaler);
+    }
     // (at the window's own size only when asked for: Default left it alone - sharpening a native image with SMAA
     // alone made its hardest edges ~20% harsher than 1x's or 2x's, the character outlines visibly stepped)
     bool same = !up && !down;

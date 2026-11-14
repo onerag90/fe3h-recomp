@@ -59,6 +59,8 @@ static void dyn_update(double now, double gpu_ms) {
 
 double output_scale_dynamic_factor(void) { return g_dyn; }
 
+// Upscalers: with AMD FSR 3 / FSR 4 or NVIDIA DLSS chosen, the render size is the display's size times the
+// Upscaler quality ratio (ups_quality_scale) instead of the Internal resolution setting.
 void output_scale(double dw, double dh, bool reshape_allowed, double now, double gpu_ms, OutScale *o) {
     double fit = fmin(dw / 1920.0, dh / 1080.0);
     static double forced = -1, wide_test = -1;
@@ -71,6 +73,8 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
     double h;
     int mode = g_settings.res_mode;
     if (forced > 0) h = forced;
+    else if (UPSCALE_TEMPORAL(g_settings.upscaler))  // FSR 3 / 4, DLSS: their quality mode's share of the display
+        h = (reshape ? dh / 1080.0 : fit) * ups_quality_scale(g_settings.ups_quality);
     else if (mode >= 1 && mode <= 8) h = mode;
     else {
         h = reshape ? dh / 1080.0 : fit;  // Match display
