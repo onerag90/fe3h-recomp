@@ -108,8 +108,8 @@ Requirements: Windows 10+ x86-64, a CPU with AVX2 and a GPU with Vulkan 1.3.
    in LAS. The game reads `extracted/romfs/` directly (no `romfs.bin` image any more).
 3. **Optional: the upscalers' vendor files** (AMD FSR 3 / FSR 4, NVIDIA DLSS). They aren't in the repository or the
    releases; each script shows the vendor's licence and downloads only if you accept it:
-   `tools/fetch_ffx_sdk.sh` (AMD's DLL) and `tools/fetch_dlss_sdk.sh` (NVIDIA's DLSS SDK: the build then has DLSS;
-   **don't share builds made with it**). Without them the build has FSR 1 and bilinear. See
+   `tools/fetch_ffx_sdk.sh` (AMD's DLL) and `tools/fetch_dlss_sdk.sh` (NVIDIA's DLSS SDK: the build then makes
+   `fe3h-dlss.dll`; **don't share builds made with it**). Without them the build has FSR 1 and bilinear. See
    [upscaling.md](upscaling.md#14-getting-the-sdk-files), and its
    [line-endings note](upscaling.md#55-line-endings-and-the-game-code-id) if you build from a Windows checkout.
 4. **Build**, from an MSYS2 UCRT64 shell:
@@ -168,12 +168,18 @@ Translation mods replace one English text: the US one (Settings > Game > Languag
   keeps battles much smoother (the battle lighting's cost grows with the pixel count). 150% or 200% renders above
   your display and shrinks the image to it: the smoothest edges, if your GPU has room. **Sharpening** (Default, High,
   Low or Off) sets how crisp the final image is; Default doesn't sharpen at Match display.
-- **Upscaler:** AMD FSR 3, AMD FSR 4 (Radeon RX 9000) and NVIDIA DLSS (GeForce RTX) are temporal upscalers. FSR 3 / 4
-  need AMD's `amd_fidelityfx_upscaler_vk.dll` next to `fe3hrecomp.exe` (not included: AMD's, under AMD's licence; see
-  [upscaling.md](upscaling.md#52-build-and-run)); DLSS is only in builds made with NVIDIA's SDK. While
+- **Upscaler:** AMD FSR 3, AMD FSR 4 (Radeon RX 9000) and NVIDIA DLSS (GeForce RTX) are temporal upscalers. While
   one of them is selected, **Upscaler quality** sets the render size instead of Internal resolution. Its Native level
   is anti-aliasing only: DLAA with DLSS, Native AA with FSR. Anti-aliasing (SMAA) is greyed out, because they
   anti-alias the image themselves. See [upscaling.md](upscaling.md).
+- **Getting FSR 3 / 4 and DLSS (Windows, once):** they need files from AMD and NVIDIA that we aren't allowed to
+  include, so the game fetches them for you. In **Settings > Video**, pick the upscaler; a **Get AMD FSR** or
+  **Get NVIDIA DLSS** row appears under it. Choose it, read the vendor's licence and accept it: the game downloads
+  the files from the vendor's own GitHub page, checks them, and puts them next to `fe3hrecomp.exe` (with a copy of
+  the licence). FSR 3 / 4 work right away (a 36 MB download); DLSS (63 MB, plus a few seconds to build the small
+  bridge `fe3h-dlss.dll` that connects the game to it) works after a restart. Until then the game uses AMD FSR 1, and
+  the row says why. An update of the game keeps these files; if a new version needs DLSS set up again, the row
+  comes back. Nothing is downloaded unless you accept the licence.
 - **Keyboard and mouse:** WASD moves, E / Q confirm / back, F / R are X / Y, Z / C are L / R, 1 / 3 are ZL / ZR,
   Tab / M are Plus / Minus, arrows the d-pad, I / J / K / L the camera. Left click is A, the wheel steps up / down through menus (Shift + wheel, or
   tilting the wheel, steps left / right). Hold the right mouse button to turn
@@ -262,12 +268,13 @@ Nothing owned by Nintendo is ever committed: no game files, no extracted or gene
   **[SMAA](https://github.com/iryoku/smaa)** (MIT), as used by LAS.
 - **Temporal upscalers** by Jack (ImJacksLackOfBeetus): AMD FSR 3 / FSR 4 and NVIDIA DLSS, the crash guard and the
   upscaler overlay ([upscaling.md](upscaling.md)).
-- **AMD FSR 3 and FSR 4:** builds use AMD FidelityFX Super Resolution 3 and 4 through AMD's MIT-licensed FidelityFX
-  API headers (`third_party/fidelityfx`); AMD's DLL is never bundled (each player or builder fetches it under AMD's
-  licence). AMD, Radeon and FidelityFX are trademarks of Advanced Micro Devices, Inc.
-- **NVIDIA DLSS:** builds made with NVIDIA's DLSS SDK (optional, downloaded by each build after accepting NVIDIA's
-  licence, never bundled) use NVIDIA DLSS Super Resolution, NVIDIA's technology. NVIDIA and DLSS are trademarks of
-  NVIDIA Corporation.
+- **AMD FSR 3 and FSR 4:** the game uses AMD FidelityFX Super Resolution 3 and 4 through AMD's MIT-licensed FidelityFX
+  API headers (`third_party/fidelityfx`); AMD's DLL is never bundled (each player, or builder, fetches it from AMD's
+  GitHub under AMD's licence: Get AMD FSR). AMD, Radeon and FidelityFX are trademarks of Advanced Micro Devices, Inc.
+- **NVIDIA DLSS:** the game uses NVIDIA DLSS Super Resolution, NVIDIA's technology, through `fe3h-dlss.dll`, a small
+  bridge of ours (`runtime/dlss/`, MIT) that each player's PC builds from NVIDIA's DLSS SDK after they accept
+  NVIDIA's licence (Get NVIDIA DLSS). NVIDIA's files are never bundled, and the game itself contains no NVIDIA code.
+  NVIDIA and DLSS are trademarks of NVIDIA Corporation.
 - **Libraries:** [SDL 3](https://libsdl.org) (zlib), [FFmpeg](https://ffmpeg.org) (LGPL),
   [Dear ImGui](https://github.com/ocornut/imgui) (MIT),
   [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) (MIT),

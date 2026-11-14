@@ -9,9 +9,11 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   Quality, Balanced, Performance, Ultra Performance). Native is anti-aliasing only: DLAA with DLSS, Native AA with FSR.
   The default stays AMD FSR 1. If a temporal upscaler can't run or fails, the game falls back to FSR 1 by itself, and
   a crash guard keeps a faulting driver or DLL from taking the game down.
-- **Neither vendor's files are included.** FSR 3 / 4 need AMD's `amd_fidelityfx_upscaler_vk.dll` next to the exe
-  (upscaling.md says where to get it, under AMD's licence). DLSS is only in builds made from source with NVIDIA's SDK
-  (`tools/fetch_dlss_sdk.sh`, after accepting NVIDIA's licence); the releases don't have it.
+- **Get AMD FSR / Get NVIDIA DLSS:** the vendors' files can't be included, so the game fetches them for you. Pick
+  FSR 3 / 4 or DLSS in Settings > Video and a row appears under it: it shows the vendor's licence, and if you accept,
+  downloads the files from the vendor's GitHub page, checks them and puts them next to `fe3hrecomp.exe`. FSR 3 / 4
+  work right away; DLSS (the game builds a small bridge to it, `fe3h-dlss.dll`, on your PC) after a restart.
+  Nothing is downloaded unless you accept. The game itself contains no NVIDIA code.
 - `--upscaler-overlay` shows the target and render sizes and which upscaler ran.
 
 ### Controllers

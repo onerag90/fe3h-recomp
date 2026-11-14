@@ -4,7 +4,7 @@ This answers four things that matter before the temporal upscalers (NVIDIA DLSS,
 
 1. [Which SDKs and versions, where they came from, and which DLLs sit next to the exe](#1-sdks-versions-and-dlls)
 2. [How FSR 4 is reached](#12-how-fsr-4-is-reached)
-3. [How DLSS is reached: NVIDIA's own library](#2-how-dlss-is-reached)
+3. [How DLSS is reached: NVIDIA's own library, in a bridge each PC builds](#2-how-dlss-is-reached)
 4. [What happens on failure, the FSR 1 fallback and the crash guard, and what was tested](#3-failure-and-fallback)
 5. [Whether the DLSS SDK licence allows this](#4-licences)
 6. [Requirements, build and run, settings, switches, and the line-endings pitfall](#5-building-running-and-settings)
@@ -14,8 +14,9 @@ What is verified against the code or the files on disk is stated as fact. What i
 The code is in `runtime/nvn/vulkan/upscale.c`; `runtime/nvn/vulkan/upscale.h` is its interface. Written by Jack
 (ImJacksLackOfBeetus) with the upscalers; section 2 and the fetch scripts were changed afterwards to follow the way
 other recompilation projects handle NVIDIA's and AMD's files: **neither vendor's files are in the repository or the
-releases.** Each person who builds fetches them, after accepting that vendor's licence, and builds made with NVIDIA's
-SDK are never shared.
+releases.** Each player (the menu's Get AMD FSR / Get NVIDIA DLSS) or person building fetches them, after accepting
+that vendor's licence, and nothing made with NVIDIA's SDK is ever shared: the game contains no NVIDIA code, and the
+small DLL that does (`fe3h-dlss.dll`) is built on each PC.
 
 ---
 
@@ -74,19 +75,43 @@ What this means for shipping:
 
 | DLL | Must be next to `fe3hrecomp.exe` | Loaded by | If missing |
 |---|---|---|---|
-| `nvngx_dlss.dll` | Yes, for DLSS (builds with NVIDIA's SDK only) | NGX, from the folder handed in `PathListInfo` (the exe's folder) | Feature creation is expected to fail, which switches DLSS off and shows "NVIDIA DLSS couldn't start on this GPU" (**unverified**: not tried with the DLL deleted) |
-| `amd_fidelityfx_upscaler_vk.dll` | Yes, for FSR 3 / FSR 4 | `LoadLibraryA` of a path built from the exe's folder (`load_next_to_exe`) | FSR 3 / FSR 4 are unavailable; the menu says the DLL is missing next to the exe |
+| `fe3h-dlss.dll` | Yes, for DLSS | `upscale.c` at start-up (`ngx_bridge`, under the crash guard), on an NVIDIA driver | DLSS unavailable; the menu offers Get NVIDIA DLSS. One from another version of the bridge (`FE3H_DLSS_API_VERSION`) is not used: the menu offers it again |
+| `nvngx_dlss.dll` | Yes, for DLSS | NGX, from the folder handed in `PathListInfo` (the exe's folder) | Feature creation is expected to fail, which switches DLSS off and shows "NVIDIA DLSS couldn't start on this GPU" (**unverified**: not tried with the DLL deleted) |
+| `amd_fidelityfx_upscaler_vk.dll` | Yes, for FSR 3 / FSR 4 | `LoadLibraryA` of a path built from the exe's folder (`load_next_to_exe`) | FSR 3 / FSR 4 are unavailable; the menu offers Get AMD FSR (tried again as soon as it is in) |
 | `_nvngx.dll` (the NGX core) | **No.** It is part of the NVIDIA driver. | NVIDIA's NGX library | Not an NVIDIA driver: DLSS is unavailable ("needs an NVIDIA RTX GPU and driver") |
 
-The Makefile copies the first two next to the exe on every build, when they have been fetched. `make dist` copies
-neither: a release has no NVIDIA or AMD files, and it is built without DLSS (it checks both).
+With NVIDIA's or AMD's SDK fetched (§1.4), the Makefile builds `fe3h-dlss.dll` and copies the vendor DLLs next to
+the exe. `make dist` copies none of them: a release has no NVIDIA or AMD files and no NVIDIA code (it checks both).
 
 NGX also gets a data folder, `<exe folder>\cache`, for its own files.
 
 ### 1.4 Getting the SDK files
 
-The vendors' files are **not part of this repository** and are never shipped: each one is fetched by the person
-building, after accepting its licence. From the MSYS2 shell, in the repository root:
+The vendors' files are **not part of this repository** and are never shipped: each one is fetched by the player or
+the person building, after accepting its licence.
+
+**Players (releases, Windows):** Settings > Video, pick AMD FSR 3 / 4 or NVIDIA DLSS; a **Get AMD FSR** / **Get
+NVIDIA DLSS** row appears under the Upscaler row while the files are missing (`runtime/addons.c`, `menu.mm`
+`addon_rows`). It first downloads only the vendor's licence and shows it (scrollable, or "Read it in a browser");
+nothing else happens unless they accept. Then:
+
+- the same pinned files as the scripts below come from the vendor's GitHub (`raw.githubusercontent.com`, at the pinned
+  commit), with Windows' own `curl.exe` (as the updater), into `<data root>\cache\addon-fsr` / `addon-dlss`; each is
+  checked against its size and SHA-256 (in `addons.c`) before it's used, and a retry keeps the ones already right;
+- AMD: `amd_fidelityfx_upscaler_vk.dll` (36 MB) goes next to the exe and is used right away (`ffx_retry_check`);
+- NVIDIA: the five NGX headers, `nvsdk_ngx_d.lib` and `nvngx_dlss.dll` (63 MB in all); `fe3h-dlss.dll` is compiled
+  from `dlss-src/` (our bridge, shipped as source) with the shipped zig and linked like the game code
+  (`zig lld-link @zig/rt/link.rsp`), then `nvngx_dlss.dll` and it go next to the exe (the bridge last: a failure
+  part-way leaves nothing the game takes as set up) and the DLSS crash guard's file is cleared, so a new bridge gets a
+  new try. Used from the next start, which loads it under the crash guard and checks its interface version (NGX's
+  Vulkan extensions are chosen when the device is made; it isn't loaded into the running game to check it);
+- a copy of the licence goes next to them (`amd_fidelityfx_license.md`, `nvidia_dlss_license.txt`), the work folder
+  is deleted. Files are written beside their final name and renamed over it; a DLL in use is moved to `.old` first.
+- Cancel stops the download or the build within a tenth of a second; what was fetched stays for the next try. Once
+  the files start going in, Cancel is too late. Updates of the game
+  leave these files alone (they aren't in `files.txt`).
+
+**Building from source,** from the MSYS2 shell, in the repository root:
 
 ```bash
 tools/fetch_ffx_sdk.sh     # AMD's upscaler DLL (FSR 3 / FSR 4): shows AMD's licence, asks you to accept it
@@ -98,8 +123,8 @@ make -j$(nproc)
   tag's: FidelityFX SDK v2.4.0 `7539ae8b`, DLSS SDK v310.9.16 `9981c635`); git checks every file against it. It
   shows the licence with your pager and downloads nothing unless you type `yes`. `--accept-amd-license` /
   `--accept-nvidia-license` accept it without asking (for scripts). Each writes `ACCEPTED.txt` with the date.
-- Without NVIDIA's SDK the build has no DLSS (the menu says so). With it, DLSS is built in; `make DLSS=0` builds
-  without it anyway.
+- Without NVIDIA's SDK the build makes no `fe3h-dlss.dll` (the menu offers Get NVIDIA DLSS only in releases, which
+  ship the compiler). With it, `make` builds `fe3h-dlss.dll` with MSYS2's clang; `make DLSS=0` skips it.
 - **Builds made with NVIDIA's SDK are for you:** don't share or post them (NVIDIA's terms).
 - About 95 MB of downloads (NVIDIA's SDK 61 MB, AMD's DLL 35 MB). Needs `git` 2.25 or newer.
 
@@ -107,22 +132,34 @@ make -j$(nproc)
 
 ## 2. How DLSS is reached
 
-Through **NVIDIA's own NGX library**, `nvsdk_ngx_d.lib` from the DLSS SDK, as NVIDIA documents it: `upscale.c` calls
-the SDK's public C functions (`NVSDK_NGX_VULKAN_Init_with_ProjectID`, `GetCapabilityParameters`,
+Through **NVIDIA's own NGX library**, `nvsdk_ngx_d.lib` from the DLSS SDK, as NVIDIA documents it, linked into
+**`fe3h-dlss.dll`**, a small bridge of ours (`runtime/dlss/`): `fe3h_dlss.c` calls the SDK's public C functions (`NVSDK_NGX_VULKAN_Init_with_ProjectID`, `GetCapabilityParameters`,
 `AllocateParameters`, `CreateFeature1`, `EvaluateFeature_C`, `ReleaseFeature`, `RequiredExtensions`, and
 `NVSDK_NGX_Parameter_Set*` / `Get*` for the parameters). NVIDIA's library finds and loads the driver's NGX core and
 keeps the core's interface its own business, so a driver update is NVIDIA's to keep compatible.
+
+- **The bridge's interface** (`fe3h_dlss.h`) is ours and has only plain C types: init, required extensions, create,
+  evaluate, release, plus `fe3h_dlss_api()` (`FE3H_DLSS_API_VERSION`: a bridge from another version is not used) and
+  `fe3h_dlss_sdk()`. `upscale.c` loads it with `LoadLibrary` and `GetProcAddress`, so **`fe3hrecomp.exe` contains no
+  NVIDIA code** and needs none of NVIDIA's headers to build (`make dist` checks for NGX symbols). The bridge's
+  sources include no Windows or Vulkan SDK headers (the few Vulkan types NGX's headers use are declared in
+  `fe3h_dlss.c`, the Windows functions the shim uses in `msvc_shim.c`), so the zig shipped with the game only needs the
+  C headers `sys.h` names (`tools/zig_slim.sh` keeps them).
+- **Where it's built:** on each player's PC by Get NVIDIA DLSS (§1.4), or by `make` where NVIDIA's SDK was fetched.
+  Never in a release, never shared.
 
 (The first version of this work called the core's exports directly, with argument lists found by trying them, because
 NVIDIA's library is an MSVC library and the project builds with clang for MinGW. It turned out to link with a small
 shim, and that path was replaced before release.)
 
-- **The MSVC shim**, `runtime/platform/ngx_msvc_shim.c`: the library expects 13 pieces of Microsoft's C / C++ runtime
+- **The MSVC shim**, `runtime/dlss/msvc_shim.c` (part of the bridge): the library expects 13 pieces of Microsoft's C / C++ runtime
   that MinGW doesn't have under those names: `operator new` / `delete`, `std::_Xbad_alloc` / `_Xlength_error`, the
   `/GS` stack cookie and its exception-handler wrappers, MSVC's thread-safe-static helpers (`_Init_thread_*`),
   `_fltused` and Control Flow Guard's dispatch thunk. All are weak, so the MinGW runtime's own win where it has them.
-  The library also names the MSVC-only libraries `msvcprt` and `oldnames`; the Makefile gives the linker empty
-  stand-ins for those (`build/ngx-stub`). MSVC's C++ exception handling (`__CxxFrameHandler3`,
+  The library also names the MSVC-only libraries `msvcprt` and `oldnames` (and `MSVCRT`, `uuid`); the Makefile gives
+  MSYS2's linker empty stand-ins for the first two (`build/ngx-stub`), and Get NVIDIA DLSS tells zig's linker to skip
+  all four (`-NODEFAULTLIB`). The objects and NVIDIA's library come before zig's runtime on its link line, so MSVC's
+  inline `__local_stdio_printf_options` in NVIDIA's library is used instead of clashing with MinGW's. MSVC's C++ exception handling (`__CxxFrameHandler3`,
   `_CxxThrowException`) comes from the Universal CRT that MinGW-UCRT builds use anyway; an exception NVIDIA's code
   doesn't catch travels on to `seh_call` (§3.2), which switches DLSS off.
 - **The project id:** `NVSDK_NGX_VULKAN_Init_with_ProjectID` with a GUID of this project and the custom engine type,
@@ -131,10 +168,13 @@ shim, and that path was replaced before release.)
   still taken, for the crash guard (§3.2) only. On a machine without an NVIDIA driver, NGX is never called.
 - **Control Flow Guard pointers:** the library calls through `__guard_check_icall_fptr` /
   `__guard_dispatch_icall_fptr`, which MinGW's runtime defines; with MSYS2's runtime one pointed into `.rdata`, so
-  NGX's init faulted executing there. `ngx_guard_pointers_fix()` (called before NGX is first used) points any whose
-  target isn't executable at no-op code of ours. The log says when it did.
-- **Tested** on an RTX 3050 Ti laptop (driver 621.01): every quality level and DLAA. The first DLSS frame takes
-  about 6.5 s (NGX creating the feature).
+  NGX's init faulted executing there. `ngx_guard_pointers_fix()` (`fe3h_dlss_guard_fix`, called before NGX is first
+  used) points any whose target isn't executable at no-op code of ours. The log says when it did. Where the runtime
+  has no such pointers (zig's: **unverified**), the shim's own weak ones are used, already pointing at code.
+- **Tested** on an RTX 3050 Ti laptop (driver 621.01): every quality level and DLAA, with NGX linked into the exe
+  (before the bridge). The first DLSS frame takes about 6.5 s (NGX creating the feature). **The bridge (built by
+  `make`, and by Get NVIDIA DLSS with zig) is not tested yet**; with zig it links (checked by cross-linking, and by
+  `tools/zig_slim.sh` where the SDK was fetched).
 
 ---
 
@@ -223,7 +263,7 @@ The texts read are `third_party/DLSS/LICENSE.txt` (NVIDIA RTX SDKs LICENSE v. Ma
 
 | Clause | What it says (summary) | Where the project stands |
 |---|---|---|
-| 1c, 2 | You may distribute SDK materials "as incorporated in object code format" in an application, if the application has material additional functionality, you pass the licence on under at least as protective terms, and you report known non-compliant use | **Not used: nothing of NVIDIA's is distributed.** Releases are built without DLSS and contain no NVIDIA files; people building from source fetch the SDK themselves after accepting the licence, and are asked not to share builds made with it. |
+| 1c, 2 | You may distribute SDK materials "as incorporated in object code format" in an application, if the application has material additional functionality, you pass the licence on under at least as protective terms, and you report known non-compliant use | **Not used: nothing of NVIDIA's is distributed.** Releases contain no NVIDIA files or code; each player's PC fetches the SDK from NVIDIA after the player accepts the licence and builds `fe3h-dlss.dll` for itself (Get NVIDIA DLSS); people building from source do the same with the script, and are asked not to share builds made with it. Whether NVIDIA's developer licence is the right one for a player accepting it this way is a **question to ask** (other recompilation projects do the same). |
 | 4b | Apart from what 1c allows, you may not copy or distribute any part of the SDK. The grant covers object code and sample source, not the headers. | **The SDK headers (`third_party/DLSS/include`) and the DLL must not be committed to the public repository.** That distributes them in source / as a stand-alone file. Fetch them from NVIDIA's repository ([§1.4](#14-getting-the-sdk-files)) and keep `third_party/DLSS` out of git. |
 | 4e | You may not use the SDK in a way that makes it subject to an open source licence | The project is MIT. Shipping the DLL next to an MIT program is not by itself that, but the SDK files must stay outside the MIT-licensed tree, and the release's licence text must say the DLL is NVIDIA's, under NVIDIA's terms. |
 | 4a | No reverse engineering, decompiling or disassembling any portion of **the SDK**; no removing proprietary notices | The SDK is used through its public headers and library. The shim (§2) supplies runtime functions the library imports by name; nothing of NVIDIA's is disassembled or changed. |
@@ -234,23 +274,25 @@ The texts read are `third_party/DLSS/LICENSE.txt` (NVIDIA RTX SDKs LICENSE v. Ma
 | Supplement 6.2 | If a public DLSS integration has material problems and they are not fixed, NVIDIA may, as a last resort, temporarily disable the integration | This is a direct reason the fallback in [§3](#3-failure-and-fallback) has to work without the user doing anything. |
 | Project ID | `NVSDK_NGX_VULKAN_Init_ProjectID` is given a GUID generated for this project | Not registered with NVIDIA (**unverified** whether registration is expected). |
 
-**Net reading:** the project uses the SDK the way NVIDIA documents it, never commits or ships NVIDIA's files, and leaves fetching them (and accepting the licence) to each person building from source, whose builds stay private. The attribution and notification clauses (Supplement 4, 7.1(b)) concern applications that incorporate the SDK and are released; builds with DLSS are not released. If that ever changes, those clauses and clause 1c's conditions apply first.
+**Net reading:** the project uses the SDK the way NVIDIA documents it, never commits or ships NVIDIA's files or code, and leaves fetching them (and accepting the licence) to each player's PC (Get NVIDIA DLSS) or person building from source, whose builds stay private. The attribution and notification clauses (Supplement 4, 7.1(b)) concern applications that incorporate the SDK and are released; builds with DLSS are not released. If that ever changes, those clauses and clause 1c's conditions apply first.
 
 ### 4.2 AMD
 
-The FidelityFX SDK licence allows installing, copying and distributing the Software **in binary form only**, provided the licence notice and disclaimers are reproduced in the documentation shipped with it, and it forbids reverse engineering, decompiling or disassembling it. The project could therefore ship the DLL, but follows the same rule as for NVIDIA: **the DLL is not in the repository or the releases**; `tools/fetch_ffx_sdk.sh` fetches it with AMD's licence after you accept it. The API headers the code is built with (`third_party/fidelityfx`) are under the MIT licence printed at the top of each, and are in the repository with that licence (`third_party/fidelityfx/LICENSE.txt`). Nothing in the project reverse-engineers the AMD DLL: it is called through the public FidelityFX API.
+The FidelityFX SDK licence allows installing, copying and distributing the Software **in binary form only**, provided the licence notice and disclaimers are reproduced in the documentation shipped with it, and it forbids reverse engineering, decompiling or disassembling it. The project could therefore ship the DLL, but follows the same rule as for NVIDIA: **the DLL is not in the repository or the releases**; the menu's Get AMD FSR (players) or `tools/fetch_ffx_sdk.sh` (building) fetches it from AMD's GitHub with AMD's licence after you accept it, and puts the licence next to it. The API headers the code is built with (`third_party/fidelityfx`) are under the MIT licence printed at the top of each, and are in the repository with that licence (`third_party/fidelityfx/LICENSE.txt`). Nothing in the project reverse-engineers the AMD DLL: it is called through the public FidelityFX API.
 
 ### 4.3 Checklist before a public release
 
 - [x] `third_party/DLSS` and `third_party/FidelityFX-SDK` kept out of git (`.gitignore`), fetched by scripts after the licence is accepted
-- [x] Releases (`make dist`) built without DLSS and without NVIDIA's or AMD's files (checked by `make dist`)
+- [x] Releases (`make dist`) without NVIDIA's or AMD's files and with no NVIDIA code in the exe (checked by `make dist`)
 - [x] DLSS through NVIDIA's own library, not the driver's exports
 - [x] Credits name both vendors' technologies and trademarks (README)
-- [x] The NGX library path run on a GeForce RTX (RTX 3050 Ti laptop, driver 621.01: every quality level and DLAA; the CFG pointer fix in `ngx_msvc_shim.c` was needed)
+- [x] The NGX library path run on a GeForce RTX (RTX 3050 Ti laptop, driver 621.01: every quality level and DLAA; the CFG pointer fix in the MSVC shim was needed; NGX was still linked into the exe then)
 - [ ] The guard cases of [§3.3](#33-what-was-tested) on the library path
 - [x] FSR 3 and FSR 4 tested on a Radeon RX 9070 (driver 26.8.1): AMD's Vulkan DLL offers FSR 4.1.2 there; every quality level, quality changes (context per render size)
 - [ ] FSR 4 on an older Radeon (expected: FSR 3 instead)
-- [ ] A way for players to get AMD's DLL without building (the start screen fetching it after showing AMD's licence): until then FSR 3 / 4 are for those who place the DLL themselves
+- [ ] Get AMD FSR (the menu fetches AMD's DLL after showing AMD's licence): implemented, not tested yet
+- [ ] Get NVIDIA DLSS (the menu fetches NVIDIA's SDK after showing NVIDIA's licence and builds `fe3h-dlss.dll`): implemented, not tested yet
+- [ ] DLSS through the bridge on a GeForce RTX (built by `make`, and by Get NVIDIA DLSS)
 
 ---
 

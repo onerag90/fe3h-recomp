@@ -147,8 +147,17 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     fault happened). The first DLSS frame stalls ~6.5 s (feature creation / model load).
   - To validate: RX 6800 XT (FSR 4 -> FSR 3 fallback); the MSYS2 link with the SDK (guess: msvcprt / oldnames are the only missing default libs there);
     UI sharpness on Performance (the UI is drawn at the render size, then composited); a build without SDKs; Linux.
-  - Release players: FSR 3 / 4 only with the DLL placed by hand until the start screen can fetch it (after AMD's
-    licence). DLSS never in releases.
+  - Get AMD FSR / Get NVIDIA DLSS (0041+, implemented, compile-checked; not run yet): Settings > Video rows under
+    the Upscaler (runtime/addons.c, menu.mm addon_rows). Licence first (downloaded, shown, or opened in a browser),
+    then the pinned files from raw.githubusercontent.com with curl.exe, each checked by size + SHA-256. AMD's DLL is
+    used without a restart (ffx_retry_check). DLSS: the exe no longer links NGX at all; runtime/dlss/ is our bridge
+    (fe3h-dlss.dll, plain-C API, FE3H_DLSS_API_VERSION 1), built on the player's PC with the shipped zig (dlss-src/ in
+    the release; zig_slim.sh keeps the headers runtime/dlss/sys.h names) and by make where the SDK was fetched; used
+    from the next start. Cross-linked here with zig 0.17 (x86_64-windows-gnu): links once the objects and NVIDIA's lib
+    come before the runtime (else __local_stdio_printf_options clashes) and MSVCRT / OLDNAMES / msvcprt / uuid.lib
+    are -NODEFAULTLIB. To validate: make (MSYS2 clang bridge) on the RTX 3050 Ti; make dist (zig_slim.sh links the
+    bridge too where the SDK is); Get AMD FSR on the RX 9070 from a release folder; Get NVIDIA DLSS on the laptop
+    from a release folder (zig's runtime: are the CFG pointers there, and fine?); Cancel; offline; read-only folder.
 - d92cc2a (BRX jump-table targets) as a single test for the hung AMD compute
   shaders (translator change: every shader rebuilds once).
 - Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
