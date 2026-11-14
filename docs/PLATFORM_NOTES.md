@@ -92,6 +92,24 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Why the driver hangs on them now (they built in under 0.25 s around 0.1.5) is open. Ruled out: the 0.2.1 edge clamp
   (`LARECOMP_EDGE_CLAMP=0`: still stuck, still grew). Not tested: fp16 snap (only touches fragment shaders, so unlikely).
 
+## Open after 0.2.4
+- **UI at the output size** with FSR 3 / 4 or DLSS (menus and text soft below Native; known issue in 0.2.4). Asked
+  Jack (ImJacksLackOfBeetus) whether he wants to take it, 2026-11-14; also waiting on his MIT confirmation on the PR.
+- Not tested: the FSR 4 -> FSR 3 fallback (try FSR 4 on the RTX 3050 Ti laptop); Get AMD FSR / Get NVIDIA DLSS with
+  Cancel, offline, a read-only folder; the make-built fe3h-dlss.dll (dev only: skipped on purpose).
+- A way to set DLSS up again after fe3h-dlss.dll faulted (today: delete it and cache\dlss_guard.txt by hand; the Get
+  NVIDIA DLSS row only comes back for a missing or other-version bridge).
+- Players asking: a build for CPUs without AVX2 (issue board, 2026-11-14; asked for their CPU). Not scoped: how much
+  of simd.h / the generated code needs AVX2, and the game code's -march is built into the exe (GAMELIB_CFLAGS).
+
+## Long-term ideas (not planned yet)
+- **Higher frame rates, up to uncapped.** The game paces itself at 30 / 60 fps; game logic and animation likely tied
+  to that, so it needs finding what the game steps per frame (game-specific patches), not just lifting the cap. Start
+  from how runtime pacing ([pace] lines) and the game's own frame-rate switch interact.
+- **Setting up from a .nsp / .xci** instead of extracted exefs/ + romfs/. Those are encrypted: it needs the player's
+  own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
+  would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
+
 ## 0.2.4 (2026-11-14): what went in
 - Open from 0.2.3 (below): the Steam Deck with the new UI sizes; NVIDIA without resizable BAR; quick taps confirmed
   by players; Linux write tracking (opt-in).
