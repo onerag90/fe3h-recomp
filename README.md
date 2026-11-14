@@ -168,7 +168,8 @@ Translation mods replace one English text: the US one (Settings > Game > Languag
   keeps battles much smoother (the battle lighting's cost grows with the pixel count). 150% or 200% renders above
   your display and shrinks the image to it: the smoothest edges, if your GPU has room. **Sharpening** (Default, High,
   Low or Off) sets how crisp the final image is; Default doesn't sharpen at Match display.
-- **Upscaler:** AMD FSR 3, AMD FSR 4 (Radeon RX 9000) and NVIDIA DLSS (GeForce RTX) are temporal upscalers. While
+- **Upscaler:** AMD FSR 3, AMD FSR 4 (Radeon GPUs whose driver offers it; FSR 3 where not) and NVIDIA DLSS (GeForce RTX) are
+  temporal upscalers. While
   one of them is selected, **Upscaler quality** sets the render size instead of Internal resolution. Its Native level
   is anti-aliasing only: DLAA with DLSS, Native AA with FSR. Anti-aliasing (SMAA) is greyed out, because they
   anti-alias the image themselves. See [upscaling.md](upscaling.md).

@@ -151,8 +151,9 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     (FSR 4.1.2 without a restart); Get NVIDIA DLSS on the RTX 3050 Ti laptop (bridge built there, DLSS after a
     restart). The first laptop try faulted (0xC000001D, illegal instruction) inside the bridge: tools/zig_slim.sh had
     built the shipped zig's runtime for the desktop's CPU (no -mcpu on the probe link). 0044 builds it for the game's
-    CPU and stops make dist on AVX-512 in it. The game code links against the same runtime: a fresh game-code build
-    from a 0044 release is still to be checked. Design: Settings > Video rows under
+    CPU and stops make dist on AVX-512 in it. A fresh game-code build from a 0044 release worked on the RX 9070
+    desktop and on the Ryzen 7 5800X (no AVX-512) + RX 6800 XT. That PC (driver 26.10.1) also gets FSR 4.1.2 from AMD's
+    DLL: no FSR 3 fallback there; the menu no longer says "RX 9000". Design: Settings > Video rows under
     the Upscaler (runtime/addons.c, menu.mm addon_rows). Licence first (downloaded, shown, or opened in a browser),
     then the pinned files from raw.githubusercontent.com with curl.exe, each checked by size + SHA-256. AMD's DLL is
     used without a restart (ffx_retry_check). DLSS: the exe no longer links NGX at all; runtime/dlss/ is our bridge

@@ -648,7 +648,7 @@ static void tab_display(void) {
         int n = snprintf(udm, sizeof udm,
                          "How the image is scaled up to the window when it renders at a lower resolution. "
                          "AMD FSR 1: edge-aware upscaling and sharpening. Bilinear: plain and soft. "
-                         "AMD FSR 3, AMD FSR 4 (Radeon RX 9000) and NVIDIA DLSS (GeForce RTX): temporal upscalers, "
+                         "AMD FSR 3, AMD FSR 4 (recent Radeon GPUs; FSR 3 where it isn't offered) and NVIDIA DLSS (GeForce RTX): temporal upscalers, "
                          "the sharpest and most stable, and anti-aliasing as well - at Match display they smooth edges "
                          "without scaling.");
         if (ui < 2 && (g_settings.res_mode == RES_S150 || g_settings.res_mode == RES_S200))

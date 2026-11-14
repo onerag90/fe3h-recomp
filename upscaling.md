@@ -68,8 +68,11 @@ If no 4.x provider exists, or its context or dispatch fails, the first FSR 4 att
 
 What this means for shipping:
 
-- With the DLL we ship, "AMD FSR 4" always ends up as FSR 3. That is the fallback working, not an FSR 4 result.
-- **Unverified:** whether a real FSR 4 provider for Vulkan exists in a newer FidelityFX DLL, and whether it needs a component from the AMD driver (as the DirectX 12 FSR 4 path does). The SDK's FSR 4 documentation is not in the partial checkout, and nothing here could be tested on Radeon hardware. Before the menu keeps advertising FSR 4 ("Radeon RX 9000"), test on one.
+- AMD's Vulkan DLL (FidelityFX SDK 2.4) offers FSR 4.1.2, 3.1.6 and 2.3.4 on Radeon GPUs: FSR 4 ran on an RX 9070
+  (driver 26.8.1) and also on an RX 6800 XT (RDNA 2, driver 26.10.1), both 2026-11-14. Which GPUs get the 4.x
+  provider is the driver's and DLL's choice, not ours; the menu says "recent Radeon GPUs".
+- **Not tested:** the FSR 4 -> FSR 3 fallback itself (none of the test GPUs lacked FSR 4). A GeForce with the same DLL
+  is the likely way to see it.
 
 ### 1.3 DLLs that must sit next to the exe
 
@@ -250,7 +253,7 @@ Run in a fresh install folder, never against an existing data folder, on one mac
 ### 3.4 Still to do before shipping
 
 - Test the NGX library path ([§2](#2-how-dlss-is-reached)) on a GeForce RTX: normal DLSS, the guard cases of §3.3.
-- Test FSR 3 and FSR 4 on Radeon GPUs (an RX 9000 for FSR 4, an older one for the FSR 3 fallback).
+- ~~Test FSR 3 and FSR 4 on Radeon GPUs~~ (done: RX 9070, RX 6800 XT). The FSR 4 -> FSR 3 fallback: not seen yet.
 - An ini key or menu entry for the DLSS kill switch (only `LARECOMP_NO_DLSS` today).
 
 ---
@@ -289,7 +292,8 @@ The FidelityFX SDK licence allows installing, copying and distributing the Softw
 - [x] The NGX library path run on a GeForce RTX (RTX 3050 Ti laptop, driver 621.01: every quality level and DLAA; the CFG pointer fix in the MSVC shim was needed; NGX was still linked into the exe then)
 - [ ] The guard cases of [§3.3](#33-what-was-tested) on the library path
 - [x] FSR 3 and FSR 4 tested on a Radeon RX 9070 (driver 26.8.1): AMD's Vulkan DLL offers FSR 4.1.2 there; every quality level, quality changes (context per render size)
-- [ ] FSR 4 on an older Radeon (expected: FSR 3 instead)
+- [x] FSR 4 on an older Radeon: the RX 6800 XT (driver 26.10.1) gets FSR 4.1.2 itself, so no fallback (2026-11-14)
+- [ ] The FSR 4 -> FSR 3 fallback (a GPU without FSR 4: likely any GeForce)
 - [x] Get AMD FSR from a release folder on the RX 9070 (2026-11-14): licence, download, FSR 4.1.2 running without a restart
 - [x] Get NVIDIA DLSS from a release folder on the RTX 3050 Ti laptop (2026-11-14): licence, download, the bridge built with the shipped zig, DLSS 1280x720 -> 1920x1080 after a restart. Needed 0044: the shipped zig's runtime had been built for the build machine's CPU (illegal instruction inside the bridge on the laptop)
 - [ ] The bridge built by `make` (MSYS2 clang, 0043) run on a GeForce RTX
@@ -303,9 +307,9 @@ The FidelityFX SDK licence allows installing, copying and distributing the Softw
 
 | Upscaler | Needs | Tested |
 |---|---|---|
-| NVIDIA DLSS | A build made with NVIDIA's SDK ([§1.4](#14-getting-the-sdk-files)), a GeForce RTX GPU and an NVIDIA driver that provides the NGX core; `nvngx_dlss.dll` next to the exe | The first (direct-call) version: RTX 4090, driver 621.14. The NGX library version: not yet |
-| AMD FSR 3 | A Vulkan 1.3 GPU; `amd_fidelityfx_upscaler_vk.dll` next to the exe (`tools/fetch_ffx_sdk.sh`, or placed there by hand) | Only on the RTX 4090 above; no AMD GPU |
-| AMD FSR 4 | A Radeon RX 9000 and a FidelityFX DLL with a 4.x provider. The DLL shipped here has none, so this runs FSR 3 ([§1.2](#12-how-fsr-4-is-reached)) | Not tested on any AMD GPU |
+| NVIDIA DLSS | A GeForce RTX GPU, an NVIDIA driver that provides the NGX core, and `fe3h-dlss.dll` + `nvngx_dlss.dll` next to the exe (Get NVIDIA DLSS, or `make` with the SDK: [§1.4](#14-getting-the-sdk-files)) | RTX 4090 (Jack, direct-call version); RTX 3050 Ti laptop, driver 621.01 (NGX library, then the bridge built by Get NVIDIA DLSS) |
+| AMD FSR 3 | A Vulkan 1.3 GPU; `amd_fidelityfx_upscaler_vk.dll` next to the exe (Get AMD FSR, or `tools/fetch_ffx_sdk.sh`) | RTX 4090 (Jack); RX 9070 |
+| AMD FSR 4 | A Radeon GPU and driver for which AMD's DLL offers the 4.x provider; else FSR 3 ([§1.2](#12-how-fsr-4-is-reached)) | RX 9070 (driver 26.8.1); RX 6800 XT (driver 26.10.1) |
 | AMD FSR 1 (the fallback, and an upscaler of its own) | Nothing extra | Yes |
 
 Everything else is the game's own requirement (the README: Windows 10+ x86-64, a CPU with AVX2, a GPU with Vulkan 1.3).
