@@ -548,7 +548,8 @@ static void tab_display(void) {
         int qn = snprintf(qd, sizeof qd,
                           "How large AMD FSR 3 / 4 or NVIDIA DLSS renders the game before scaling it up to your display. "
                           "%s: your display's own resolution, anti-aliasing only. Quality: 67%% of it. Balanced: 59%%. "
-                          "Performance: 50%%. Ultra Performance: 33%%, for slower GPUs or very high resolutions.",
+                          "Performance: 50%%. Ultra Performance: 33%%, for slower GPUs or very high resolutions. The game's "
+                          "menus and text are drawn at that size too, so they get softer below Native.",
                           g_settings.upscaler == UPSCALE_DLSS ? "DLAA" : UPSCALE_TEMPORAL(g_settings.upscaler) ? "Native AA" :
                                                                                                                 "Native (DLAA / Native AA)");
         if (UPSCALE_TEMPORAL(g_settings.upscaler))
