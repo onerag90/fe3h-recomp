@@ -553,6 +553,32 @@ static LONG seh_filter(DWORD c) {
     }
 }
 
+// Where the last caught exception happened, for the log line (seh_describe): the faulting instruction and, for an
+// access violation, what it tried to do; seh_phase names the call that was running (set before each one).
+static void *seh_pc;
+static ULONG_PTR seh_av[2];
+static DWORD seh_navi;
+static const char *seh_phase = "";
+static LONG seh_note(EXCEPTION_POINTERS *e) {
+    seh_pc = e->ExceptionRecord->ExceptionAddress;
+    seh_navi = e->ExceptionRecord->NumberParameters >= 2 ? 2 : 0;
+    if (seh_navi) seh_av[0] = e->ExceptionRecord->ExceptionInformation[0], seh_av[1] = e->ExceptionRecord->ExceptionInformation[1];
+    return seh_filter(e->ExceptionRecord->ExceptionCode);
+}
+static void seh_describe(char *out, size_t n) {
+    char m[MAX_PATH] = "?";
+    plat_module_name((uint64_t)(uintptr_t)seh_pc, m, sizeof m);
+    const char *base = m;
+    for (const char *q = m; *q; q++) if (*q == '\\' || *q == '/') base = q + 1;
+    HMODULE h = NULL;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)seh_pc, &h);
+    int k = snprintf(out, n, "during %s, at %s+%#llx", seh_phase, base,
+                     (unsigned long long)((uintptr_t)seh_pc - (uintptr_t)h));
+    if (seh_navi && k > 0 && (size_t)k < n)
+        snprintf(out + k, n - (size_t)k, " (%s %#llx)", seh_av[0] == 1 ? "writing" : seh_av[0] == 8 ? "executing" : "reading",
+                 (unsigned long long)seh_av[1]);
+}
+
 // Runs fn(arg). false: it raised a hardware or C++ exception (its code in *code); the library's state is then unknown
 // and the caller must not call it again.
 static bool seh_call(void (*fn)(void *), void *arg, DWORD *code) {
@@ -560,7 +586,7 @@ static bool seh_call(void (*fn)(void *), void *arg, DWORD *code) {
     __try {
         fn(arg);
         return true;
-    } __except (c = GetExceptionCode(), seh_filter(c)) {
+    } __except (c = GetExceptionCode(), seh_note(GetExceptionInformation())) {
         if (code) *code = c;
         return false;
     }
@@ -667,7 +693,9 @@ static void ngx_guard_arm(void) {
 }
 
 static void ngx_fault(const char *where, DWORD code) {
-    LOG("[dlss] exception %#lx inside the NGX core (%s): DLSS is off, AMD FSR 1 is used instead\n", (unsigned long)code, where);
+    char d[400];
+    seh_describe(d, sizeof d);
+    LOG("[dlss] exception %#lx inside NGX (%s, %s): DLSS is off, AMD FSR 1 is used instead\n", (unsigned long)code, where, d);
     ng.fail = NG_FAULT;
     ng.init_tried = true;
     ng.init_ok = false;
@@ -679,6 +707,7 @@ static void ngx_fault(const char *where, DWORD code) {
 typedef struct { unsigned ni, nd; const char **ie, **de; int r; } ExtArgs;
 static void ngx_req_ext_thunk(void *p) {
     ExtArgs *a = p;
+    seh_phase = "RequiredExtensions";
     a->r = NVSDK_NGX_VULKAN_RequiredExtensions(&a->ni, &a->ie, &a->nd, &a->de);
 }
 static bool ngx_required_extensions(ExtArgs *a) {
@@ -763,15 +792,19 @@ static bool ngx_init(void) {
     fi.LoggingInfo.LoggingCallback = ngx_log;
     fi.LoggingInfo.MinimumLoggingLevel = getenv("LARECOMP_DLSS_LOG") ? NVSDK_NGX_LOGGING_LEVEL_VERBOSE : NVSDK_NGX_LOGGING_LEVEL_OFF;
     fault_test("init");
+    seh_phase = "NVSDK_NGX_VULKAN_Init_with_ProjectID";
     NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_Init_with_ProjectID("6f3e2c1a-4b7d-4e8a-9c5f-fe3d0b1a7c42", NVSDK_NGX_ENGINE_TYPE_CUSTOM,
                                                               "1.0", data, g_vk.inst, g_vk.phys, g_vk.dev, vkGetInstanceProcAddr,
                                                               vkGetDeviceProcAddr, &fi, NVSDK_NGX_Version_API);
     if (NVSDK_NGX_FAILED(r)) { LOG("[dlss] NGX init failed: %#x\n", (unsigned)r); return false; }
+    seh_phase = "GetCapabilityParameters";
     r = NVSDK_NGX_VULKAN_GetCapabilityParameters(&ng.caps);
     if (NVSDK_NGX_FAILED(r) || !ng.caps) { LOG("[dlss] no NGX capability parameters: %#x\n", (unsigned)r); return false; }
+    seh_phase = "AllocateParameters";
     r = NVSDK_NGX_VULKAN_AllocateParameters(&ng.params);
     if (NVSDK_NGX_FAILED(r) || !ng.params) { LOG("[dlss] no NGX parameters: %#x\n", (unsigned)r); return false; }
     int avail = 0, upd = 0;
+    seh_phase = "capability queries";
     NVSDK_NGX_Parameter_GetI(ng.caps, NVSDK_NGX_Parameter_SuperSampling_Available, &avail);
     NVSDK_NGX_Parameter_GetI(ng.caps, NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &upd);
     LOG("[dlss] super sampling %s%s\n", avail ? "available" : "not available", upd ? " (needs a newer driver)" : "");
@@ -812,6 +845,7 @@ static bool ngx_run(VkCommandBuffer cb, TexBackend *color, TexBackend *out, bool
         int q = ratio < 1.05f ? NVSDK_NGX_PerfQuality_Value_DLAA : ratio < 1.6f ? NVSDK_NGX_PerfQuality_Value_MaxQuality :
                 ratio < 1.85f ? NVSDK_NGX_PerfQuality_Value_Balanced : ratio < 2.5f ? NVSDK_NGX_PerfQuality_Value_MaxPerf :
                 NVSDK_NGX_PerfQuality_Value_UltraPerformance;
+        seh_phase = "the feature's parameters";
         p_setui(NVSDK_NGX_Parameter_CreationNodeMask, 1);
         p_setui(NVSDK_NGX_Parameter_VisibilityNodeMask, 1);
         p_setui(NVSDK_NGX_Parameter_Width, g.rw);
@@ -822,6 +856,7 @@ static bool ngx_run(VkCommandBuffer cb, TexBackend *color, TexBackend *out, bool
         p_seti(NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags, flags);
         p_seti(NVSDK_NGX_Parameter_DLSS_Enable_Output_Subrects, 0);
         fault_test("create");
+        seh_phase = "CreateFeature1";
         NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_CreateFeature1(g_vk.dev, cb, NVSDK_NGX_Feature_SuperSampling, ng.params, &ng.feat);
         if (NVSDK_NGX_FAILED(r) || !ng.feat) {
             LOG("[dlss] feature creation failed: %#x\n", (unsigned)r);
@@ -854,6 +889,7 @@ static bool ngx_run(VkCommandBuffer cb, TexBackend *color, TexBackend *out, bool
     p_setf(NVSDK_NGX_Parameter_DLSS_Exposure_Scale, 1.0f);
     p_setf(NVSDK_NGX_Parameter_FrameTimeDeltaInMsec, dt_ms);
     fault_test("eval");
+    seh_phase = "EvaluateFeature_C";
     NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_EvaluateFeature_C(cb, ng.feat, ng.params, NULL);
     if (NVSDK_NGX_FAILED(r)) {
         static int n;
@@ -1007,7 +1043,11 @@ static bool ffx_run_guarded(VkCommandBuffer cb, int kind, TexBackend *color, Tex
     RunArgs a = {cb, color, out, reset, dt, kind, false};
     DWORD code = 0;
     if (!seh_call(ffx_run_thunk, &a, &code)) {
-        LOG("[fsr] exception %#lx inside the FidelityFX DLL: FSR 3 / FSR 4 are off, AMD FSR 1 is used instead\n", (unsigned long)code);
+        char d[400];
+        seh_phase = "the FidelityFX calls";
+        seh_describe(d, sizeof d);
+        LOG("[fsr] exception %#lx inside the FidelityFX DLL (%s): FSR 3 / FSR 4 are off, AMD FSR 1 is used instead\n",
+            (unsigned long)code, d);
         fx.tried = true;  // (so ups_temporal_selected() sees it even if the fault came before the DLL was loaded)
         fx.ok = false;
         fx.faulted = true;
