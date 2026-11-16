@@ -9,6 +9,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   for example), and the length limit counts letters, not bytes, so Korean names get all 6 characters. With the game
   in Korean, Hangul is taken from a font on your PC (Malgun Gothic on Windows). The controller's on-screen keyboard
   is still Latin letters only. (Reported with a fix in issue #3.)
+- **Ctrl+V, Ctrl+C, Ctrl+X, Ctrl+A and Ctrl+Z** work in the name entry and the menu's text fields (Ctrl was never
+  passed on to them).
 
 ### Settings
 - **Background dimming** (Video > Display, on by default): turn it off to see the game undimmed behind the menu,

@@ -217,7 +217,17 @@ bool menu_handle_event(const SDL_Event *e) {
             return true;
         }
         ImGuiKey k = key_from_scancode(e->key.scancode);
-        if (k != ImGuiKey_None) { QEvent q = {}; q.kind = QEvent::KEY; q.key = k; q.down = down; push(q); }
+        if (k != ImGuiKey_None) {
+            // Modifier state first: ImGui (1.87+) takes Ctrl / Shift / Alt / Super only as ImGuiMod_* events, not from
+            // the LeftCtrl etc. keys, so without these Ctrl+V / C / X / A / Z did nothing in text fields
+            static const struct { ImGuiKey mod; SDL_Keymod sdl; } mods[] = {
+                {ImGuiMod_Ctrl, SDL_KMOD_CTRL}, {ImGuiMod_Shift, SDL_KMOD_SHIFT},
+                {ImGuiMod_Alt, SDL_KMOD_ALT}, {ImGuiMod_Super, SDL_KMOD_GUI}};
+            for (const auto &m : mods) {
+                QEvent q = {}; q.kind = QEvent::KEY; q.key = m.mod; q.down = (e->key.mod & m.sdl) != 0; push(q);
+            }
+            QEvent q = {}; q.kind = QEvent::KEY; q.key = k; q.down = down; push(q);
+        }
         return true;
     }
     case SDL_EVENT_TEXT_INPUT:
