@@ -40,6 +40,7 @@ Settings g_settings = {
     .rumble = true,
     .rumble_strength = 100,
     .show_fps = false,
+    .bg_dim = true,
     .pad_menu_combo = true,
     .inv_keys = true,
     .tracker = true,
@@ -146,6 +147,7 @@ void settings_load(void) {
         else if (!strcmp(key, "reverb")) g_settings.reverb = atoi(val) != 0;
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
+        else if (!strcmp(key, "bg_dim")) g_settings.bg_dim = atoi(val) != 0;
         else if (!strcmp(key, "resolution_v2")) res_v2 = true;
         else if (!strcmp(key, "resolution")) {
             int n = atoi(val);
@@ -235,6 +237,7 @@ void settings_save(void) {
     fprintf(f, "reverb = %d\n", g_settings.reverb);
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);
     fprintf(f, "show_fps = %d\n", g_settings.show_fps);
+    fprintf(f, "bg_dim = %d\n", g_settings.bg_dim);
     fprintf(f, "upscaler = %s\n", g_settings.upscaler == UPSCALE_METALFX ? "metalfx" : g_settings.upscaler == UPSCALE_FSR1 ? "fsr1" :
                g_settings.upscaler == UPSCALE_FSR3 ? "fsr3" : g_settings.upscaler == UPSCALE_FSR4 ? "fsr4" :
                g_settings.upscaler == UPSCALE_DLSS ? "dlss" : "bilinear");
