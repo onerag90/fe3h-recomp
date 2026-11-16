@@ -400,8 +400,13 @@ static void style_init(void) {
 
 // Korean game language only: merges a system font's Hangul into the font added just before (ImGui MergeMode), for the
 // name entry. ~11,000 glyphs, so not for other languages (atlas size, start time). FE3H_KOR_FONT: another font file.
+// The menu's fonts are built once, often before the language is switched to Korean (Quit to Start Screen + Play keeps
+// this context): menu_render rebuilds them with Hangul when the name entry opens in Korean (kor_fonts_wanted).
+static bool g_kor_tried;  // (merged, or no font found: not again)
+static bool kor_fonts_wanted(void) { return !g_kor_tried && !strcmp(settings_language(), "ko"); }
 static void merge_korean(ImGuiIO &io, float size) {
-    if (strcmp(settings_language(), "ko")) return;
+    if (!kor_fonts_wanted()) return;
+    g_kor_tried = true;
     const char *paths[] = {getenv("FE3H_KOR_FONT"), "C:/Windows/Fonts/malgun.ttf",
                            "/System/Library/Fonts/AppleSDGothicNeo.ttc",
                            "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
@@ -421,6 +426,8 @@ static void merge_korean(ImGuiIO &io, float size) {
     LOG("[menu] Korean name entry: no Hangul font found (FE3H_KOR_FONT=<font file> sets one)\n");
 }
 
+static void load_fonts(ImGuiIO &io);
+
 #ifdef __APPLE__
 static void init(id<MTLDevice> dev) {
 #else
@@ -433,6 +440,19 @@ static void init(void) {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     io.IniFilename = NULL;
+    load_fonts(io);
+    style_init();
+#ifdef __APPLE__
+    ImGui_ImplMetal_Init(dev);
+#else
+    vk_imgui_backend_init();
+#endif
+    g_inited = true;
+}
+
+// The menu's fonts (init, and again with Hangul for the Korean name entry: menu_render)
+static void load_fonts(ImGuiIO &io) {
+    g_font = g_font_big = g_menu_font = g_menu_font_big = NULL;
     ImFontConfig cfg;
     cfg.OversampleH = 2;
     const char *paths[] = {"/System/Library/Fonts/Avenir Next.ttc", "/System/Library/Fonts/Helvetica.ttc",
@@ -458,13 +478,6 @@ static void init(void) {
     if (!g_font) g_font = io.Fonts->AddFontDefault();
     if (!g_font_big) g_font_big = g_font;
     if (!g_menu_font || !g_menu_font_big) g_menu_font = g_font, g_menu_font_big = g_font_big;
-    style_init();
-#ifdef __APPLE__
-    ImGui_ImplMetal_Init(dev);
-#else
-    vk_imgui_backend_init();
-#endif
-    g_inited = true;
 }
 
 static void drain_events(ImGuiIO &io) {
@@ -1284,6 +1297,13 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::GetStyle().ScaleAllSizes(scale);
         style_scale = scale;
     }
+#ifndef __APPLE__
+    if (kbd && kor_fonts_wanted()) {  // name entry in Korean, fonts built without Hangul: rebuild them with it
+        io.Fonts->Clear();
+        load_fonts(io);
+        ImGui_ImplVulkan_CreateFontsTexture();  // (waits for the GPU, replaces the old font texture)
+    }
+#endif
 #ifdef __APPLE__
     ImGui_ImplMetal_NewFrame(rp);
 #else
