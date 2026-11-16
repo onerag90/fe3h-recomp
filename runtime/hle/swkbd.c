@@ -19,11 +19,31 @@ HLE_FUNC("_ZN2nn5swkbd12ShowKeyboardEPNS0_6StringERKNS0_15ShowKeyboardArgE", swk
     int max_len = (int)*(const int32_t *)(uintptr_t)(arg + 0x3ac);
     uint32_t off = *(const uint32_t *)(uintptr_t)(arg + 0x3c0), n = *(const uint32_t *)(uintptr_t)(arg + 0x3c4);
     uint64_t wb = LD64(arg + 0x4d0);
+    // The initial text, UTF-16 -> UTF-8 (surrogate pairs included), whole characters only
     char initial[96] = "";
-    for (uint32_t i = 0; wb && i < n && i < sizeof initial - 1; i++) {
-        uint16_t ch = *(const uint16_t *)(uintptr_t)(wb + off + 2 * i);
-        initial[i] = ch < 0x80 ? (char)ch : '?';
+    size_t ip = 0;
+    for (uint32_t i = 0; wb && i < n; i++) {
+        uint32_t cp = *(const uint16_t *)(uintptr_t)(wb + off + 2 * i);
+        if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < n) {
+            uint32_t lo = *(const uint16_t *)(uintptr_t)(wb + off + 2 * (i + 1));
+            if (lo >= 0xDC00 && lo < 0xE000) { cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); i++; }
+        }
+        char enc[4];
+        size_t len;
+        if (cp < 0x80) { enc[0] = (char)cp; len = 1; }
+        else if (cp < 0x800) { enc[0] = (char)(0xC0 | (cp >> 6)); enc[1] = (char)(0x80 | (cp & 0x3F)); len = 2; }
+        else if (cp < 0x10000) {
+            enc[0] = (char)(0xE0 | (cp >> 12)); enc[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            enc[2] = (char)(0x80 | (cp & 0x3F)); len = 3;
+        } else {
+            enc[0] = (char)(0xF0 | (cp >> 18)); enc[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+            enc[2] = (char)(0x80 | ((cp >> 6) & 0x3F)); enc[3] = (char)(0x80 | (cp & 0x3F)); len = 4;
+        }
+        if (ip + len >= sizeof initial) break;
+        memcpy(initial + ip, enc, len);
+        ip += len;
     }
+    initial[ip] = 0;
     char text[96];
     int ok = menu_keyboard_run(initial, max_len, text, sizeof text);
     if (!ok) snprintf(text, sizeof text, "%s", initial);  // cancelled: keep what was there

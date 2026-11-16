@@ -2,6 +2,18 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Fixes
+- **Name entry with non-ASCII letters:** the default name now shows as the game gives it (it was "???" in Korean,
+  for example), and the length limit counts letters, not bytes, so Korean names get all 6 characters. With the game
+  in Korean, Hangul is taken from a font on your PC (Malgun Gothic on Windows). The controller's on-screen keyboard
+  is still Latin letters only. (Reported with a fix in issue #3.)
+
+### Settings
+- **Background dimming** (Video > Display, on by default): turn it off to see the game undimmed behind the menu,
+  e.g. while comparing upscaler settings. (by Jack)
+
 ## 0.2.4 (2026-11-14)
 
 ### Upscalers (by Jack)

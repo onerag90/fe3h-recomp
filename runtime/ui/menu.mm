@@ -157,6 +157,21 @@ static std::atomic<int> g_kbd{0};  // 1 open, 2 confirmed, 3 cancelled
 static std::atomic<bool> g_last_pad{false};
 static char g_kbd_text[96];
 static int g_kbd_max = 8;
+// Name length in characters, not bytes (Hangul and other non-ASCII letters are 2-4 bytes in UTF-8)
+static int utf8_count(const char *s) {
+    int n = 0;
+    for (; *s; s++) if (((unsigned char)*s & 0xC0) != 0x80) n++;
+    return n;
+}
+static void utf8_truncate(char *s, int max_chars) {  // (cuts only between characters)
+    int n = 0;
+    for (char *p = s; *p; p++) {
+        if (((unsigned char)*p & 0xC0) != 0x80) {
+            if (n == max_chars) { *p = 0; return; }
+            n++;
+        }
+    }
+}
 static bool capturing() { return g_open.load() || g_kbd.load() == 1; }
 // The game gets no input while this is true (runtime/hle/input.c): menu or name entry up.
 extern "C" bool menu_input_captured(void) { return capturing(); }
@@ -373,6 +388,29 @@ static void style_init(void) {
 }
 
 
+// Korean game language only: merges a system font's Hangul into the font added just before (ImGui MergeMode), for the
+// name entry. ~11,000 glyphs, so not for other languages (atlas size, start time). FE3H_KOR_FONT: another font file.
+static void merge_korean(ImGuiIO &io, float size) {
+    if (strcmp(settings_language(), "ko")) return;
+    const char *paths[] = {getenv("FE3H_KOR_FONT"), "C:/Windows/Fonts/malgun.ttf",
+                           "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+                           "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+                           "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"};
+    for (const char *p : paths) {
+        if (!p || !*p) continue;
+        if (FILE *f = fopen(p, "rb")) fclose(f);  // (a missing file is an assertion in ImGui)
+        else continue;
+        ImFontConfig k;
+        k.MergeMode = true;
+        k.OversampleH = 1;  // (keeps the atlas small)
+        k.PixelSnapH = true;
+        io.Fonts->AddFontFromFileTTF(p, size, &k, io.Fonts->GetGlyphRangesKorean());
+        LOG("[menu] Korean name entry: Hangul from %s\n", p);
+        return;
+    }
+    LOG("[menu] Korean name entry: no Hangul font found (FE3H_KOR_FONT=<font file> sets one)\n");
+}
+
 #ifdef __APPLE__
 static void init(id<MTLDevice> dev) {
 #else
@@ -394,7 +432,10 @@ static void init(void) {
         if (FILE *f = fopen(p, "rb")) fclose(f);  // a missing file is an assertion in ImGui, not a NULL return
         else continue;
         if (!g_font) g_font = io.Fonts->AddFontFromFileTTF(p, 34, &cfg);
-        if (g_font && !g_font_big) { ImFontConfig b = cfg; b.FontNo = 0; g_font_big = io.Fonts->AddFontFromFileTTF(p, 56, &b); }
+        if (g_font && !g_font_big) {
+            ImFontConfig b = cfg; b.FontNo = 0; g_font_big = io.Fonts->AddFontFromFileTTF(p, 56, &b);
+            if (g_font_big) merge_korean(io, 56);  // (the name entry's font)
+        }
     }
     // the menu window itself: Baloo 2 SemiBold, as on the start screen (shipped, OFL), at its Settings window's sizes; the
     // FPS counter, overlays and on-screen keyboard keep the fonts above
@@ -955,8 +996,8 @@ static void keyboard_draw(ImGuiIO &io, float scale) {
                          ImGuiInputTextFlags_CallbackCharFilter,
                          [](ImGuiInputTextCallbackData *d) -> int { return d->EventChar < 0x20 ? 1 : 0; });
         ImGui::PopFont();
-        if ((int)strlen(g_kbd_text) > g_kbd_max) g_kbd_text[g_kbd_max] = 0;
-        ImGui::TextDisabled("Enter  confirm      Esc  cancel      (%d / %d)", (int)strlen(g_kbd_text), g_kbd_max);
+        utf8_truncate(g_kbd_text, g_kbd_max);
+        ImGui::TextDisabled("Enter  confirm      Esc  cancel      (%d / %d)", utf8_count(g_kbd_text), g_kbd_max);
     } else {  // controller: on-screen keyboard (osk.mm, shared with our menus' text fields)
         int r = osk_keys(g_kbd_text, sizeof g_kbd_text, g_kbd_max, appearing, scale, g_font_big);
         if (r) g_kbd = r > 0 ? 2 : 3;  // (Start / + confirms in menu_handle_event too)
