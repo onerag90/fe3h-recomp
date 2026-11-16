@@ -20,3 +20,10 @@ Screenshots and short clips of the game in bug reports are fine.
 Open an issue at https://git.onerag90.de/recomps/fe3h-recomp/issues. The bug report template is filled in for you: it
 asks for your hardware, what happened, and `fe3hrecomp.log` from the program's folder (the session that just ended;
 attach it before playing again). For a question, pick the "Question" template instead.
+
+## Licence of contributions
+
+FE3H Recomp is under the MIT License (see `LICENSE`). By opening a pull request, or posting code in an issue for it
+to be used, you agree that your contribution is released under that licence and may be included, changed and shipped
+with the project. Only send code you wrote yourself or code under an MIT-compatible licence, and say where any
+borrowed code comes from. Contributors are credited in the CHANGELOG.
