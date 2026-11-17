@@ -307,6 +307,31 @@ static ImFont *g_menu_font, *g_menu_font_big;  // the menu window (Baloo 2); eve
 static int g_tab, g_tab_request = -2;  // (-2: no request; -1 is the Prelaunch tab)
 static int g_focus_tab = -99;  // put the nav cursor on this tab next frame (-100: the selected one; -99: none)
 static int g_focus_frames;
+// The settings window's session pos/size (not persisted): initialised to today's defaults on first open, kept across
+// close/reopen within a session. Every move/resize is clamped by clamp_menu_in_view below; fully re-clamped when the
+// display size changes. Only the header band moves it (NoMove stays).
+static ImVec2 g_menu_pos, g_menu_size;
+static bool g_menu_placed = false;
+// The header band's measured height (window top edge down through the title row), in screen px: clamp_menu_in_view's
+// upper bound keeps this whole band visible when dragging downward. Measured each frame where the band is drawn.
+static float g_menu_band_h = 0.f;
+// Corner drag-resize: which corner is being dragged (-1: none), the cursor offset from that corner at press
+// time (no jump on drag start), and the opposite corner's screen pos captured at press — it stays fixed while the
+// dragged one follows. Session only, like g_menu_pos/g_menu_size.
+static int g_resize_corner = -1;  // 0=TL, 1=TR, 2=BL, 3=BR
+static ImVec2 g_resize_off, g_resize_fixed;
+
+// On-screen invariant for every move/resize of the settings window (header drag + corner resize): the title bar stays
+// fully visible (top edge at/below the display top, header band's bottom above the display bottom) and >=30% of the
+// width stays horizontally in view — a dragged window can never be lost off-screen. One shared clamp: both interaction
+// paths go through it, so they provably satisfy the same invariant.
+static ImVec2 clamp_menu_in_view(ImVec2 pos, ImVec2 size) {
+    ImVec2 d = ImGui::GetIO().DisplaySize;
+    pos.y = ImMax(pos.y, 0.f);
+    if (g_menu_band_h > 0.f) pos.y = ImMin(pos.y, d.y - g_menu_band_h);  // the full header band stays visible when dragging down
+    pos.x = ImClamp(pos.x, -0.7f * size.x, d.x - 0.3f * size.x);
+    return pos;
+}
 
 // The start screen's Settings opening: the controller's cursor starts on the first tab the first time in a session,
 // later on the tab that's selected
@@ -406,6 +431,32 @@ static void drain_events(ImGuiIO &io) {
         case QEvent::TEXT: io.AddInputCharactersUTF8(q.text); break;
         }
     }
+}
+
+// This context has no SDL backend NewFrame to map io.MouseCursor onto the OS cursor (the start screen's does, via
+// ImGui_ImplSDL3_NewFrame): apply it here, as imgui_impl_sdl2's UpdateMouseCursor does. g_ctx must be current; only
+// the shape changes — visibility stays with input_mouse_sync (relative mode hides the cursor itself). Call it AFTER
+// every SetMouseCursor of the frame (menu_render: just before Render) — NewFrame resets io.MouseCursor to Arrow, so a
+// pre-layout call would always ship the stale value.
+static void apply_os_cursor() {
+    static SDL_Cursor *cur[ImGuiMouseCursor_COUNT];
+    if (!cur[0]) {  // (SDL3's names; the old ones are gone from this header)
+        cur[ImGuiMouseCursor_Arrow] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
+        cur[ImGuiMouseCursor_TextInput] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
+        cur[ImGuiMouseCursor_ResizeAll] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_MOVE);
+        cur[ImGuiMouseCursor_ResizeNS] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
+        cur[ImGuiMouseCursor_ResizeEW] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
+        cur[ImGuiMouseCursor_ResizeNESW] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NESW_RESIZE);
+        cur[ImGuiMouseCursor_ResizeNWSE] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NWSE_RESIZE);
+        cur[ImGuiMouseCursor_Hand] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
+        cur[ImGuiMouseCursor_Wait] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_WAIT);
+        cur[ImGuiMouseCursor_Progress] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_PROGRESS);
+        cur[ImGuiMouseCursor_NotAllowed] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NOT_ALLOWED);
+    }
+    static SDL_Cursor *last;
+    ImGuiMouseCursor c = ImGui::GetMouseCursor();
+    SDL_Cursor *want = (c >= 0 && c < ImGuiMouseCursor_COUNT && cur[c]) ? cur[c] : cur[ImGuiMouseCursor_Arrow];
+    if (last != want) { SDL_SetCursor(want); last = want; }
 }
 
 // Section header, as the option rows' (option_rows.mm: opt_section): small grey capitals, a little space above.
@@ -1137,7 +1188,14 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     bool chaos = !open && chaos_overlay_wanted();
     bool kbd = g_kbd.load() == 1;
     if (!open && !kbd && !g_settings.show_fps && !inv && !trk && !chaos && !g_upscaler_overlay) {
-        if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
+        if (g_inited) {
+            pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock);
+            ImGui::SetCurrentContext(g_ctx);
+            if (ImGui::GetMouseCursor() != ImGuiMouseCursor_Arrow) {  // closed while over a corner: restore the arrow now, not on the next overlay frame
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
+                apply_os_cursor();
+            }
+        }
         return;
     }
 #ifdef __APPLE__
@@ -1181,6 +1239,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     ImGui_ImplVulkan_NewFrame();
 #endif
     ImGui::NewFrame();
+    if (!open) ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);  // (the corner zones are gone with the menu: no stale resize cursor)
 
     if (g_settings.show_fps) {
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 16 * scale, 16 * scale), 0, ImVec2(1, 0));
@@ -1204,22 +1263,46 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         if (g_settings.bg_dim)
             ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 110));
         float w = fminf(io.DisplaySize.x * 0.9f, 1500 * scale), h = io.DisplaySize.y - 2 * 18 * scale;  // (all the height: a slim margin)
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
+        if (!g_menu_placed) {  // first open of a session: today's defaults (centered, that size)
+            g_menu_size = ImVec2(w, h);
+            g_menu_pos = ImVec2((io.DisplaySize.x - w) * 0.5f, (io.DisplaySize.y - h) * 0.5f);
+            g_menu_placed = true;
+        }
+        // Movement is clamped to the on-screen invariant after every drag/resize (clamp_menu_in_view): title bar fully
+        // visible, >=30% of the width in view — the window can be parked partly off one side but never lost. The size
+        // still fits the display; the position is re-clamped fully when the display size itself changes, so a resolution
+        // change / fullscreen toggle can't strand it off-screen (the position persists across close/reopen).
+        if (g_menu_size.x > io.DisplaySize.x) g_menu_size.x = io.DisplaySize.x;
+        if (g_menu_size.y > io.DisplaySize.y) g_menu_size.y = io.DisplaySize.y;
+        static ImVec2 last_disp;
+        if (last_disp.x <= 0.f || fabsf(last_disp.x - io.DisplaySize.x) > 1.f || fabsf(last_disp.y - io.DisplaySize.y) > 1.f) {
+            g_menu_pos.x = ImClamp(g_menu_pos.x, 0.f, io.DisplaySize.x - g_menu_size.x);
+            g_menu_pos.y = ImClamp(g_menu_pos.y, 0.f, io.DisplaySize.y - g_menu_size.y);
+        }
+        last_disp = io.DisplaySize;
+        ImGui::SetNextWindowPos(g_menu_pos, ImGuiCond_Always);
+        ImGui::SetNextWindowSize(g_menu_size, ImGuiCond_Always);
         ImGui::Begin("##menu", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         theme_trim(scale);
         ImFont *keep_big = g_font_big;  // (the window in the menu's font; header() uses g_font_big)
         g_font_big = g_menu_font_big;
         ImGui::PushFont(g_menu_font);
         // header as on the start screen's Settings: the title, and a close X in the corner (B / Esc too). ("Title
-        // screen" - rt_request_reboot(RT_REBOOT_TITLE) - is to find a new home; user 2026-10-11.)
+        // screen" - rt_request_reboot(RT_REBOOT_TITLE) - is to find a new home.)
+        ImVec2 band_tl = ImGui::GetCursorScreenPos();  // header row's top-left (the drag band runs from the window top down through it)
+        float band_h = 0;                              // the title-row height, in screen px
+        ImVec2 x_min;                                  // the close X's screen rect (excluded from the band)
+        float x_size = 0;
         ImGui::PushFont(g_font_big);
         ImGui::TextColored(THEME_GOLD, "Settings");
+        band_h = ImGui::GetTextLineHeight();
+        g_menu_band_h = (band_tl.y + band_h) - g_menu_pos.y;  // window top edge down through the title row — clamp's upper bound
         ImGui::PopFont();
         {
             float bx = 44 * scale;
             ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - bx);
             ImVec2 p = ImGui::GetCursorScreenPos();
+            x_min = p, x_size = bx;
             ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
             bool close = ImGui::InvisibleButton("##close", ImVec2(bx, bx), ImGuiButtonFlags_EnableNav);
             ImGui::PopStyleColor();
@@ -1232,6 +1315,38 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             dl->AddLine(ImVec2(p.x + bx - m, p.y + m), ImVec2(p.x + m, p.y + bx - m), col, t);
             if (close) set_open(false);
         }
+        // The header band (window top edge down through the title row; full content width minus the close X) moves the
+        // window — NoMove stays on the window itself. A plain click does nothing: IsMouseDragging(0) has a movement threshold.
+        // The hit test runs only on the press frame (IsMouseClicked): a drag started elsewhere must not activate when the
+        // cursor later passes over the band while the button is still down.
+        {
+            ImVec2 mouse = io.MousePos;
+            bool over_x = x_size > 0 && x_min.x <= mouse.x && mouse.x < x_min.x + x_size &&
+                          x_min.y <= mouse.y && mouse.y < x_min.y + x_size;
+            float band_w = ImGui::GetWindowWidth() - 2 * ImGui::GetStyle().WindowPadding.x;
+            float band_top = g_menu_pos.y;  // window's exact top edge: grabbable from the very top
+            bool in_band = !over_x && band_tl.x <= mouse.x && mouse.x < band_tl.x + band_w &&
+                           band_top <= mouse.y && mouse.y < band_tl.y + band_h;
+            // LARECOMP_MENU_DRAG_DEBUG=1 (read here, once): draw the draggable header band as a translucent red rect — a
+            // visual aid for manual testing; also enables the corner-zone squares below. Same rect as in_band above;
+            // foreground list so it renders in front of all windows.
+            static int header_dbg = -1;
+            if (header_dbg < 0) header_dbg = getenv("LARECOMP_MENU_DRAG_DEBUG") != NULL;
+            if (header_dbg) {
+                ImDrawList *dbg = ImGui::GetForegroundDrawList();
+                const ImU32 red = IM_COL32(255, 0, 0, 100);  // translucent fill, no border
+                dbg->AddRectFilled(ImVec2(band_tl.x, band_top), ImVec2(x_min.x, band_tl.y + band_h), red);
+            }
+            static ImVec2 grab_off;  // cursor - window pos at press (no jump on drag start)
+            static bool dragging = false;
+            if (!ImGui::IsMouseDown(0)) dragging = false;
+            else if (!dragging && ImGui::IsMouseClicked(0) && in_band) { dragging = true, grab_off = ImVec2(mouse.x - g_menu_pos.x, mouse.y - g_menu_pos.y); }
+            if (dragging && ImGui::IsMouseDragging(0)) {
+                g_menu_pos.x = mouse.x - grab_off.x;  // on-screen invariant via the shared clamp below: title bar stays
+                g_menu_pos.y = mouse.y - grab_off.y;  // visible, >=30% of the width in view (never lost off-screen)
+                g_menu_pos = clamp_menu_in_view(g_menu_pos, g_menu_size);
+            }
+        }
 
         bool any_popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();  // (before the
         tabs_body(scale, true, NULL);                                                                          //  pages run)
@@ -1243,10 +1358,97 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::PopFont();
         g_font_big = keep_big;
         ImGui::End();
+        // Corner drag-resize: four invisible hit zones, side 24*scale, at the window's exact corners — a manual
+        // hit test on screen rects after End(), no widgets/IDs, so nothing steals nav or focus. The dragged corner
+        // follows the cursor (grab offset at press); the opposite corner stays fixed; size and position update
+        // together, clamped to [min_w/min_h, display], then through clamp_menu_in_view — the same shared on-screen
+        // invariant as the header drag. A plain click does nothing: IsMouseDragging(0) has a movement threshold. The
+        // zones sit inside the window padding (28/24*scale), clear of the header band, tabs and rows. Like the header
+        // band above, the hit test runs only on the press frame (IsMouseClicked): a drag started elsewhere must not
+        // activate when the cursor later passes over a zone while the button is still down.
+        {
+            float z = 24.f * scale;
+            ImVec2 tl = g_menu_pos, br = ImVec2(g_menu_pos.x + g_menu_size.x, g_menu_pos.y + g_menu_size.y);
+            // LARECOMP_MENU_DRAG_DEBUG=1 (read here, once): draw the four hit zones as translucent red squares — a
+            // visual aid for manual testing; also enables the header-band rect above. Same rects as in_zone() below;
+            // foreground list so they render in front of all windows.
+            static int corner_dbg = -1;
+            if (corner_dbg < 0) corner_dbg = getenv("LARECOMP_MENU_DRAG_DEBUG") != NULL;
+            if (corner_dbg) {
+                ImDrawList *dbg = ImGui::GetForegroundDrawList();
+                const ImU32 red = IM_COL32(255, 0, 0, 100);  // translucent fill, no border
+                dbg->AddRectFilled(tl, ImVec2(tl.x + z, tl.y + z), red);
+                dbg->AddRectFilled(ImVec2(br.x - z, tl.y), ImVec2(br.x, tl.y + z), red);
+                dbg->AddRectFilled(ImVec2(tl.x, br.y - z), ImVec2(tl.x + z, br.y), red);
+                dbg->AddRectFilled(ImVec2(br.x - z, br.y - z), br, red);
+            }
+            ImVec2 mouse = io.MousePos;
+            auto in_zone = [&](ImVec2 c) { return c.x <= mouse.x && mouse.x < c.x + z && c.y <= mouse.y && mouse.y < c.y + z; };
+            int corner = -1;  // 0=TL, 1=TR, 2=BL, 3=BR
+            // in_zone() takes the zone's TOP-LEFT anchor — for BR that is (br.x-z, br.y-z), the same rect the debug draw uses.
+            if (in_zone(tl)) corner = 0;
+            else if (in_zone(ImVec2(br.x - z, tl.y))) corner = 1;
+            else if (in_zone(ImVec2(tl.x, br.y - z))) corner = 2;
+            else if (in_zone(ImVec2(br.x - z, br.y - z))) corner = 3;
+            float min_w = 900.f * scale, min_h = 520.f * scale;  // tab bar unclipped + a usable two-pane body
+            if (!ImGui::IsMouseDown(0)) g_resize_corner = -1;
+            else if (g_resize_corner < 0 && ImGui::IsMouseClicked(0) && corner >= 0) {
+                // Capture the CURRENT geometry as-is — a plain click must not move or resize anything. The fixed
+                // corner is the window's real opposite corner, so on the first drag frame sz = fixed - p equals the
+                // current size plus/minus the cursor movement: no phantom span even when that corner is parked
+                // off-screen (a header drag can leave pos.y up to d.y - band_h). Growth toward the display cap and
+                // the in-view invariant are handled continuously by the drag path below.
+                g_resize_corner = corner;
+                ImVec2 cpos = corner == 0 ? tl : corner == 1 ? ImVec2(br.x, tl.y) : corner == 2 ? ImVec2(tl.x, br.y) : br;
+                g_resize_off = ImVec2(mouse.x - cpos.x, mouse.y - cpos.y);
+                g_resize_fixed = corner == 0 ? br : corner == 1 ? ImVec2(tl.x, br.y) : corner == 2 ? ImVec2(br.x, tl.y) : tl;
+            }
+            if (g_resize_corner >= 0 && ImGui::IsMouseDragging(0)) {
+                ImVec2 p = ImVec2(mouse.x - g_resize_off.x, mouse.y - g_resize_off.y);  // the dragged corner's target screen pos
+                float fx = g_resize_fixed.x, fy = g_resize_fixed.y;
+                // Pre-clamp p against the minimum size relative to the fixed corner: the size clamp below caps SIZE
+                // only, so at min size an unclamped p would keep driving g_menu_pos and slide the whole window with the cursor.
+                float mw = fminf(min_w, io.DisplaySize.x), mh = fminf(min_h, io.DisplaySize.y);  // display-capped mins (an inverted range would mean the minimum exceeds the display)
+                if (g_resize_corner == 0) { p.x = ImMin(p.x, fx - mw); p.y = ImMin(p.y, fy - mh); }        // TL; BR fixed
+                else if (g_resize_corner == 1) { p.x = ImMax(p.x, fx + mw); p.y = ImMin(p.y, fy - mh); }    // TR; BL fixed
+                else if (g_resize_corner == 2) { p.x = ImMin(p.x, fx - mw); p.y = ImMax(p.y, fy + mh); }    // BL; TR fixed
+                else { p.x = ImMax(p.x, fx + mw); p.y = ImMax(p.y, fy + mh); }                              // BR; TL fixed
+                switch (g_resize_corner) {
+                case 0:  // TL follows the cursor; BR stays fixed
+                    g_menu_pos = ImVec2(p.x, p.y);
+                    g_menu_size = ImVec2(fx - p.x, fy - p.y);
+                    break;
+                case 1:  // TR; BL stays fixed
+                    g_menu_pos = ImVec2(fx, p.y);
+                    g_menu_size = ImVec2(p.x - fx, fy - p.y);
+                    break;
+                case 2:  // BL; TR stays fixed
+                    g_menu_pos = ImVec2(p.x, fy);
+                    g_menu_size = ImVec2(fx - p.x, p.y - fy);
+                    break;
+                default:  // BR; TL stays fixed
+                    g_menu_pos = ImVec2(fx, fy);
+                    g_menu_size = ImVec2(p.x - fx, p.y - fy);
+                    break;
+                }
+                // Cap the size to [min, display] WITHOUT touching position: forcing pos fully in view here (the old
+                // fit()) teleported a parked window on press / first drag frame. At the cap the opposite corner slides
+                // with the cursor instead — continuous, and clamp_menu_in_view below keeps the shared invariant.
+                g_menu_size.x = ImClamp(g_menu_size.x, mw, io.DisplaySize.x);
+                g_menu_size.y = ImClamp(g_menu_size.y, mh, io.DisplaySize.y);
+                // Shared on-screen invariant — both interaction paths provably satisfy it through one code path.
+                g_menu_pos = clamp_menu_in_view(g_menu_pos, g_menu_size);
+            }
+            if (corner >= 0)
+                ImGui::SetMouseCursor(corner == 0 || corner == 3 ? ImGuiMouseCursor_ResizeNWSE : ImGuiMouseCursor_ResizeNESW);
+            else
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);  // (applied to the OS at end of frame: no stale resize cursor)
+        }
         osk_draw(g_font_big, scale);  // (a text field activated with the controller)
     }
 
     if (kbd) keyboard_draw(io, scale);
+    apply_os_cursor();  // after every SetMouseCursor of this frame (corner block above): ship THIS frame's value to the OS
     ImGui::Render();
     g_text_busy = open && ui_text_busy();
 #ifdef __APPLE__
