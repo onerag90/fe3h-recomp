@@ -15,6 +15,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 ### Settings
 - **Background dimming** (Video > Display, on by default): turn it off to see the game undimmed behind the menu,
   e.g. while comparing upscaler settings. (by Jack)
+- **Move and resize the in-game Settings window** with the mouse: drag the title row to move it, a corner to resize
+  it. The title row always stays on screen; the size and place last until the game is closed. (by Jack)
 
 ## 0.2.4 (2026-11-14)
 

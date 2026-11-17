@@ -18,8 +18,11 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
   `fe3hrecomp.exe`, written by `make dist`). Swaps the program's own top-level entries to `<name>.old`, deleted at the
   next start (`.update-old.txt`). Test without a release: `LARECOMP_UPDATE_BASE=file:///D:/updtest/` plus
   `make-update-test.sh` (not in the repo). Tested end to end on the RX 9070 (2026-11-13).
-- **Test hardware:** AMD RX 9070 desktop (1440p), NVIDIA RTX 3050 Ti laptop, plus testers on the Steam Deck (Proton)
-  and NVIDIA RTX 3060 / 4060 Ti.
+- **Test hardware:** AMD RX 9070 desktop (1440p), NVIDIA RTX 3050 Ti laptop, Ryzen 7 5800X + RX 6800 XT, plus
+  player testers on NVIDIA RTX 3060 / 4060 Ti. No Steam Deck tester since the move to Forgejo (2026-11).
+- **Contributions:** pull requests on Forgejo, squash-merged (title edited to the final change). Code sent in a PR or
+  posted in an issue for use is under the project's MIT licence (CONTRIBUTING.md, 2026-11-16); credit in the CHANGELOG
+  unless the contributor declines.
 - **Logs:** `fe3hrecomp.log` in the program folder (release builds; the previous three kept as `.1` to `.3`), or
   `run.log` when run from the shell with `--play > run.log 2>&1`. The log never contains game code.
 
@@ -94,7 +97,8 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 
 ## Open after 0.2.4
 - **UI at the output size** with FSR 3 / 4 or DLSS (menus and text soft below Native; known issue in 0.2.4). Asked
-  Jack (ImJacksLackOfBeetus) whether he wants to take it, 2026-11-14; also waiting on his MIT confirmation on the PR.
+  Jack (ImJacksLackOfBeetus) whether he wants to take it, 2026-11-14; no answer yet. (His MIT confirmation for the
+  upscaler PR came on PR #4, 2026-11-16.)
 - Not tested: the FSR 4 -> FSR 3 fallback (try FSR 4 on the RTX 3050 Ti laptop); Get AMD FSR / Get NVIDIA DLSS with
   Cancel, offline, a read-only folder; the make-built fe3h-dlss.dll (dev only: skipped on purpose).
 - A way to set DLSS up again after fe3h-dlss.dll faulted (today: delete it and cache\dlss_guard.txt by hand; the Get
@@ -187,7 +191,32 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
   the temporal upscalers (asked 2026-11-13: full source, SDK versions, how DLSS reaches the driver, licence).
 
-## Current state (2026-11-14, session 06)
+## Current state (2026-11-17, session 06)
+Not released yet (CHANGELOG "Unreleased"); all seen working on the RX 9070:
+- **Background dimming** toggle (Jack, PR #4, squash-merged): Video > Display, `bg_dim` in the ini, default on.
+- **Settings window move / resize** (Jack, PR #5, squash-merged): drag the title row, resize from the corners; size
+  and place per session; title row always on screen. `LARECOMP_MENU_DRAG_DEBUG=1` shows the drag areas in red.
+  Known risk: the OS cursor (resize arrows) is set from the render thread, while SDL wants cursor calls on the main
+  thread. Fine on Windows 11; may misbehave on Linux / macOS. Jack may move it to the event loop later.
+- **Name entry** (issue #3, fix posted by JoonJoon, who declined credit; 0050, 0052): the default name UTF-16 ->
+  UTF-8 (was "???" for Korean), length cut and counted in characters. Hangul merged into the name entry's font from
+  a system font (Malgun Gothic on Windows; `FE3H_KOR_FONT`) only with the game in Korean: at the menu's first frame,
+  or rebuilt when the name entry opens in Korean (the menu's fonts outlive Quit to Start Screen + Play). Not on macOS
+  (Metal: init only). The controller's on-screen keyboard (osk.mm) stays ASCII-only. Seen: English (Byléth, 6 / 8) and
+  Korean after switching language in the menu.
+- **Ctrl shortcuts in the menu** (0051): Ctrl / Shift / Alt / Super are passed to ImGui as ImGuiMod_* events; before,
+  Ctrl+V / C / X / A / Z never worked in text fields. Paste seen working.
+- **CONTRIBUTING.md** (0049): contributions are accepted under the MIT licence.
+- **Open: RX 6800 XT freeze** (Reddit player, Ryzen 7 5700X + RX 6800 XT, driver 26.10.1; every version 0.1.9-0.2.4).
+  Start screen fine; after Play the game stops right after `bsd:u cmd 1`, before the thread (prio 33) and audio setup
+  that follow on our PCs. CPU ~0.2%. `[hang]` dumps: the main thread and one helper (prio 43) pass events back and
+  forth slowly; the game waits for a condition, not a crash. Same GPU and driver work on our 5800X + 6800 XT. Their
+  early romfs reads are smaller (read 4: 3 KB vs 9 KB; read 8: 1192 vs 1198 KB): a changed or differently extracted
+  file is the lead (a guess). Asked them for a `LARECOMP_LOG_FILES=1` log and how they dumped / extracted; compare
+  with our own run (`LARECOMP_LOG_FILES=1 ./build/fe3hrecomp.exe --play > run-files.log 2>&1`). Their log also showed
+  `[boot] started again (try 1)` (something in our address range): routine retry, set aside for now.
+
+## Session 05 (2026-11-14)
 - **0.2.4 (2026-11-14):** Batch 3 (0020-0030) and the upscalers (Jack's PR + 0031-0046: Get AMD FSR / Get NVIDIA
   DLSS, the DLSS bridge, the zig runtime for the game's CPU). Known: UI soft below Native with a temporal upscaler.
 - **0.2.3 (2026-11-13):** UI scaling (0004-0006, 0016) and upstream Batch 2 (0007-0014).
