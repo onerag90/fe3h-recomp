@@ -2,7 +2,7 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.2.5 (2026-11-17)
 
 ### Fixes
 - **Name entry with non-ASCII letters:** the default name now shows as the game gives it (it was "???" in Korean,
@@ -11,6 +11,10 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   is still Latin letters only. (Reported with a fix in issue #3.)
 - **Ctrl+V, Ctrl+C, Ctrl+X, Ctrl+A and Ctrl+Z** work in the name entry and the menu's text fields (Ctrl was never
   passed on to them).
+- **Game files check:** besides the file count and sizes, the contents of the small files the game reads at start
+  are now compared with a clean 1.2.0 copy. A copy that looked complete but was extracted wrongly made the game wait
+  forever after Play; it now gets the "Not a clean 1.2.0 copy" warning on the start screen. If you see it, extract
+  the game again from your own dump.
 
 ### Settings
 - **Background dimming** (Video > Display, on by default): turn it off to see the game undimmed behind the menu,

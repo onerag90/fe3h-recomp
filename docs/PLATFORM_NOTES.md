@@ -107,6 +107,12 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   of simd.h / the generated code needs AVX2, and the game code's -march is built into the exe (GAMELIB_CFLAGS).
 
 ## Long-term ideas (not planned yet)
+- **.nsp / .xci notes (2026-11-17):** best as a one-time import on the start screen that checks, decrypts and writes
+  the same extracted/ folders (~15 GB free space while importing), not reading the containers at play time. The NCA
+  hash trees would catch bad dumps for every file. Hard part: applying the update (a patch over the base game's
+  romfs), then DLC; compressed .nsz / .xcz later. hactool (C, ISC: compatible with MIT) covers it. **Legal question
+  first:** built-in decryption makes the project itself a decryption tool, the argument Nintendo leaned on against
+  Yuzu (settled 2024), even with no keys shipped. Undecided; not to be started before that's settled.
 - **Higher frame rates, up to uncapped.** The game paces itself at 30 / 60 fps; game logic and animation likely tied
   to that, so it needs finding what the game steps per frame (game-specific patches), not just lifting the cap. Start
   from how runtime pacing ([pace] lines) and the game's own frame-rate switch interact.
@@ -192,7 +198,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   the temporal upscalers (asked 2026-11-13: full source, SDK versions, how DLSS reaches the driver, licence).
 
 ## Current state (2026-11-17, session 06)
-Not released yet (CHANGELOG "Unreleased"); all seen working on the RX 9070:
+**Released 0.2.5 (2026-11-17)** with everything below; all seen working on the RX 9070:
 - **Background dimming** toggle (Jack, PR #4, squash-merged): Video > Display, `bg_dim` in the ini, default on.
 - **Settings window move / resize** (Jack, PR #5, squash-merged): drag the title row, resize from the corners; size
   and place per session; title row always on screen. `LARECOMP_MENU_DRAG_DEBUG=1` shows the drag areas in red.
@@ -207,7 +213,12 @@ Not released yet (CHANGELOG "Unreleased"); all seen working on the RX 9070:
 - **Ctrl shortcuts in the menu** (0051): Ctrl / Shift / Alt / Super are passed to ImGui as ImGuiMod_* events; before,
   Ctrl+V / C / X / A / Z never worked in text fields. Paste seen working.
 - **CONTRIBUTING.md** (0049): contributions are accepted under the MIT licence.
-- **Open: RX 6800 XT freeze** (Reddit player, Ryzen 7 5700X + RX 6800 XT, driver 26.10.1; every version 0.1.9-0.2.4).
+- **Game files check with SHA-256** (0054): romfs_check_clean also compares the SHA-256 of DATA0.bin and
+  patch4/INFO0-2.bin (DATA1.bin by size). Seen on the RX 9070: no warning on the clean copy; one changed byte in
+  INFO2.bin flagged on the start screen and in the log. Not seen against a real bad extraction (the player's Yuzu
+  copy is gone), so whether it would have caught that one is unproven.
+- **Solved: RX 6800 XT freeze** (cause: the player's Yuzu-extracted game files; a fresh Ryujinx extraction boots and
+  plays. The old check passed it: right file count and sizes). History: (Reddit player, Ryzen 7 5700X + RX 6800 XT, driver 26.10.1; every version 0.1.9-0.2.4).
   Start screen fine; after Play the game stops right after `bsd:u cmd 1`, before the thread (prio 33) and audio setup
   that follow on our PCs. CPU ~0.2%. `[hang]` dumps: the main thread and one helper (prio 43) pass events back and
   forth slowly; the game waits for a condition, not a crash. Same GPU and driver work on our 5800X + 6800 XT. Their
