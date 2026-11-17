@@ -5,6 +5,7 @@
 #include "romfs_build.h"
 
 #include "platform.h"  // (Windows: POSIX mkdir)
+#include "sha256.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -119,8 +120,15 @@ static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static void put64(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
 
 bool romfs_check_clean(const char *dir, char *why, size_t why_size) {
-    static const struct { const char *rel; uint64_t size; } known[] = {
-        {"DATA0.bin", 997120ull}, {"DATA1.bin", 6936719456ull}, {"patch4/INFO0.bin", 348480ull},
+    // Sizes, and for the small files read at start their SHA-256 (2.5 MB in all: well under a second). A copy with
+    // the right files and sizes can still be wrong inside: a player's Yuzu-extracted 1.2.0 (2026-11) passed the old
+    // size check, then the game waited forever after Play. DATA1.bin (6.9 GB) by size only.
+    static const struct { const char *rel; uint64_t size; const char *sha256; } known[] = {
+        {"DATA0.bin", 997120ull, "f5f857a33e27c4bb04edb9bb68d2f877359bfd3d192d4af032dfaa18a3db3862"},
+        {"DATA1.bin", 6936719456ull, NULL},
+        {"patch4/INFO0.bin", 348480ull, "ba4990d33b446bce03450a324345cf0c35fb987efc8ed2a31a2aa14764c2ed31"},
+        {"patch4/INFO1.bin", 1137360ull, "c72fc9e8e0211aaf38c96bb48b1b94048cf5bf7551b7b5eee22fe8cf19c22aba"},
+        {"patch4/INFO2.bin", 16ull, "cd51c5b482395f8277d8c2c19e0203284bd9fcc44baab1ecd4b19f3eca544fc2"},
     };
     if (why_size) why[0] = 0;
     Dir *t = scan(dir, "", NULL, 0);
@@ -137,7 +145,9 @@ bool romfs_check_clean(const char *dir, char *why, size_t why_size) {
         const File *f = NULL;
         for (int i = 0; i < l.nf && !f; i++)
             if (strlen(l.files[i]->path) > dl && !strcmp(l.files[i]->path + dl + 1, known[k].rel)) f = l.files[i];
-        if (!f || f->size != known[k].size) {
+        char hex[65];
+        if (!f || f->size != known[k].size ||
+            (known[k].sha256 && (!sha256_file_hex(f->path, hex) || strcmp(hex, known[k].sha256)))) {
             snprintf(why, why_size, "romfs/%s %s", known[k].rel, f ? "differs from a clean 1.2.0 copy" : "is missing");
             clean = false;
         }

@@ -396,5 +396,5 @@ test-scf:
 test-mods:
 	@mkdir -p build
 	$(CC_HOST) -std=gnu11 -O1 -Wall -Wextra -Wno-format-truncation -D_FILE_OFFSET_BITS=64 -Iruntime -o build/test_mods \
-		tools/test_mods.c runtime/mods.c runtime/romfs_build.c
+		tools/test_mods.c runtime/mods.c runtime/romfs_build.c runtime/sha256.c
 	build/test_mods
