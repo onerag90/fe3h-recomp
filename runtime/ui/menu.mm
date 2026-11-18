@@ -36,6 +36,7 @@ extern "C" int game_in_play(void);  // hle/warp.c
 #ifndef __APPLE__
 extern "C" const char *ups_status(int upscaler);  // nvn/vulkan/upscale.c: why the chosen upscaler is unavailable, or ""
 extern "C" bool ups_dlss_needs_files(void);       // (same file: an NVIDIA GPU, but no usable fe3h-dlss.dll)
+extern "C" bool ups_dlss_crashed(void);           // (same file: DLSS crashed or is blocked after a crash)
 #endif
 void save_editor_on_open(void);
 void rando_tab_draw(float scale);
@@ -649,13 +650,17 @@ static void addon_rows(float scale) {
     AddonKind k = u == UPSCALE_DLSS ? ADDON_DLSS : ADDON_FSR;
     AddonStatus s;
     addons_status(k, &s);
-    bool needed = k == ADDON_FSR ? !addons_ready(k) : ups_dlss_needs_files() && !addons_generation(k);
+    bool crashed = k == ADDON_DLSS && ups_dlss_crashed();  // (the same setup: a new bridge also clears the block)
+    bool needed = k == ADDON_FSR ? !addons_ready(k) : (ups_dlss_needs_files() || crashed) && !addons_generation(k);
     if (s.state == ADDON_IDLE && !needed) return;
     bool fsr = k == ADDON_FSR;
-    const char *label = fsr ? "Get AMD FSR" : "Get NVIDIA DLSS";
+    const char *label = fsr ? "Get AMD FSR" : crashed ? "Set up NVIDIA DLSS again" : "Get NVIDIA DLSS";
     char value[64] = "", desc[900];
     int n = snprintf(desc, sizeof desc, "%s",
-                     fsr ? "Downloads AMD's FidelityFX file for AMD FSR 3 / 4 (36 MB) from AMD's GitHub page and puts it next to "
+                     crashed ? "Downloads NVIDIA's DLSS files again (63 MB), builds the small bridge the game uses to reach "
+                               "DLSS again, and tries DLSS once more from the next start. If it crashes again, it switches "
+                               "itself off again. NVIDIA's licence is shown first: nothing is downloaded unless you accept it."
+                     : fsr ? "Downloads AMD's FidelityFX file for AMD FSR 3 / 4 (36 MB) from AMD's GitHub page and puts it next to "
                            "fe3hrecomp.exe. AMD's licence is shown first: nothing is downloaded unless you accept it. Once "
                            "only; FSR 3 / 4 work right away."
                          : "Downloads NVIDIA's DLSS files (63 MB) from NVIDIA's GitHub page, builds the small bridge the game "

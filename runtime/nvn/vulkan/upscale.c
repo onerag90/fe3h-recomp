@@ -935,6 +935,16 @@ bool ups_dlss_needs_files(void) {
 #endif
 }
 
+// DLSS crashed (this run, or a start that died inside it: the guard file says "blocked" for this driver): the menu
+// offers Set up NVIDIA DLSS again, the same setup as Get NVIDIA DLSS, which also clears the block (runtime/addons.c).
+bool ups_dlss_crashed(void) {
+#ifdef _WIN32
+    return ng.fail == NG_BLOCKED || ng.fail == NG_FAULT;
+#else
+    return false;
+#endif
+}
+
 // A temporal upscaler (FSR 3 / FSR 4 / DLSS) is chosen and has not failed to load: exec.c and the menu ask this.
 bool ups_temporal_selected(void) {
 #ifdef _WIN32
@@ -953,12 +963,15 @@ const char *ups_status(int u) {
 #ifdef _WIN32
     if (u == UPSCALE_DLSS) {
         if (ng.fail == NG_DISABLED) return "NVIDIA DLSS is turned off (LARECOMP_NO_DLSS). AMD FSR 1 is used instead.";
+        if ((ng.fail == NG_NO_BRIDGE || ng.fail == NG_OLD_BRIDGE || ng.fail == NG_BLOCKED || ng.fail == NG_FAULT) &&
+            addons_generation(ADDON_DLSS))
+            return "NVIDIA DLSS is set up: restart the game to use it. Until then AMD FSR 1 is used.";
         if (ng.fail == NG_BLOCKED)
             return "NVIDIA DLSS crashed the last time it started with this driver, so it is off. AMD FSR 1 is used instead. "
-                   "It is tried again after a driver update, or when cache\\dlss_guard.txt is deleted.";
-        if (ng.fail == NG_FAULT) return "NVIDIA DLSS failed inside the driver and was switched off (see fe3hrecomp.log). AMD FSR 1 is used instead.";
-        if ((ng.fail == NG_NO_BRIDGE || ng.fail == NG_OLD_BRIDGE) && addons_generation(ADDON_DLSS))
-            return "NVIDIA DLSS is set up: restart the game to use it. Until then AMD FSR 1 is used.";
+                   "Set up NVIDIA DLSS again (below) tries it once more; a driver update does too.";
+        if (ng.fail == NG_FAULT)
+            return "NVIDIA DLSS failed inside the driver and was switched off (see fe3hrecomp.log). AMD FSR 1 is used instead. "
+                   "Set up NVIDIA DLSS again (below) tries it once more; a driver update does too.";
         if (ng.fail == NG_NO_BRIDGE)
             return "NVIDIA DLSS needs NVIDIA's DLSS files, which can't be included with the game. Get NVIDIA DLSS (below) "
                    "downloads them from NVIDIA and sets them up, once. Until then AMD FSR 1 is used.";
