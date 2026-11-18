@@ -700,6 +700,9 @@ static void addon_rows(float scale) {
 
 static void tab_display(void) {
     float scale = ImGui::GetFontSize() / 34;
+    const ImGuiIO &io = ImGui::GetIO();
+    const ImVec2 output_size(io.DisplaySize.x * io.DisplayFramebufferScale.x,
+                            io.DisplaySize.y * io.DisplayFramebufferScale.y);
     opt_begin("##video", scale);
     opt_section("Display");  // (no aspect ratio choice: FE3H keeps its 16:9 framing, settings.c)
     bool fs = g_settings.fullscreen;
@@ -736,6 +739,7 @@ static void tab_display(void) {
                                       "%.0f x %.0f.", 1920.0 * sx, 1080.0 * sy);
         if (g_settings.res_mode == RES_DYNAMIC)
             n += snprintf(d + n, sizeof d - n, " Dynamic: %.0f%% of the display right now.", output_scale_dynamic_factor() * 100);
+        n += snprintf(d + n, sizeof d - n, "\nOutput resolution: %.0f x %.0f.", output_size.x, output_size.y);
         if (UPSCALE_TEMPORAL(g_settings.upscaler)) {  // (FSR 3 / 4, DLSS: "Upscaler quality" sets it)
             snprintf(d + n, sizeof d - n, "\n\nSet by Upscaler quality while AMD FSR 3 / 4 or NVIDIA DLSS is the upscaler.");
             opt_disable_next();
@@ -794,7 +798,9 @@ static void tab_display(void) {
                           g_settings.upscaler == UPSCALE_DLSS ? "DLAA" : UPSCALE_TEMPORAL(g_settings.upscaler) ? "Native AA" :
                                                                                                                 "Native (DLAA / Native AA)");
         if (UPSCALE_TEMPORAL(g_settings.upscaler))
-            snprintf(qd + qn, sizeof qd - (size_t)qn, "\n\nRendering at %.0f x %.0f.", 1920.0 * qsx, 1080.0 * qsy);
+            snprintf(qd + qn, sizeof qd - (size_t)qn,
+                     "\n\nRendering at %.0f x %.0f.\nOutput resolution: %.0f x %.0f.",
+                     1920.0 * qsx, 1080.0 * qsy, output_size.x, output_size.y);
         else {
             snprintf(qd + qn, sizeof qd - (size_t)qn, "\n\nOnly for AMD FSR 3, AMD FSR 4 and NVIDIA DLSS.");
             opt_disable_next();
