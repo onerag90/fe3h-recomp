@@ -2,6 +2,21 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Fixes
+- **NVIDIA DLSS after a crash:** if DLSS crashed and switched itself off, Settings > Video now offers **Set up
+  NVIDIA DLSS again** under the Upscaler. It fetches DLSS's files again, rebuilds the bridge and tries DLSS once more
+  from the next start; if it crashes again, it switches itself off again. Before, the only ways back were a driver
+  update or deleting files by hand.
+
+### Settings
+- **Output resolution** is shown in Video settings next to the size the game renders at, under Internal resolution
+  and Upscaler quality. (by MilqueAndToast)
+
+### Building
+- `make dist` works in a folder whose path contains a space. (by Jack)
+
 ## 0.2.5 (2026-11-17)
 
 ### Fixes
