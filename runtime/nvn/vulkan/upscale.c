@@ -7,6 +7,7 @@
 // callers keep their own path. (Jack's work, upstream of this project's own changes: upscaling.md.)
 #include <SDL3/SDL_timer.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -32,7 +33,7 @@ uint32_t nvn_depth_mode(void);
 VkSampler vk_default_sampler(bool linear);
 
 static bool temporal(int u) { return u == UPSCALE_FSR3 || u == UPSCALE_FSR4 || u == UPSCALE_DLSS; }
-
+static bool ui_provider_ready(void);
 // ================================================================== per-frame tracking (camera, jitter, the cut)
 static struct {
     float vp[16];            // this frame's camera view-projection (unjittered, column-major), valid: vp_ok
@@ -95,6 +96,7 @@ bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *u
         for (int o = 0; o <= 4 && vpo < 0; o += 4)
             if (ubos[0].size >= (uint64_t)(o + 16) * 4 && is_perspective(ubos[0].p + o)) vpo = o;
     if (vpo >= 0) {
+        ups_ui_access(NULL, "3D camera appeared after menu draws");
         memcpy(g.vp, ubos[0].p + vpo, sizeof g.vp);
         g.vp_ok = true;
         // depth convention: an inverted infinite projection has z + w constant (GL depth: window depth = c / 2w)
@@ -186,6 +188,252 @@ static TexBackend *ups_image(int i, uint32_t w, uint32_t h, VkFormat f) {
 static VkImageView view_of(TexBackend *b, VkImageAspectFlags aspect) {
     static const VkComponentMapping id = {0};
     return vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, b->format, 0, 1, 0, 1, id, aspect);
+}
+
+// ================================================================== output-resolution game UI
+// Keep the game's low-resolution images intact. Only attachment views after the scene cut are redirected;
+// sampled textures retain their own sizes/scales (glyph atlases must not inherit the scene's scale).
+// Late 3D overlays remain in order with 2D draws and use a nearest-resampled copy of BOTH depth and stencil.
+// Restricted to single-sample, single-layer, base-level attachments; LARECOMP_OUTPUT_UI=1 opts in.
+#define UI_DEPTHS 4
+static struct {
+    NvnTexture *color, *depth[UI_DEPTHS];
+    bool depth_stale[UI_DEPTHS];
+    const UiDepthCopy *depth_copy[UI_DEPTHS];
+    TexBackend image, ds[UI_DEPTHS];
+    bool active, blocked;
+    const char *reason;
+    char depth_reason[96];
+    unsigned nd, draws;
+    bool dirty, retained;
+    VkImage retained_base;
+    int retained_upscaler, retained_quality;
+    int ready_fsr;
+    char retained_line[128];
+} ui;
+
+bool ups_ui_active(void) { return ui.active; }
+void ups_ui_touch(void) { ui.dirty = true; }
+
+bool ups_ui_requested(void) {
+    // Avoid repeated environment lookups on the renderer hot path.
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *value = getenv("LARECOMP_OUTPUT_UI");
+        enabled = value && strcmp(value, "1") == 0 && !getenv("LARECOMP_UPS_SHIFT");
+    }
+    return enabled;
+}
+
+bool ups_ui_enabled(void) { return ups_ui_requested() && ui_provider_ready(); }
+
+static const char *ui_image_restriction(const TexBackend *b) {
+    if (!b || !b->image) return "missing image";
+    if (b->samples != 1) return "requires a single sample";
+    if (b->layers != 1) return "requires a single layer";
+    if (b->depth != 1) return "requires image depth of 1";
+    if (b->levels != 1) return "requires a single mip level";
+    if (b->base_type != VK_IMAGE_VIEW_TYPE_2D) return "requires a 2D image view";
+    return NULL;
+}
+
+static VkFormatFeatureFlags ui_format_features(const TexBackend *b) {
+    VkFormatProperties p;
+    vkGetPhysicalDeviceFormatProperties(g_vk.phys, b->format, &p);
+    return p.optimalTilingFeatures;
+}
+
+static bool ui_blittable(const TexBackend *b) {
+    if (ui_image_restriction(b)) return false;
+    VkFormatFeatureFlags want = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+    if (b->aspect == VK_IMAGE_ASPECT_COLOR_BIT) want |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    return (ui_format_features(b) & want) == want;
+}
+
+static bool ui_image(TexBackend *b, TexBackend *src, uint32_t w, uint32_t h) {
+    if (b->image && (b->width != w || b->height != h || b->format != src->format)) {
+        vk_views_forget(b);
+        vk_defer_image(b->image, b->mem);
+        b->image = VK_NULL_HANDLE; b->mem = VK_NULL_HANDLE;
+    }
+    if (b->image) return true;
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    usage |= src->aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                            .flags = src->aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
+                            .imageType = VK_IMAGE_TYPE_2D, .format = src->format,
+                            .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                            .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage};
+    VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+    if (vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL) != VK_SUCCESS) return false;
+    b->width = w; b->height = h; b->format = src->format; b->aspect = src->aspect;
+    b->depth = b->layers = b->levels = b->samples = 1; b->base_type = VK_IMAGE_VIEW_TYPE_2D;
+    vk_image_init_layout(vk_cmd(), b->image, b->aspect);
+    return true;
+}
+
+// Keep guest-visible low-resolution contents coherent at present or before falling back. Never replace the
+// scene/G-buffer allocation: the next frame still supplies the temporal upscaler at the chosen low scene size.
+static bool ui_sync(void) {
+    if (!ui.active) return true;
+    vk_end_pass();
+    vk_ui_blit(&ui.image, vk_tex(ui.color, true));
+    bool ok = true;
+    for (unsigned i = 0; i < ui.nd; i++)
+        if (!ui.depth_stale[i]) ok &= vk_ui_depth_copy(ui.depth_copy[i], &ui.ds[i], vk_tex(ui.depth[i], true));
+    return ok;
+}
+
+static void ui_legacy_state(const char *reason) {
+    ui.active = false; ui.blocked = true;
+    ui.reason = reason;
+    extern uint32_t vk_view_gen;
+    vk_view_gen++;
+}
+
+static void ui_use_legacy(const char *reason) {
+    ui_sync();
+    ui_legacy_state(reason);
+}
+
+static void ui_fallback(const char *reason) {
+    if (ui.blocked) return;
+    ui_use_legacy(reason);
+    static unsigned logs;
+    if (logs++ < 12) LOG("[output-ui] legacy fallback: %s\n", reason);
+}
+
+static bool ui_depth_reject(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    vsnprintf(ui.depth_reason, sizeof ui.depth_reason, format, args);
+    va_end(args);
+    ui_use_legacy(ui.depth_reason);
+
+    // Give depth problems a separate allowance and log each distinct reason once.
+    static char logged[16][sizeof ui.depth_reason];
+    static size_t count;
+    for (size_t i = 0; i < count; i++)
+        if (!strcmp(logged[i], ui.depth_reason)) return false;
+    if (count < sizeof logged / sizeof logged[0]) {
+        memcpy(logged[count++], ui.depth_reason, sizeof ui.depth_reason);
+        LOG("[output-ui] legacy fallback: %s\n", ui.depth_reason);
+    }
+    return false;
+}
+
+static bool ui_depth_supported(unsigned slot, const NvnTexture *depth, const NvnTexture *color,
+                               const TexBackend *d, const TexBackend *c) {
+    if (slot == UI_DEPTHS) return ui_depth_reject("depth slot limit (%u of %u used)", slot, (unsigned)UI_DEPTHS);
+    if (depth->width != color->width || depth->height != color->height)
+        return ui_depth_reject("depth guest extent %ux%u, expected %ux%u", depth->width, depth->height,
+                               color->width, color->height);
+    const char *restriction = ui_image_restriction(d);
+    if (restriction) return ui_depth_reject("depth image %s", restriction);
+    if (d->width != c->width || d->height != c->height)
+        return ui_depth_reject("depth backing extent %ux%u, expected %ux%u", d->width, d->height, c->width, c->height);
+    if (!(d->aspect & VK_IMAGE_ASPECT_DEPTH_BIT))
+        return ui_depth_reject("depth VkFormat %d lacks a depth aspect (0x%x)", d->format, d->aspect);
+    VkFormatFeatureFlags features = ui_format_features(d);
+    ui.depth_copy[slot] = vk_ui_depth_plan(d->format, d->aspect, features);
+    if (ui.depth_copy[slot]) return true;
+    VkFormatFeatureFlags missing = (VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT) & ~features;
+    if (missing) {
+        const char *features = missing == VK_FORMAT_FEATURE_BLIT_SRC_BIT ? "BLIT_SRC" :
+                               missing == VK_FORMAT_FEATURE_BLIT_DST_BIT ? "BLIT_DST" : "BLIT_SRC and BLIT_DST";
+        return ui_depth_reject("depth VkFormat %d missing %s", d->format, features);
+    }
+    return ui_depth_reject("depth VkFormat %d has no usable transfer", d->format);
+}
+
+void ups_ui_reject(const char *reason) { if (ui.active || ups_ui_enabled()) ui_fallback(reason); }
+
+void ups_ui_access(NvnTexture *t, const char *reason) {
+    ui.dirty = true;
+    if (!ui.active) return;
+    if (!t) { ui_fallback(reason); return; }
+    if (t == ui.color) { ui_fallback(reason); return; }
+    for (unsigned i = 0; i < ui.nd; i++)
+        if (t == ui.depth[i]) { ui_fallback(reason); return; }
+}
+
+void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain_views, bool draw) {
+    if (draw) ui.dirty = true;
+    if (!ups_ui_enabled()) { if (ui.active) ui_fallback("temporal provider unavailable"); return; }
+    if (ui.blocked) return;
+    if (!color || !renderer_texture_presented(color)) {
+        // The game also clears/reuses this depth in depth-only or offscreen passes. Let those keep their own
+        // target size, synchronize before them, then reload before the next output-size overlay uses it.
+        for (unsigned i = 0; ui.active && i < ui.nd; i++)
+            if (depth == ui.depth[i] && !ui.depth_stale[i]) {
+                vk_end_pass();
+                if (!vk_ui_depth_copy(ui.depth_copy[i], &ui.ds[i], vk_tex(depth, true))) {
+                    ui_depth_reject("depth VkFormat %d cannot sync for offscreen pass", ui.ds[i].format);
+                    return;
+                }
+                ui.depth_stale[i] = true;
+                extern uint32_t vk_view_gen; vk_view_gen++;
+            }
+        return;
+    }
+    if (!ui.active && (!draw || (g.vp_ok && !(g.cut && g.up_ok && g.scene == color)))) return;
+    if (ncolor != 1 || !plain_views) { ui_fallback(ncolor != 1 ? "multiple color attachments" : "attachment view"); return; }
+    TexBackend *c = vk_tex(color, true);
+    uint32_t w = g.out_w, h = g.out_h;
+    if (!w || !h || w > 3840 || h > 2160 || c->width >= w || c->height >= h) return;
+    if (ui.active && color != ui.color) { ui_fallback("second presented target"); return; }
+    if (!ui.active) {
+        if (!ui_blittable(c) || c->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { ui_fallback("unsupported color image"); return; }
+        vk_end_pass();
+        if (!ui_image(&ui.image, c, w, h)) { ui_fallback("color allocation"); return; }
+        vk_ui_blit(g.cut && g.up_ok ? &imgs[IMG_OUT] : c, &ui.image);
+        ui.color = color; ui.nd = ui.draws = 0; ui.active = true;
+        extern uint32_t vk_view_gen;
+        vk_view_gen++;
+    }
+    if (depth) {
+        unsigned i = 0;
+        while (i < ui.nd && ui.depth[i] != depth) i++;
+        if (i == ui.nd) {
+            TexBackend *d = vk_tex(depth, true);
+            if (!ui_depth_supported(i, depth, color, d, c)) return;
+            vk_end_pass();
+            if (!ui_image(&ui.ds[i], d, w, h)) {
+                ui_depth_reject("depth allocation failed for VkFormat %d at %ux%u", d->format, w, h);
+                return;
+            }
+            if (!vk_ui_depth_copy(ui.depth_copy[i], d, &ui.ds[i])) {
+                ui_depth_reject("depth VkFormat %d cannot copy into UI attachment", d->format);
+                return;
+            }
+            ui.depth[ui.nd] = depth; ui.depth_stale[ui.nd++] = false;
+            extern uint32_t vk_view_gen;
+            vk_view_gen++;
+        }
+        else if (ui.depth_stale[i]) {
+            vk_end_pass();
+            if (!vk_ui_depth_copy(ui.depth_copy[i], vk_tex(depth, true), &ui.ds[i])) {
+                ui_depth_reject("depth VkFormat %d cannot reload UI attachment", ui.ds[i].format);
+                return;
+            }
+            ui.depth_stale[i] = false;
+            extern uint32_t vk_view_gen; vk_view_gen++;
+        }
+    }
+    if (draw) ui.draws++;
+}
+
+TexBackend *ups_ui_attachment(NvnTexture *t, NvnTexture *color, int ncolor) {
+    if (!ui.active || ncolor != 1 || color != ui.color || !t) return NULL;
+    if (t == ui.color) return &ui.image;
+    for (unsigned i = 0; i < ui.nd; i++) if (t == ui.depth[i]) return &ui.ds[i];
+    return NULL;
+}
+
+TexBackend *ups_ui_sample(NvnTexture *t) {
+    for (unsigned i = 0; ui.active && i < ui.nd; i++)
+        if (t == ui.depth[i] && ui.depth_stale[i]) return NULL;
+    return ups_ui_attachment(t, ui.color, 1);
 }
 
 static VkPipelineLayout pl;
@@ -337,6 +585,10 @@ void ups_capture(void) {
     g.rw = c->width;
     g.rh = c->height;
     g.up_ok = ups_run_at_cut(cb, c);
+    if (ups_ui_requested()) {
+        int u = g_settings.upscaler;
+        ui.ready_fsr = g.up_ok && (u == UPSCALE_FSR3 || u == UPSCALE_FSR4) ? u : 0;
+    }
 }
 
 // ================================================================== backends
@@ -1004,8 +1256,35 @@ int ups_effective_upscaler(void) {
     return ups_temporal_selected() ? u : UPSCALE_FSR1;
 }
 
+// A successful FSR scene dispatch establishes that the chosen upscaler can be used for pure menus.
+// Upstream loads FSR lazily at the cut. This check never loads a DLL or queries a version.
+static bool ui_provider_ready(void) {
+#ifdef _WIN32
+    if (!ups_temporal_selected()) return false;
+    int u = g_settings.upscaler;
+    return u == UPSCALE_DLSS || (g.vp_ok ? g.cut && g.up_ok : ui.ready_fsr == u);
+#else
+    return false;
+#endif
+}
+
 // ================================================================== the present
+static void ui_frame_end(void) {
+    if (ui.active) { extern uint32_t vk_view_gen; vk_view_gen++; }
+    ui.active = ui.blocked = false;
+    ui.color = NULL; ui.nd = ui.draws = 0;
+    ui.reason = NULL;
+}
+
+void ups_ui_unavailable(void) {
+    if (ui.active) ui_fallback("temporal provider unavailable");
+    ui_frame_end();
+    ui.retained = false;
+    ui.ready_fsr = 0;
+}
+
 static void frame_end(bool upscaled, uint32_t ow, uint32_t oh) {
+    ui_frame_end();
     if (upscaled && g.vp_ok) {
         for (int i = 0; i < 16; i++) g.prev[i] = g.vp[i];
         g.prev_ok = true;
@@ -1152,6 +1431,20 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
 VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh) {
     VkImageView res = VK_NULL_HANDLE;
 #ifdef _WIN32
+    // F1 / a paused game may re-present without executing any guest draws. Keep the last output attachment;
+    // using the guest copy would throw away its raster detail. Any new draw/clear/copy invalidates this reuse.
+    if (ui.retained && !ui.dirty && ups_ui_enabled() && b && b->image == ui.retained_base &&
+        ui.retained_upscaler == g_settings.upscaler && ui.retained_quality == g_settings.ups_quality &&
+        ui.image.width == ow && ui.image.height == oh) {
+        memcpy(g_dbg, ui.retained_line, sizeof g_dbg);
+        return view_of(&ui.image, VK_IMAGE_ASPECT_COLOR_BIT);
+    }
+    ui.retained = false;
+    bool output_ui = ui.active && ups_ui_enabled() && ui.color && ui.color->backend == b && ui.image.width == ow && ui.image.height == oh;
+    if (!ui_sync()) {
+        ui_legacy_state("depth shader transfer failed at present");
+        output_ui = false;
+    }
     bool ok = false;
     if (ups_temporal_selected() && g.armed && b && !getenv("LARECOMP_UPS_SHIFT")) {
         if (!g.cut) ups_capture();  // (no UI after the scene this frame: the whole image is the scene)
@@ -1161,7 +1454,8 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
             vk_full_barrier(cb);
             static const VkComponentMapping id = {0};
             VkImageView fin = vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, b->format, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
-            if (b->width == ow && b->height == oh) res = fin;  // (DLAA / native AA: the game's image is the frame)
+            if (output_ui) res = view_of(&ui.image, VK_IMAGE_ASPECT_COLOR_BIT);
+            else if (b->width == ow && b->height == oh) res = fin;  // (DLAA / native AA: the game's image is the frame)
             else {  // the UI (what changed since the cut) over the upscaled scene, scaled up plainly
                 TexBackend *mask = ups_image(IMG_MASK, b->width, b->height, VK_FORMAT_R8_UNORM);
                 VkImageView in[2] = {fin, view_of(&imgs[IMG_BG], VK_IMAGE_ASPECT_COLOR_BIT)};
@@ -1178,6 +1472,12 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
         if (g.cut && g.up_ok) { g.last_rw = g.rw; g.last_rh = g.rh; g.last_ow = g.up_ow; g.last_oh = g.up_oh; }
     }
     if (!ok && b) { g.last_rw = b->width; g.last_rh = b->height; }
+    if (output_ui && g.vp_ok && !ok) {
+        ui_fallback("temporal reconstruction unavailable");
+        output_ui = false; res = VK_NULL_HANDLE;
+    }
+    // Pure game menus have no scene cut or temporal evaluate, but their draws still use the output attachment.
+    if (output_ui) res = view_of(&ui.image, VK_IMAGE_ASPECT_COLOR_BIT);
     {   // (upscaler overlay: what ran this frame)
         int u = g_settings.upscaler;
         if (!ups_temporal_selected()) g_dbg[0] = 0;
@@ -1186,9 +1486,29 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
                       u == UPSCALE_DLSS ? (ng.q == FE3H_DLSS_DLAA ? "DLSS (DLAA)" : "DLSS")
                                         : u == UPSCALE_FSR4 && fx.fsr4_ok ? "FSR 4" : "FSR 3",
                       g.rw, g.rh, ow, oh);
+        if (output_ui) {
+            size_t n = strlen(g_dbg);
+            snprintf(g_dbg + n, sizeof g_dbg - n, "; UI %ux%u (%u draws)", ow, oh, ui.draws);
+            static uint32_t lw, lh, lrw, lrh;
+            static bool scene;
+            if (lw != ow || lh != oh || lrw != b->width || lrh != b->height || scene != ok)
+                LOG("[output-ui] %s: scene %ux%u, UI attachment %ux%u, %u draws, %u depth/stencil copies\n",
+                    ok ? "post-cut" : "menu", b->width, b->height, ow, oh, ui.draws, ui.nd);
+            lw = ow; lh = oh; lrw = b->width; lrh = b->height; scene = ok;
+        }
+        else if (ui.blocked) {
+            size_t n = strlen(g_dbg);
+            snprintf(g_dbg + n, sizeof g_dbg - n, "; UI legacy: %s", ui.reason ? ui.reason : "unsupported pass");
+        }
     }
     g.out_w = ow;  // (the next cut upscales to this)
     g.out_h = oh;
+    ui.retained = output_ui;
+    ui.retained_base = b ? b->image : VK_NULL_HANDLE;
+    ui.retained_upscaler = g_settings.upscaler;
+    ui.retained_quality = g_settings.ups_quality;
+    memcpy(ui.retained_line, g_dbg, sizeof g_dbg);
+    ui.dirty = false;
     if (!ok && getenv("LARECOMP_UPS_TRACE"))
         LOG("[ups] not upscaled: armed %d cut %d vp %d b %ux%u\n", g.armed, g.cut, g.vp_ok, b ? b->width : 0, b ? b->height : 0);
     frame_end(ok, ow, oh);

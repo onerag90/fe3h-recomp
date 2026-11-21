@@ -12,6 +12,8 @@
 //   - at the present: the upscaler runs on the snapshot (the scene alone, render size -> window size); pixels the UI
 //     changed since the snapshot form a mask, and there the final image (scaled up bilinearly) is laid over the result.
 //     (Feeding it the whole image, UI included, shook the UI by the jitter it never had.)
+//   - with LARECOMP_OUTPUT_UI=1, supported subnative draws after the scene cut use output-size attachments.
+//     The original composition path handles unsupported passes.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -25,6 +27,19 @@ typedef struct { const float *p; uint64_t size; } UpsUbo;
 // this draw by ups_jitter_px (render pixels, +y down; exec.c turns it into the clip-space offset)
 bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *ubos, int n);
 void ups_jitter_px(float *x, float *y);
+// Output-resolution attachments for post-cut temporal game UI / late overlays (opt in with LARECOMP_OUTPUT_UI=1).
+// prepare(false) validates clears/pass changes; prepare(true) may start the path before a draw.
+void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain_views, bool draw);
+TexBackend *ups_ui_attachment(NvnTexture *t, NvnTexture *color, int ncolor);
+bool ups_ui_active(void);
+bool ups_ui_enabled(void);
+bool ups_ui_requested(void);  // launch opt-in, with the fixed-jitter test switch disabled
+void ups_ui_unavailable(void);  // discard output-UI state when post_process skips the temporal path
+void ups_ui_reject(const char *reason);
+TexBackend *ups_ui_sample(NvnTexture *t);  // promoted image for sampling / feedback snapshots, otherwise NULL
+void ups_ui_touch(void);  // new guest rendering invalidates a cached re-present (e.g. the native text-entry dialog)
+// Copies / storage accesses use the legacy path; ordinary sampling and feedback snapshots support output images.
+void ups_ui_access(NvnTexture *t, const char *reason);
 // exec.c post_process: the temporal upscale of the presented image b to ow x oh, or VK_NULL_HANDLE (not this frame:
 // the caller uses its own path). Called once per presented frame; ends the frame's tracking.
 VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh);

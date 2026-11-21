@@ -35,6 +35,7 @@ typedef struct {
     VkSemaphore timeline;      // value = last completed submission number
     VkCommandPool pool;        // render thread only
     bool custom_border, divisor, host_import;
+    bool shader_stencil_export;  // enabled VK_EXT_shader_stencil_export for output UI depth copies
     bool radv;       // Mesa's AMD driver (driver ID; Proton passes it through, and its device name may lack "RADV")
     bool gmem_lazy;  // the guest heap imported in chunks as the game uses them (exec.c gc_*; device.c gmem_lazy_wanted)
     // VK_EXT_depth_bias_control: depth bias in 24-bit units on the float depth that stands in for DEPTH24 (exec.c)
@@ -97,6 +98,11 @@ typedef struct TexBackend {
     int reg;  // slot in textures.c's live list + 1 (a reboot destroys them all)
     VkFormat storage_fmt;  // NVN image textures (compute stores): the view format for that, else VK_FORMAT_UNDEFINED
 } TexBackend;
+
+typedef struct UiDepthCopy UiDepthCopy;
+const UiDepthCopy *vk_ui_depth_plan(VkFormat format, VkImageAspectFlags aspect, VkFormatFeatureFlags features);
+bool vk_ui_depth_copy(const UiDepthCopy *plan, TexBackend *src, TexBackend *dst);
+void vk_ui_blit(TexBackend *src, TexBackend *dst);
 
 TexBackend *vk_tex(NvnTexture *t, bool for_render);  // backend image (uploads CPU contents unless for_render)
 void vk_tex_unscale(NvnTexture *t);  // a render target compute shaders store to: unscaled (textures.c)

@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "vk.h"
+#include "upscale.h"
 #include "../astc.h"
 #include "../renderer.h"
 #include "../texpatch.h"
@@ -237,6 +238,8 @@ bool renderer_texture_presented(NvnTexture *t) {
 }
 
 void renderer_texture_scale(NvnTexture *t, float *sx, float *sy) {
+    TexBackend *ui = ups_ui_sample(t);
+    if (ui) { *sx = (float)ui->width / t->width; *sy = (float)ui->height / t->height; return; }
     TexBackend *b = t ? (TexBackend *)t->backend : NULL;
     if (b && b->scalable) { *sx = b->sx; *sy = b->sy; }
     else { *sx = 1; *sy = 1; }
@@ -761,6 +764,7 @@ static const VkComponentMapping IDENTITY = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_CO
 // with the NVN component swizzle, converting between compatible types the way renderer.m does.
 VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool render, int want_textype) {
     TexBackend *b = vk_tex(t, render);
+    if (!render) { TexBackend *ui = ups_ui_sample(t); if (ui) b = ui; }
     if (!has_view) v = NULL;
     VkFormat fmt = b->format;
     if (v && (v->setmask & 4) && !(b->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))) {

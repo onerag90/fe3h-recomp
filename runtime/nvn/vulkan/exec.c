@@ -1243,8 +1243,39 @@ static void vk_end_pass_at(int line) {
 
 static uint32_t level_extent(uint32_t v, uint32_t lv) { v >>= lv; return v ? v : 1; }
 
+static bool ui_plain_view(NvnTexture *t, const NvnTextureView *v, bool has) {
+    if (!t || !has) return true;
+    // Attachment views select one level/layer in vk_view, regardless of the requested range count.
+    // The promoted allocation itself is checked to have exactly one level/layer.
+    if (((v->setmask & 1) && v->base_level) || ((v->setmask & 2) && v->min_layer)) return false;
+    TexBackend *b = t->backend;
+    if (!(v->setmask & 4) || !b || (b->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) ||
+        vk_format(t->format) != b->format) return true;  // vk_view ignores format overrides on these images
+    VkFormat f = vk_format(v->format), base = b->format;
+    return f == base ||
+           ((f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_R8G8B8A8_SRGB) &&
+            (base == VK_FORMAT_R8G8B8A8_UNORM || base == VK_FORMAT_R8G8B8A8_SRGB)) ||
+           ((f == VK_FORMAT_B8G8R8A8_UNORM || f == VK_FORMAT_B8G8R8A8_SRGB) &&
+            (base == VK_FORMAT_B8G8R8A8_UNORM || base == VK_FORMAT_B8G8R8A8_SRGB));
+}
+
+static void ui_prepare(bool draw) {
+    if (!ups_ui_requested()) return;
+    NvnTexture *c = st.rt.ncolor ? st.rt.color[0] : NULL;
+    if (ups_ui_active())
+        for (int i = 1; i < st.rt.ncolor; i++) ups_ui_access(st.rt.color[i], "promoted target in MRT");
+    bool plain = ui_plain_view(c, &st.rt.cview[0], st.rt.has_cview[0]) &&
+                 ui_plain_view(st.rt.depth, &st.rt.dview, st.rt.has_dview);
+    ups_ui_prepare(c, st.rt.ncolor, st.rt.depth, plain, draw);
+}
+
+static TexBackend *ui_attachment(NvnTexture *t) {
+    return ups_ui_attachment(t, st.rt.ncolor ? st.rt.color[0] : NULL, st.rt.ncolor);
+}
+
 // Upscalers: also saves this pass's attachments (dbg_*) for the debug-frame dump made when the pass ends.
 static void begin_pass(void) {
+    ui_prepare(false);
     if (in_pass && !st.rt_dirty) return;
     vk_end_pass();
     if (dl_on == 2) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each pass its own submission)
@@ -1277,6 +1308,14 @@ static void begin_pass(void) {
         renderer_mark_gpu_owned(t);
         VkImageView v = vk_view(t, &st.rt.cview[i], st.rt.has_cview[i], true, TEXTYPE_2D);
         TexBackend *b = t->backend;
+        TexBackend *ui_b = ui_attachment(t);
+        if (ui_b) {
+            b = ui_b;
+            static const VkComponentMapping id = {0};
+            VkFormat fmt = st.rt.has_cview[i] && (st.rt.cview[i].setmask & 4) && vk_format(t->format) == b->format
+                         ? vk_format(st.rt.cview[i].format) : b->format;
+            v = vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, fmt, 0, 1, 0, 1, id, b->aspect);
+        }
         if (!v) continue;
         ca[i].imageView = v;
         ca[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
@@ -1291,7 +1330,11 @@ static void begin_pass(void) {
                       ? vk_format(st.rt.cview[i].format) : b->format;
         uint32_t lv = st.rt.has_cview[i] && (st.rt.cview[i].setmask & 1) ? st.rt.cview[i].base_level : 0;
         uint32_t ew = level_extent(b->width, lv), eh = level_extent(b->height, lv);
-        if (!w) { renderer_texture_scale(t, &pass_sx, &pass_sy); w = ew; }
+        if (!w) {
+            renderer_texture_scale(t, &pass_sx, &pass_sy);
+            if (ui_b) { pass_sx = (float)b->width / t->width; pass_sy = (float)b->height / t->height; }
+            w = ew;
+        }
         if (ew < minw) minw = ew;
         if (eh < minh) minh = eh;
         pass_samples = b->samples;
@@ -1302,6 +1345,12 @@ static void begin_pass(void) {
         renderer_mark_gpu_owned(st.rt.depth);
         VkImageView v = vk_view(st.rt.depth, &st.rt.dview, st.rt.has_dview, true, TEXTYPE_2D);
         TexBackend *b = st.rt.depth->backend;
+        TexBackend *ui_b = ui_attachment(st.rt.depth);
+        if (ui_b) {
+            b = ui_b;
+            static const VkComponentMapping id = {0};
+            v = vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, b->format, 0, 1, 0, 1, id, b->aspect);
+        }
         if (v && renderer_format_is_depth(st.rt.depth->format)) {
             VkRenderingAttachmentInfo a = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = v,
                                            .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
@@ -2320,6 +2369,7 @@ static void warm_start(void) {
 // ================================================================== feedback snapshots (renderer.m resolve_feedback)
 static NvnTexture *feedback_tex[4];
 static VkImageView feedback_view[4];
+static float feedback_scale[4][2];  // the snapshot's actual allocation, including output-resolution UI promotion at the cut
 static int nfeedback;
 static uint64_t g_cur_fs_hash;
 static NvnTexture *snap_tex[8];
@@ -2602,12 +2652,18 @@ static void resolve_feedback(Prog *pr) {
             for (int k = 0; k < 8; k++) if (snap_tex[k] == t) si = k;
             bool self_write = t == st.rt.depth && st.ds[0] && st.ds[1];
             TexBackend *src = vk_tex(t, true);
+            TexBackend *ui_src = ups_ui_sample(t);
+            if (ui_src) src = ui_src;
             Snap *existing = NULL;
             for (int k = 0; k < nsnaps; k++) if (snaps[k].key == t && snaps[k].copy.image) existing = &snaps[k];
             VkImageAspectFlags sa = src->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : src->aspect;
             static const VkComponentMapping id = {0};
-            if (!nosnap && si >= 0 && (snap_ok[si] || self_write) && existing) {
+            bool reusable = existing && (!ups_ui_requested() ||
+                (existing->copy.width == src->width && existing->copy.height == src->height && existing->copy.format == src->format));
+            if (!nosnap && si >= 0 && (snap_ok[si] || (!ui_src && self_write)) && reusable) {
                 feedback_tex[nfeedback] = t;
+                feedback_scale[nfeedback][0] = (float)src->width / t->width;
+                feedback_scale[nfeedback][1] = (float)src->height / t->height;
                 feedback_view[nfeedback++] = vk_image_view(&existing->copy, VK_IMAGE_VIEW_TYPE_2D, src->format, 0, 1, 0, 1, id, sa);
                 continue;
             }
@@ -2631,6 +2687,8 @@ static void resolve_feedback(Prog *pr) {
                 cb = vk_cmd();
             }
             feedback_tex[nfeedback] = t;
+            feedback_scale[nfeedback][0] = (float)src->width / t->width;
+            feedback_scale[nfeedback][1] = (float)src->height / t->height;
             feedback_view[nfeedback++] = vk_image_view(dst, VK_IMAGE_VIEW_TYPE_2D, src->format, 0, 1, 0, 1, id, sa);
             if (si < 0) { static int rr; si = rr++ & 7; snap_tex[si] = t; }
             snap_ok[si] = true;
@@ -3425,11 +3483,12 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
                 memo[ms].tex = tex; memo[ms].vh = vh; memo[ms].frame = frame; memo[ms].gen = vk_view_gen;
                 memo[ms].type = (uint8_t)st_->type; memo[ms].has_view = e->has_view; memo[ms].view = view;
             }
-            renderer_texture_scale(tex, &sc[0], &sc[1]);
+            renderer_texture_scale(ups_ui_active() && naliases ? alias_read(tex) : tex, &sc[0], &sc[1]);
             wh[0] = tex->width; wh[1] = tex->height;
             for (int k = 0; k < nfeedback; k++)
                 if (tex == feedback_tex[k] && (st_->type == TEXTYPE_2D || st_->type == TEXTYPE_2D_ARRAY)) {
                     view = feedback_view[k];
+                    if (ups_ui_active()) { sc[0] = feedback_scale[k][0]; sc[1] = feedback_scale[k][1]; }
                     if (st_->type == TEXTYPE_2D_ARRAY) view = vk_dummy_view(TEXTYPE_2D_ARRAY);  // (2D snapshot as array: rare)
                 }
         } else if (e->dead_format) {
@@ -3846,6 +3905,7 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
 }
 
 static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
+    ups_ui_access(NULL, "compute dispatch after output UI");
     snap_reason = "compute"; snapshots_invalidate(NULL);
     if (!st.program || !gx || !gy || !gz) return;
     // (the compute program as bound: not a combination with whatever graphics programs are bound, which would build
@@ -4035,6 +4095,10 @@ static void draw_(CmdRec *r, bool indexed) {
     }
     if (g_debug_frame) debug_draw(pr, r, indexed);
     if (ct_on()) ct_draw(pr, "draw");
+    if (ups_ui_enabled())
+        for (int i = 0; i < pr->nbinds; i++)
+            if (pr->binds[i].type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) { ups_ui_reject("graphics storage image"); break; }
+    ui_prepare(false);  // resynchronize an already promoted depth before feedback snapshots
     alias_draw_check();
     resolve_feedback(pr);
     snap_reason = "draw-depthwrite";
@@ -4050,6 +4114,7 @@ static void draw_(CmdRec *r, bool indexed) {
                        ? (UpsUbo){(const float *)(uintptr_t)st.ubuf[0][i].addr, st.ubuf[0][i].size} : (UpsUbo){NULL, 0};
         if (ups_draw(st.rt.ncolor ? st.rt.color[0] : NULL, st.rt.ncolor, st.rt.depth, u, 18)) ups_jitter_px(&ups_jx, &ups_jy);
     }
+    ui_prepare(true);
     begin_pass();
     VkCommandBuffer cb = vk_cmd();
 
@@ -4738,6 +4803,7 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
     snap_reason = "buf2tex"; snapshots_invalidate(NULL);
     NvnTexture *t = (NvnTexture *)(uintptr_t)dst->tex;
     if (!t || !src) return;
+    ups_ui_access(t, "buffer upload to promoted attachment");
     if (t->target == 10) {
         // A buffer texture is its memory: shaders read it from the heap (bfetch), not from an image. FE3H uploads its
         // per-frame light tables this way.
@@ -4795,6 +4861,7 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
 static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
     NvnTexture *t = (NvnTexture *)(uintptr_t)src->tex;
     if (!t || !dst || dst < HEAP_BASE) return;
+    ups_ui_access(t, "promoted attachment readback");
     t = alias_read(t);
     vk_end_pass();
     const FormatInfo *fi;
@@ -4844,6 +4911,8 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     snap_reason = "tex2tex"; snapshots_invalidate(NULL);
     NvnTexture *st_ = (NvnTexture *)(uintptr_t)src->tex, *dt = (NvnTexture *)(uintptr_t)dst->tex;
     if (!st_ || !dt) return;
+    ups_ui_access(st_, "copy from promoted attachment");
+    ups_ui_access(dt, "copy to promoted attachment");
     vk_end_pass();
     if (dl_on == 2) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each copy its own submission, waited on)
     gp_mark(vk_cmd(), "copy texture %ux%u -> %ux%u", st_->width, st_->height, dt->width, dt->height);
@@ -5135,9 +5204,9 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, 
     if (oh > 16384) oh = 16384;
     static const float stops[] = {-1.0f, 1.0f, 0.2f, 0.0f};  // (Off, Low, Default: AMD's 0.2 stops, High: the most)
     float st = g_settings.sharpness >= 0 && g_settings.sharpness <= 3 ? stops[g_settings.sharpness] : 0.2f;
+    extern void vk_frame_suspend(void);
+    extern void vk_frame_resume(void);
     if (ups_temporal_selected()) {  // FSR 3 / FSR 4 / DLSS (upscale.c); frames it can't take go the ways below
-        extern void vk_frame_suspend(void);
-        extern void vk_frame_resume(void);
         vk_frame_suspend();
         VkImageView t = ups_present(cb, b, ow, oh);
         // RCAS after it, as after FSR 1 (Video > Sharpening). Default leaves Native (DLAA / Native AA) alone, as it
@@ -5153,6 +5222,12 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, 
         }
         vk_frame_resume();
         if (t) return t;
+    } else if (ups_ui_requested()) {
+        // Synchronizing promoted attachments records blits outside swapchain rendering.
+        bool active = ups_ui_active();
+        if (active) vk_frame_suspend();
+        ups_ui_unavailable();
+        if (active) vk_frame_resume();
     }
     // Three ways to the window: up (FSR 1 EASU, or the present's bilinear), the same size, or down (rendering above
     // the window: an area shrink here). Sharpening (RCAS, Video > Sharpening) after an FSR upscale or the shrink, and
@@ -5441,6 +5516,7 @@ static void exec_list(uint64_t handle, int depth) {
         case CMD_SET_PRIMITIVE_RESTART: st.prim_restart = r->x[0] != 0; st.restart_index = (uint32_t)r->x[1]; break;
         case CMD_SET_COPY_STRIDES: st.copy_row_stride = r->x[0]; st.copy_image_stride = r->x[1]; break;
         case CMD_CLEAR_COLOR: {
+            ups_ui_touch();
             snap_reason = "clear-color"; snapshots_invalidate(NULL);
             int index = (int)r->x[0];
             if (getenv("LARECOMP_LOG_CLEARS") && index < st.rt.ncolor && st.rt.color[index])
@@ -5454,6 +5530,7 @@ static void exec_list(uint64_t handle, int depth) {
             break;
         }
         case CMD_CLEAR_TEXTURE: {
+            ups_ui_touch();
             // ClearTexture(cmd, texture, view, region, color, mask): a render-target clear of the texture alone (renderer.m)
             const struct { uint64_t tex; NvnTextureView view; uint8_t has_view; int32_t region[6]; float color[4]; } *ct = x;
             NvnTexture *t = (NvnTexture *)(uintptr_t)ct->tex;
@@ -5480,6 +5557,7 @@ static void exec_list(uint64_t handle, int depth) {
             break;
         }
         case CMD_CLEAR_DEPTH_STENCIL:
+            ups_ui_touch();
             snap_reason = "clear-depth"; snapshots_invalidate(NULL);
             if (ct_on() && st.rt.depth)
                 LOG("[ct] clear-depth %p d%d s%d sc %d %d %d %d\n", (void *)st.rt.depth, r->x[0] != 0, r->x[2] != 0, st.scissor[0][0],
