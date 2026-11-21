@@ -4,11 +4,25 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ## Unreleased
 
+Development is slowing down for the next few weeks. Issues and pull requests are still welcome, but replies will take
+longer than usual.
+
 ### Fixes
 - **NVIDIA DLSS after a crash:** if DLSS crashed and switched itself off, Settings > Video now offers **Set up
   NVIDIA DLSS again** under the Upscaler. It fetches DLSS's files again, rebuilds the bridge and tries DLSS once more
   from the next start; if it crashes again, it switches itself off again. Before, the only ways back were a driver
   update or deleting files by hand.
+- **Flickering line along the bottom and right edges** with AMD FSR 3 / 4 or NVIDIA DLSS while the camera moves. At
+  render sizes that aren't whole pixels (most upscaler quality levels, and AMD FSR 1 at 75% or Dynamic) the right-most
+  column of the picture was also missing. The game's shaders are rebuilt once after updating, so the first start
+  stutters more than usual.
+
+### Upscalers
+- **Sharper menus and text with AMD FSR 3 / 4 and NVIDIA DLSS (experimental, off by default):** below Native, menus,
+  text and the HUD can be drawn at your display's resolution instead of the lower render resolution. To try it, start
+  the game with `LARECOMP_OUTPUT_UI=1` set: in a batch file next to `fe3hrecomp.exe`, `set LARECOMP_OUTPUT_UI=1` on one
+  line and `fe3hrecomp.exe` on the next; on Steam, launch options `LARECOMP_OUTPUT_UI=1 %command%`. Tested on AMD and
+  NVIDIA; tell us how it looks on yours. (by MilqueAndToast)
 
 ### Settings
 - **Output resolution** is shown in Video settings next to the size the game renders at, under Internal resolution
