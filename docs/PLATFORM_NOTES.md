@@ -200,6 +200,25 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
   the temporal upscalers (asked 2026-11-13: full source, SDK versions, how DLSS reaches the driver, licence).
 
+## Session 08 (2026-11-21)
+- **#12 FFmpeg Opus decoder (0063):** the Windows deps recipe asked for `opus` in `--enable-decoder` but builds without
+  swresample, so it was never built (configure warning; LAS maintainer: leftover, LASRecomp#867). Removed from the
+  decoder list, parser kept. Validated: deps rebuilt without the warning, the opening movie plays with sound (RX 9070).
+  Not in the CHANGELOG (no difference for players). macOS deps script not checked.
+- **#13 "game code didn't build" (RX 5500 XT, 0.2.7):** the log says `the game code builder is missing` (find_tools:
+  lasgen, zig, gamelib-src or fe3hrecomp.dll.a not found); the 0.2.7 zip has them all, so the player's copy is
+  incomplete (guess: antivirus quarantine or a bad extraction). Asked them to check the files, Protection history, and
+  re-extract. To do: the start screen shows "about 2 GB free" for every failure; when the builder is missing it should
+  say so, and the log should name the missing file. (`gamelib-src/hle_symbols.txt` is 0 bytes: normal, empty in the
+  source too.)
+- **PR #11 (draft, MilqueAndToast): x86-64-v2 build for CPUs without AVX2 (#2).** Software FMA from musl (MIT +
+  FreeBSD notice; compatible), matches hardware FMA on 72,000 cases, 6-8% more CPU per frame on a modern CPU. Asked for
+  one package instead of a separate download (the updater always fetches the standard zip): pick the target by CPU at
+  game-code build time, AVX2 path unchanged (same GAMELIB_ID), both zig runtimes shipped (`zig/rt`, `zig/rt-v2`), the
+  exe / DLLs checked to run on v2, a logged env var to force v2, runtime objects depending on the target only (not
+  `.gamelib-id`). Then SDE, then a pre-release for Barthomero (i5-2400). Waiting on their reply.
+- #9 (DLSS edge shimmer): theirs to investigate; traced to the game's low-resolution stencil. Nothing for us yet.
+
 ## Current state (2026-11-21, session 07)
 **Released 0.2.6 and 0.2.7 (2026-11-21)**; 0.2.7 only adds the Sharp menus and text setting (0062). Development slows down for a few weeks (noted in the changelog and release notes).
 - **PRs:** #6 zig_slim.sh quoting (Jack), #7 output resolution in Video settings (MilqueAndToast), #8 output-resolution
