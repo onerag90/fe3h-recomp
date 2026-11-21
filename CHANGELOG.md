@@ -2,7 +2,7 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.2.7 (2026-11-21)
 
 ### Upscalers
 - **Sharp menus and text** is now a setting: Settings > Video, under Upscaler quality (experimental, off by default),

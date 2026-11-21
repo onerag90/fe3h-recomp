@@ -201,7 +201,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   the temporal upscalers (asked 2026-11-13: full source, SDK versions, how DLSS reaches the driver, licence).
 
 ## Current state (2026-11-21, session 07)
-**Released 0.2.6 (2026-11-21).** Development slows down for a few weeks (noted in the changelog and release notes).
+**Released 0.2.6 and 0.2.7 (2026-11-21)**; 0.2.7 only adds the Sharp menus and text setting (0062). Development slows down for a few weeks (noted in the changelog and release notes).
 - **PRs:** #6 zig_slim.sh quoting (Jack), #7 output resolution in Video settings (MilqueAndToast), #8 output-resolution
   UI (MilqueAndToast, Codex-assisted; squash-merged as opt-in). #9 (MilqueAndToast): character-edge shimmer with the
   temporal upscalers, open, theirs to investigate.
