@@ -2,7 +2,7 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.2.6 (2026-11-21)
 
 Development is slowing down for the next few weeks. Issues and pull requests are still welcome, but replies will take
 longer than usual.
@@ -21,7 +21,7 @@ longer than usual.
 - **Sharper menus and text with AMD FSR 3 / 4 and NVIDIA DLSS (experimental, off by default):** below Native, menus,
   text and the HUD can be drawn at your display's resolution instead of the lower render resolution. To try it, start
   the game with `LARECOMP_OUTPUT_UI=1` set: in a batch file next to `fe3hrecomp.exe`, `set LARECOMP_OUTPUT_UI=1` on one
-  line and `fe3hrecomp.exe` on the next; on Steam, launch options `LARECOMP_OUTPUT_UI=1 %command%`. Tested on AMD and
+  line and `fe3hrecomp.exe` on the next; on the Steam Deck / Linux, launch options `LARECOMP_OUTPUT_UI=1 %command%`. Tested on AMD and
   NVIDIA; tell us how it looks on yours. (by MilqueAndToast)
 
 ### Settings

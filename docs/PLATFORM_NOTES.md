@@ -35,6 +35,12 @@ project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No ana
 ## Graphics pipeline (ours)
 - NVN calls → Vulkan; Maxwell shaders → GLSL (structured control flow) → SPIR-V. The translation cache key mixes in
   every translator setting; changing the translator rebuilds all shaders once.
+- Scaled render targets (0.2.6, 0059): `TexBackend.sx / sy` is the scale actually allocated (1707 / 1920 at FSR 4
+  Quality, 1440p), `req_sx / req_sy` the requested one (reallocation on a resolution change, the non-16:9 UI box test).
+  Before, draws covered 1706.67 of 1707 pixels: the last column never got the scene. `LARECOMP_EXACT_SCALE=0` = old.
+- Temporal upscaler jitter (0.2.6, 0058): a clip-space offset every translated vertex shader adds last (push constant
+  `UJit`, VS range 0-16 in every graphics layout, pushed by draw_ for every draw, 0 when not jittered). Moving the
+  viewport instead moved its clip edges and left the last row / column empty. `LARECOMP_JITTER_VIEWPORT=1` = old.
 - Post-processing: SMAA, FSR1 upscale / area downscale, RCAS sharpening.
 - NVN window origin mode 1 (upper-left): `SR_Y_DIRECTION` is +1 there (the battle-map paths fix).
 
@@ -96,13 +102,10 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   (`LARECOMP_EDGE_CLAMP=0`: still stuck, still grew). Not tested: fp16 snap (only touches fragment shaders, so unlikely).
 
 ## Open after 0.2.4
-- **UI at the output size** with FSR 3 / 4 or DLSS (menus and text soft below Native; known issue in 0.2.4). Asked
-  Jack (ImJacksLackOfBeetus) whether he wants to take it, 2026-11-14; no answer yet. (His MIT confirmation for the
-  upscaler PR came on PR #4, 2026-11-16.)
+- **UI at the output size** with FSR 3 / 4 or DLSS: in 0.2.6 as an opt-in (PR #8, MilqueAndToast; see session 07).
 - Not tested: the FSR 4 -> FSR 3 fallback (try FSR 4 on the RTX 3050 Ti laptop); Get AMD FSR / Get NVIDIA DLSS with
   Cancel, offline, a read-only folder; the make-built fe3h-dlss.dll (dev only: skipped on purpose).
-- A way to set DLSS up again after fe3h-dlss.dll faulted (today: delete it and cache\dlss_guard.txt by hand; the Get
-  NVIDIA DLSS row only comes back for a missing or other-version bridge).
+- Done in 0.2.6: Set up NVIDIA DLSS again after a crash (0056).
 - Players asking: a build for CPUs without AVX2 (issue board, 2026-11-14; asked for their CPU). Not scoped: how much
   of simd.h / the generated code needs AVX2, and the game code's -march is built into the exe (GAMELIB_CFLAGS).
 
@@ -197,7 +200,34 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
   the temporal upscalers (asked 2026-11-13: full source, SDK versions, how DLSS reaches the driver, licence).
 
-## Current state (2026-11-17, session 06)
+## Current state (2026-11-21, session 07)
+**Released 0.2.6 (2026-11-21).** Development slows down for a few weeks (noted in the changelog and release notes).
+- **PRs:** #6 zig_slim.sh quoting (Jack), #7 output resolution in Video settings (MilqueAndToast), #8 output-resolution
+  UI (MilqueAndToast, Codex-assisted; squash-merged as opt-in). #9 (MilqueAndToast): character-edge shimmer with the
+  temporal upscalers, open, theirs to investigate.
+- **#8, output-resolution UI** (`LARECOMP_OUTPUT_UI=1`, off by default): after the cut, supported UI / late overlays
+  draw into output-size colour + depth/stencil attachments (upscale.c `ui`, ui_depth.c), synced back to the game's
+  images at present. Depth copies: blit where the format has BLIT_DST (NVIDIA D24S8), else a fullscreen pass with
+  shader stencil export (AMD D32_SFLOAT_S8_UINT, format 130: no BLIT_DST), else 8 bit-plane draws
+  (`LARECOMP_UI_DEPTH_BITPLANES=1` forces them). Fallback reasons in the overlay and log (`[output-ui]`).
+  Validated: RX 9070 FSR 4 (stencil export; menus, battle, reboot to the start screen, 60 fps, commit ~7.7 GB); RTX
+  3050 Ti DLSS 1080p (blit). Seen once on the laptop: `legacy fallback: copy from promoted attachment` for ~2 s (the
+  game copied from the promoted image); safe, told the author. Review notes: off path unchanged; enabling it turns on
+  VK_EXT_shader_stencil_export only when requested.
+- **Edge flicker with FSR 3 / 4 / DLSS (issue, fixed: 0058 + 0059):** bottom row / right column flickered while
+  moving. Measured from a screen recording (edge row 5-105 vs ~15 inside; FSR 1 clean). Debug frames with
+  `LARECOMP_UPS_SHIFT` (F9 dumps, build/pass_*.png) found two causes: the viewport jitter's clip edges (bottom row
+  empty, filled white later, into bloom) and, independently, the 1706.67-wide viewport in a 1707 image (right column
+  empty even with no shift). Validated: RX 9070 debug frames (all edges filled in every pass) and play; RTX 3050 Ti
+  DLSS play. 0058 is a translator change: every shader rebuilt once (release notes say so). Independent review of
+  0058: no bugs; follow-ups folded in (offset only when non-zero, jitter in the [draw] log, comments).
+- **Set up NVIDIA DLSS again (0056):** validated on the RTX 3050 Ti from a release folder: a fault during play
+  (`LARECOMP_NGX_FAULT_TEST=eval`) and a blocked start (`=hard` with the guard file deleted first: a driver already
+  proven "ok" isn't guarded, by design).
+- Old issue #17 (steady grey line, RTX 3060 laptop, 1x, FSR 1) is a different case: integer scale, so 0059 doesn't
+  touch it. Still parked.
+
+## Session 06 (2026-11-17)
 **Released 0.2.5 (2026-11-17)** with everything below; all seen working on the RX 9070:
 - **Background dimming** toggle (Jack, PR #4, squash-merged): Video > Display, `bg_dim` in the ini, default on.
 - **Settings window move / resize** (Jack, PR #5, squash-merged): drag the title row, resize from the corners; size
@@ -311,4 +341,6 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Diagnostic switches in the build** (for testers): `LARECOMP_KIL_DEMOTE`, `LARECOMP_TEX_LOD0`, `LARECOMP_NO_A2C`,
   `LARECOMP_VK_D24=0`, `LARECOMP_NAN_SCRUB=0`, `LARECOMP_VK_BIG_CS`, `LARECOMP_VK_GMEM_LAZY`, `LARECOMP_LIMITER_SPIN=1`,
   `LARECOMP_UI_SCALE`, `LARECOMP_VK_RING_BAR=1` / `LARECOMP_VK_RING_SYSMEM=1` (the upload ring's memory),
-  `LARECOMP_WRITE_TRACKING=1` (Linux), `LARECOMP_INPUT` (logs short presses too).
+  `LARECOMP_WRITE_TRACKING=1` (Linux), `LARECOMP_INPUT` (logs short presses too), `LARECOMP_OUTPUT_UI=1`,
+  `LARECOMP_UI_DEPTH_BITPLANES=1`, `LARECOMP_JITTER_VIEWPORT=1`, `LARECOMP_EXACT_SCALE=0`, `LARECOMP_UPS_SHIFT=x,y`
+  (fixed jitter, no upscaler), `LARECOMP_NGX_FAULT_TEST=init|create|eval|ffx|hard`.
