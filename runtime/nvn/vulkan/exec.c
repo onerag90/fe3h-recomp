@@ -1371,9 +1371,10 @@ static void apply_scissor(void) {
 }
 
 // Metal convention (y up in NDC, origin top-left) through a negative-height viewport.
-static float ups_jx, ups_jy;  // this draw's viewport jitter (temporal upscalers, upscale.h): render pixels, +y down
-// Upscalers: callers add the temporal jitter (ups_jx, ups_jy) to x and y. A viewport offset moves the rasterised
-// result whatever matrices the shader uses, which patching the camera matrix did not.
+static float ups_jx, ups_jy;  // this draw's jitter (temporal upscalers, upscale.h): render pixels, +y down
+// Upscalers: draw_ turns the temporal jitter (ups_jx, ups_jy) into a clip-space offset that every translated vertex
+// shader adds last (translate.c UJit): it moves the rasterised result whatever matrices the shader uses, which
+// patching the camera matrix did not. (LARECOMP_JITTER_VIEWPORT=1: added to the viewport's x and y here, as before.)
 static void set_viewport(float x, float y, float w, float h, float zn, float zf) {
     if (w <= 0) w = 1;
     if (h == 0) h = 1;
@@ -1546,8 +1547,13 @@ typedef struct {
 static VkPipelineLayout make_layout(Prog *p, int nsets, VkShaderStageFlags s0, VkShaderStageFlags s1) {
     p->set_layout[0] = vk_set_layout(p->binds, p->nbinds, 0, s0);
     if (nsets > 1) p->set_layout[1] = vk_set_layout(p->binds, p->nbinds, 1, s1);
+    // graphics: the vertex shaders' clip-space jitter (translate.c UJit, pushed by draw_); the same range in every
+    // graphics layout, so a pushed value stays valid across pipeline changes
+    static const VkPushConstantRange jit = {VK_SHADER_STAGE_VERTEX_BIT, 0, 16};
+    bool gfx = (s0 & VK_SHADER_STAGE_VERTEX_BIT) != 0;
     VkPipelineLayoutCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = (uint32_t)nsets,
-                                     .pSetLayouts = p->set_layout};
+                                     .pSetLayouts = p->set_layout, .pushConstantRangeCount = gfx ? 1u : 0u,
+                                     .pPushConstantRanges = gfx ? &jit : NULL};
     VkPipelineLayout l;
     VK_CHECK(vkCreatePipelineLayout(g_vk.dev, &ci, NULL, &l));
     return l;
@@ -3962,7 +3968,7 @@ static Pipe *get_pipe(const PipeKey *k) {  // the pipeline for a key (built on a
 }
 
 // Upscalers: before begin_pass() every draw is reported to ups_draw() (upscale.c): it finds the camera, says whether the
-// draw is jittered (ups_jx / ups_jy, applied to the viewport below) and triggers the scene / UI cut.
+// draw is jittered (ups_jx / ups_jy, applied in clip space below) and triggers the scene / UI cut.
 static void draw_(CmdRec *r, bool indexed) {
     if (prof) prof_tp_ = SDL_GetTicksNS();
     if (!st.program) SKIP(SK_NO_PROG, "draw mode %llu with no program bound\n", (unsigned long long)r->x[0]);
@@ -4335,13 +4341,28 @@ static void draw_(CmdRec *r, bool indexed) {
         float k = widescreen_effect_stretch(g_cur_fs_hash);
         float vx = vp[0] * vp_sx + vp_ox, vw = vp[2] * vp_sx;
         if (k > 1.0f) { vx -= vw * (k - 1) / 2; vw *= k; }
-        set_viewport(vx + ups_jx, vp[1] * vp_sy + vp_oy + ups_jy, vw, vp[3] * vp_sy, zn, zf);  // (+ a temporal upscaler's jitter)
+        // a temporal upscaler's jitter: added to the vertex shaders' clip-space position (translate.c UJit), the same
+        // window-space shift as offsetting the viewport, but the clip edges stay at the image's edges (a moved viewport
+        // left the last row / column empty: a flickering edge line). LARECOMP_JITTER_VIEWPORT=1: the viewport, as before.
+        static int jit_vp = -1;
+        if (jit_vp < 0) {
+            jit_vp = getenv("LARECOMP_JITTER_VIEWPORT") && atoi(getenv("LARECOMP_JITTER_VIEWPORT")) != 0;
+            if (jit_vp) LOG("[upscale] jitter by moving the viewport (LARECOMP_JITTER_VIEWPORT=1)\n");
+        }
+        float vh = vp[3] * vp_sy;
+        float pj[4] = {0};
+        if (!jit_vp) {  // (set_viewport's guards; its viewport is {x, y + h, w, -h}: +y down is -y in clip space)
+            pj[0] = 2.0f * ups_jx / (vw <= 0 ? 1 : vw);
+            pj[1] = -2.0f * ups_jy / (vh == 0 ? 1 : vh);
+        }
+        vkCmdPushConstants(cb, pr->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pj, pj);
+        set_viewport(vx + (jit_vp ? ups_jx : 0), vp[1] * vp_sy + vp_oy + (jit_vp ? ups_jy : 0), vw, vh, zn, zf);
         if (g_debug_frame) {
             VkRect2D sr = scissor_rect();
-            LOG("[draw]   vp %.2f %.2f %.2f %.2f (stretch %.3f, fs hash %016llx) scissor %d %d %u %u | guest sc %d %d %d %d | pass %ux%u s %.4f %.4f\n",
+            LOG("[draw]   vp %.2f %.2f %.2f %.2f (stretch %.3f, fs hash %016llx) scissor %d %d %u %u | guest sc %d %d %d %d | pass %ux%u s %.4f %.4f | jitter %.3f %.3f px\n",
                 vx, vp[1] * vp_sy + vp_oy, vw, vp[3] * vp_sy, k, (unsigned long long)g_cur_fs_hash, sr.offset.x, sr.offset.y,
                 sr.extent.width, sr.extent.height, st.scissor[0][0], st.scissor[0][1], st.scissor[0][2], st.scissor[0][3], pass_w, pass_h,
-                vp_sx, vp_sy);
+                vp_sx, vp_sy, ups_jx, ups_jy);
         }
     }
     apply_scissor();

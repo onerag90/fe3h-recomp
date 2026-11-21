@@ -1,10 +1,11 @@
 // Temporal upscalers (Video tab "Upscaler": AMD FSR 3, AMD FSR 4, NVIDIA DLSS) for the Vulkan backend: upscale.c.
 // The game gives none of their inputs, so they are made here from what its draws show (FE3H, deferred renderer):
 //   - camera: the view-projection the G-buffer pass's vertex uniform buffer (cbuf 3) starts with, each frame
-//   - jitter: a sub-pixel offset of the viewport of every draw that uses that camera at the scene's size (the same as
-//     offsetting clip space, whatever matrices the shaders use - patching the camera matrix itself moved nothing: the
-//     game's vertex shaders take their own), so the 3D scene and its 3D overlays jitter, the 2D UI, fullscreen passes
-//     and shadow maps do not
+//   - jitter: a sub-pixel clip-space offset that every translated vertex shader adds last (exec.c draw_ pushes it,
+//     translate.c UJit), for every draw that uses that camera at the scene's size (whatever matrices the shaders use -
+//     patching the camera matrix itself moved nothing: the game's vertex shaders take their own), so the 3D scene and
+//     its 3D overlays jitter, the 2D UI, fullscreen passes and shadow maps do not. (Not by moving the viewport: its
+//     clip edges moved with it and left the image's last row / column empty. LARECOMP_JITTER_VIEWPORT=1 does that.)
 //   - the cut: the first draw into the presented image that doesn't use the camera, after one that did (the 2D UI):
 //     there the image is snapshotted, the scene depth copied and camera motion vectors made (depth + the previous
 //     frame's matrix)
@@ -21,7 +22,7 @@
 typedef struct { const float *p; uint64_t size; } UpsUbo;
 
 // exec.c draw(), before the pass begins: what the draw writes and the vertex stage's uniform buffers. true: jitter
-// this draw's viewport by ups_jitter_px (render pixels, +y down)
+// this draw by ups_jitter_px (render pixels, +y down; exec.c turns it into the clip-space offset)
 bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *ubos, int n);
 void ups_jitter_px(float *x, float *y);
 // exec.c post_process: the temporal upscale of the presented image b to ow x oh, or VK_NULL_HANDLE (not this frame:

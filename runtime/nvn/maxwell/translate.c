@@ -2495,6 +2495,9 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         // compiler fuses or reorders the math feeding it (MSL gets this from preserveInvariance; without it foliage
         // drawn twice flickered black)
         sp(&s, "invariant gl_Position;\nprecise gl_Position;\n");
+        // temporal upscalers' jitter, as a clip-space offset (exec.c draw_ pushes it for every draw, 0 when not
+        // jittered): shifting the viewport instead moved its clip edges too and left the image's last row / column empty
+        sp(&s, "layout(push_constant) uniform UJit { vec4 ujit; };\n");
         for (int i = 0; i < 32; i++)
             if (c->out_attr_mask & (1u << i)) sp(&s, "layout(location = %d) out vec4 v%d;\n", i, i);
     } else if (stage == STAGE_FRAGMENT) {
@@ -2544,6 +2547,8 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         if (key && key->flip_y) sp(&s, "  gl_Position.y = -gl_Position.y;\n");
         if (key && key->flip_x) sp(&s, "  gl_Position.x = -gl_Position.x;\n");
         if (key && key->depth_minus_one) sp(&s, "  gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5f;\n");
+        // (after the flips: an offset in window space; only when jittered, so other draws keep their exact positions)
+        sp(&s, "  if (ujit.x != 0.0f || ujit.y != 0.0f) gl_Position.xy += ujit.xy * gl_Position.w;\n");
     } else if (stage == STAGE_FRAGMENT) {
         int r = 0;
         for (int rt = 0; rt < 8; rt++) {

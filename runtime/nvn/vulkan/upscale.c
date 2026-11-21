@@ -82,8 +82,8 @@ static int find_vp(const float *p, uint64_t nfloats) {
 //  1. Finds this frame's camera: the first G-buffer draw (3+ colour targets and a depth buffer) holds the view-projection
 //     in its uniform buffer 3 (at float 0 on battle maps, float 4 in the monastery). The matrix gives the depth convention
 //     (inverted / infinite), near plane and field of view.
-//  2. Decides whether the draw is jittered: camera draws at the scene's size before the cut. true = exec.c adds
-//     ups_jitter_px() to the draw's viewport (the way the sub-pixel jitter reaches the image).
+//  2. Decides whether the draw is jittered: camera draws at the scene's size before the cut. true = exec.c shifts the
+//     draw by ups_jitter_px() in clip space (the way the sub-pixel jitter reaches the image; upscale.h).
 //  3. Detects the cut: the draw after the first draw into the presented image (the tonemap) calls ups_capture(), so
 //     everything drawn later (3D overlays, the UI) is drawn unjittered over the already upscaled scene.
 bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *ubos, int n) {
@@ -138,7 +138,7 @@ bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *u
     return false;
 }
 
-// This frame's jitter in render pixels (+y down), for the viewport of a jittered draw (see ups_draw).
+// This frame's jitter in render pixels (+y down), for a jittered draw (see ups_draw).
 void ups_jitter_px(float *x, float *y) {
     if (g.used_idx < 0) g.used_idx = (int)g.jidx;
     *x = g.jx; *y = g.jy;
@@ -497,7 +497,7 @@ static struct FfxApiResource ffx_res(TexBackend *b, bool uav) {
 }
 
 // Runs FSR 3 / FSR 4 from the scene snapshot into `out` (window size), recording into the game's command buffer.
-// The jitter is handed over in render pixels with the sign of the viewport shift; motion vectors are in uv units
+// The jitter is handed over in render pixels with the sign of the image shift (exec.c draw_); motion vectors are in uv units
 // scaled by the render size; the UI is not part of the input (it is drawn over the result afterwards).
 static bool ffx_run(VkCommandBuffer cb, int kind, TexBackend *color, TexBackend *out, bool reset, float dt_ms) {
     if (!ffx_load()) return false;
