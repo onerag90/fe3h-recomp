@@ -33,7 +33,8 @@ void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain
 TexBackend *ups_ui_attachment(NvnTexture *t, NvnTexture *color, int ncolor);
 bool ups_ui_active(void);
 bool ups_ui_enabled(void);
-bool ups_ui_requested(void);  // launch opt-in, with the fixed-jitter test switch disabled
+bool ups_ui_requested(void);  // Settings > Video "Sharp menus and text", or LARECOMP_OUTPUT_UI (off with LARECOMP_UPS_SHIFT)
+int ups_ui_forced(void);  // LARECOMP_OUTPUT_UI=1 / =0 overrides the setting for the session: 1 / 0, else -1
 void ups_ui_unavailable(void);  // discard output-UI state when post_process skips the temporal path
 void ups_ui_reject(const char *reason);
 TexBackend *ups_ui_sample(NvnTexture *t);  // promoted image for sampling / feedback snapshots, otherwise NULL

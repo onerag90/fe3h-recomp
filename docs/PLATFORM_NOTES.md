@@ -205,7 +205,9 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **PRs:** #6 zig_slim.sh quoting (Jack), #7 output resolution in Video settings (MilqueAndToast), #8 output-resolution
   UI (MilqueAndToast, Codex-assisted; squash-merged as opt-in). #9 (MilqueAndToast): character-edge shimmer with the
   temporal upscalers, open, theirs to investigate.
-- **#8, output-resolution UI** (`LARECOMP_OUTPUT_UI=1`, off by default): after the cut, supported UI / late overlays
+- **#8, output-resolution UI** (0.2.6: `LARECOMP_OUTPUT_UI=1` only. 0.2.7: Settings > Video "Sharp menus and text",
+  `output_ui` in the ini, off by default, live toggle; `LARECOMP_OUTPUT_UI=1` / `=0` overrides it for a session;
+  VK_EXT_shader_stencil_export enabled wherever offered so a mid-session toggle gets the fast copy): after the cut, supported UI / late overlays
   draw into output-size colour + depth/stencil attachments (upscale.c `ui`, ui_depth.c), synced back to the game's
   images at present. Depth copies: blit where the format has BLIT_DST (NVIDIA D24S8), else a fullscreen pass with
   shader stencil export (AMD D32_SFLOAT_S8_UINT, format 130: no BLIT_DST), else 8 bit-plane draws

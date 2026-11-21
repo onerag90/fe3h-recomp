@@ -2,6 +2,14 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Upscalers
+- **Sharp menus and text** is now a setting: Settings > Video, under Upscaler quality (experimental, off by default),
+  instead of the `LARECOMP_OUTPUT_UI=1` launch switch. It works right away, without a restart. With AMD FSR 3 / 4 or
+  NVIDIA DLSS below Native it draws the game's menus, text and HUD at your display's resolution, so they stay sharp.
+  (The switch still works and overrides the setting for that session.)
+
 ## 0.2.6 (2026-11-21)
 
 Development is slowing down for the next few weeks. Issues and pull requests are still welcome, but replies will take

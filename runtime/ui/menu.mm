@@ -36,6 +36,7 @@ extern "C" int game_in_play(void);  // hle/warp.c
 #ifndef __APPLE__
 extern "C" const char *ups_status(int upscaler);  // nvn/vulkan/upscale.c: why the chosen upscaler is unavailable, or ""
 extern "C" bool ups_dlss_needs_files(void);       // (same file: an NVIDIA GPU, but no usable fe3h-dlss.dll)
+extern "C" int ups_ui_forced(void);               // (same file: LARECOMP_OUTPUT_UI set for this session: 1 / 0, else -1)
 extern "C" bool ups_dlss_crashed(void);           // (same file: DLSS crashed or is blocked after a crash)
 #endif
 void save_editor_on_open(void);
@@ -799,7 +800,8 @@ static void tab_display(void) {
                           "How large AMD FSR 3 / 4 or NVIDIA DLSS renders the game before scaling it up to your display. "
                           "%s: your display's own resolution, anti-aliasing only. Quality: 67%% of it. Balanced: 59%%. "
                           "Performance: 50%%. Ultra Performance: 33%%, for slower GPUs or very high resolutions. The game's "
-                          "menus and text are drawn at that size too, so they get softer below Native.",
+                          "menus and text are drawn at that size too, so they get softer below Native (unless Sharp "
+                          "menus and text is on).",
                           g_settings.upscaler == UPSCALE_DLSS ? "DLAA" : UPSCALE_TEMPORAL(g_settings.upscaler) ? "Native AA" :
                                                                                                                 "Native (DLAA / Native AA)");
         if (UPSCALE_TEMPORAL(g_settings.upscaler))
@@ -811,6 +813,25 @@ static void tab_display(void) {
             opt_disable_next();
         }
         opt_choice("Upscaler quality", &g_settings.ups_quality, qual, UPQ_N, UPQ_QUALITY, qd);
+#ifdef _WIN32
+        {   // the output-resolution UI (upscale.c ups_ui_requested; LARECOMP_OUTPUT_UI overrides it for a session)
+            char od[640];
+            int on = snprintf(od, sizeof od,
+                              "Experimental. Draws the game's menus, text and HUD at your display's resolution instead "
+                              "of the lower size AMD FSR 3 / 4 or NVIDIA DLSS render at, so they stay sharp below "
+                              "Native. Uses a little more video memory. If something looks wrong with it on, turn it "
+                              "off and please tell us (with fe3hrecomp.log).");
+            if (ups_ui_forced() >= 0) {
+                snprintf(od + on, sizeof od - (size_t)on, "\n\nSet to %s for this session by LARECOMP_OUTPUT_UI.",
+                         ups_ui_forced() ? "on" : "off");
+                opt_disable_next();
+            } else if (!UPSCALE_TEMPORAL(g_settings.upscaler)) {
+                snprintf(od + on, sizeof od - (size_t)on, "\n\nOnly for AMD FSR 3, AMD FSR 4 and NVIDIA DLSS.");
+                opt_disable_next();
+            }
+            opt_toggle("Sharp menus and text", &g_settings.output_ui, false, od);
+        }
+#endif
 #endif
     }
 #ifndef __APPLE__

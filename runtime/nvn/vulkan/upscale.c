@@ -215,14 +215,21 @@ static struct {
 bool ups_ui_active(void) { return ui.active; }
 void ups_ui_touch(void) { ui.dirty = true; }
 
-bool ups_ui_requested(void) {
-    // Avoid repeated environment lookups on the renderer hot path.
-    static int enabled = -1;
-    if (enabled < 0) {
+// Settings > Video "Sharp menus and text" (g_settings.output_ui, default off), read each time so the menu toggles it
+// live; LARECOMP_OUTPUT_UI=1 / =0 overrides it for the session (testers), LARECOMP_UPS_SHIFT turns it off.
+int ups_ui_forced(void) {  // 1 / 0: set by the environment for this session; -1: the setting decides
+    static int forced = -2;  // (read once: environment lookups are costly on the renderer hot path)
+    if (forced == -2) {
         const char *value = getenv("LARECOMP_OUTPUT_UI");
-        enabled = value && strcmp(value, "1") == 0 && !getenv("LARECOMP_UPS_SHIFT");
+        forced = getenv("LARECOMP_UPS_SHIFT") ? 0 : value && *value ? strcmp(value, "0") != 0 : -1;
+        if (forced >= 0) LOG("[output-ui] %s for this session (LARECOMP_OUTPUT_UI / LARECOMP_UPS_SHIFT)\n", forced ? "on" : "off");
     }
-    return enabled;
+    return forced;
+}
+
+bool ups_ui_requested(void) {
+    int f = ups_ui_forced();
+    return f >= 0 ? f != 0 : g_settings.output_ui;
 }
 
 bool ups_ui_enabled(void) { return ups_ui_requested() && ui_provider_ready(); }

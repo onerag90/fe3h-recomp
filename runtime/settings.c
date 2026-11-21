@@ -197,6 +197,7 @@ void settings_load(void) {
         else if (!strcmp(key, "menu_tip_seen")) g_settings.menu_tip_seen = atoi(val) != 0, tip_key = true;
         else if (!strcmp(key, "aspect_asked")) g_settings.aspect_asked = atoi(val) != 0, aspect_key = true;
         else if (!strcmp(key, "smooth_portraits")) g_settings.smooth_portraits = atoi(val) != 0;
+        else if (!strcmp(key, "output_ui")) g_settings.output_ui = atoi(val) != 0;
         else if (!strcmp(key, "update_check")) g_settings.update_check = !strcmp(val, "on") ? UPDATE_ON : !strcmp(val, "off") ? UPDATE_OFF : UPDATE_ASK;
         else if (!strcmp(key, "chaos_letters"))
             g_settings.chaos_letters = !strcmp(val, "off") ? CHAOS_LETTERS_OFF : !strcmp(val, "explored") ? CHAOS_LETTERS_EXPLORED : CHAOS_LETTERS_MAP;
@@ -279,6 +280,7 @@ void settings_save(void) {
     fprintf(f, "aspect_asked = %d\n", g_settings.aspect_asked);
     fprintf(f, "menu_tip_seen = %d\n", g_settings.menu_tip_seen);
     fprintf(f, "smooth_portraits = %d\n", g_settings.smooth_portraits);
+    fprintf(f, "output_ui = %d\n", g_settings.output_ui);
     fprintf(f, "update_check = %s\n", g_settings.update_check == UPDATE_ON ? "on" : g_settings.update_check == UPDATE_OFF ? "off" : "ask");
     static const char *const letters[] = {"off", "explored", "map"};
     fprintf(f, "chaos_letters = %s\n", letters[g_settings.chaos_letters]);
