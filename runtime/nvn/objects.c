@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "../kernel.h"
+#include "../platform.h"
 #include "nvn.h"
 
 void renderer_sync(void);
@@ -689,7 +690,7 @@ NVN(nvnWindowInitialize) {
     w->interval = (int)G(uint32_t, A(1), 0x20);
     w->active = G(uint32_t, A(1), 0x24) ? (int)G(uint32_t, A(1), 0x24) : w->num;
     SET_HOST(A(0), w);
-    LOG("[nvn] window with %d textures\n", w->num);
+    LOG("[nvn] window with %d textures, present interval %d\n", w->num, w->interval);
     RET(1);
 }
 NVN(nvnWindowFinalize) { (void)c; }
@@ -700,7 +701,11 @@ NVN(nvnWindowGetNumTextures) { RET(WIN->num); }
 NVN(nvnWindowGetNumActiveTextures) { RET(WIN->active); }
 NVN(nvnWindowSetNumActiveTextures) { WIN->active = (int)A(1); }
 NVN(nvnWindowGetPresentInterval) { RET(WIN->interval); }
-NVN(nvnWindowSetPresentInterval) { WIN->interval = (int)A(1); }
+NVN(nvnWindowSetPresentInterval) {
+    static int logged;
+    if (WIN->interval != (int)A(1) && logged++ < 20) LOG("[nvn] present interval %d -> %d\n", WIN->interval, (int)A(1));
+    WIN->interval = (int)A(1);
+}
 NVN(nvnWindowSetCrop) { int *cr = WIN->crop; cr[0] = (int)A(1); cr[1] = (int)A(2); cr[2] = (int)A(3); cr[3] = (int)A(4); }
 NVN(nvnWindowGetCrop) { memcpy(AP(1), WIN->crop, 16); }
 NVN(nvnWindowAcquireTexture) {
@@ -716,9 +721,34 @@ NVN(nvnQueueAcquireTexture) {
     w->next = (w->next + 1) % (w->active ? w->active : 1);
     RET(0);
 }
+// The present interval (vsyncs per frame: 2 = 30 fps on the Switch's 60 Hz display) was stored but not applied: frames
+// went out as fast as the game made them. LARECOMP_PRESENT_INTERVAL (test): game = the game's own interval, <n> = n;
+// presents are then at least n vsync periods apart (the presenting thread sleeps). Default: not applied, as before.
+extern __thread uint64_t g_blocked_ns;  // kernel.c (the pacer counts this as idle)
+static void present_interval_wait(int game_interval) {
+    static int mode = -2;  // -1 the game's, 0 off, n fixed
+    if (mode == -2) {
+        const char *e = getenv("LARECOMP_PRESENT_INTERVAL");
+        mode = !e ? 0 : !strcmp(e, "game") ? -1 : atoi(e);
+        if (mode) LOG("[nvn] LARECOMP_PRESENT_INTERVAL=%s: presents paced to the %s interval\n", e, mode < 0 ? "game's" : "given");
+    }
+    int n = mode < 0 ? game_interval : mode;
+    if (n < 2) return;
+    static uint64_t next;
+    uint64_t period = (uint64_t)n * 16666667ull, now = plat_now_ns();
+    if (next > now) {
+        plat_sleep_until_ns(next);
+        uint64_t t = plat_now_ns();
+        g_blocked_ns += t - now;
+        now = t;
+    }
+    next = next && now < next + period ? next + period : now + period;  // (fell behind by a frame: start over)
+}
+
 NVN(nvnQueuePresentTexture) {
     NvnWindow *w = HOST(NvnWindow, A(1));
     int i = (int)A(2);
+    present_interval_wait(w->interval);
     if (i >= 0 && i < w->num) backend_present(HOST(NvnTexture, w->textures[i]));
 }
 
