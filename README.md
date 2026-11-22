@@ -295,3 +295,7 @@ included in this repository. You must provide your own legally obtained copy of 
 The code is open source under the [MIT License](LICENSE), as LAS Recomp's is. Third-party components keep their own
 licenses (see LAS Recomp's README for the full list, including the Link's Awakening randomizer still in
 `third_party/`). The license covers this project's code only; it grants nothing for Nintendo's game.
+
+The Windows release ships some components unmodified under their own licenses (FFmpeg, SDL, shaderc, the GCC runtime,
+and the code generator's Python, Unicorn and Capstone). Their license texts and source links are in its `licenses`
+folder ([third_party/notices/README.txt](third_party/notices/README.txt) here).
