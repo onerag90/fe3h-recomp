@@ -6,7 +6,10 @@ https://git.onerag90.de/recomps/fe3h-recomp
 
 The release also ships the components below, unmodified, under their own licences. This folder holds their licence
 texts; a few are elsewhere in the release, as noted. Where a licence asks for the source, it is at the link given.
-If a link stops working, ask on the issue page and we will provide that source.
+If a link stops working, ask on the issue page and we will provide that source. The scripts that fetch and build
+them (pinned versions, checksums) are in our repository: tools/build_deps_windows.sh, tools/lasgen.spec and the
+Makefile's gen-helper target. The DLLs from MSYS2 trace back to https://packages.msys2.org, which links each
+package's source.
 
 Next to fe3hrecomp.exe
 - FFmpeg 9.0.2 (avcodec, avformat, avutil, swscale DLLs): LGPL 2.1 or later - ../FFmpeg-LGPL-2.1.txt.
@@ -18,7 +21,7 @@ Next to fe3hrecomp.exe
   in glslang's - shaderc-LICENSE.txt, glslang-LICENSE.txt, SPIRV-Tools-LICENSE.txt.
   Source: https://github.com/google/shaderc, https://github.com/KhronosGroup/glslang,
   https://github.com/KhronosGroup/SPIRV-Tools
-- GCC runtime (libstdc++-6.dll, libgcc_s_seh-1.dll): GPL 3 with the GCC Runtime Library Exception 3.1 -
+- GCC runtime 16.2.0 (libstdc++-6.dll, libgcc_s_seh-1.dll): GPL 3 with the GCC Runtime Library Exception 3.1 -
   GCC-COPYING3.txt, GCC-COPYING.RUNTIME.txt. Source: https://gcc.gnu.org (binaries from MSYS2's gcc package:
   https://github.com/msys2/MINGW-packages).
 - winpthreads (libwinpthread-1.dll), part of mingw-w64: winpthreads-COPYING.txt.
@@ -27,7 +30,9 @@ Next to fe3hrecomp.exe
 - Code built into fe3hrecomp.exe (Ryujinx, FSR 1, SMAA, Dear ImGui, Vulkan Memory Allocator): ../THIRD-PARTY-NOTICES.txt.
 
 The game code generator (lasgen folder)
-Our generator (tools/*.py in our repository, MIT) packaged with PyInstaller, with what it needs:
+A separate program that FE3H Recomp runs to build the game code from the player's own files: our generator (tools/*.py
+in our repository, MIT) packaged with PyInstaller, with what it needs. The GPL of some of its parts (PyInstaller's
+bootloader, Unicorn) applies to this program; its source is our repository plus those projects' published sources:
 - PyInstaller 6.22.3 (its bootloader): GPL 2 with the bootloader exception - PyInstaller-COPYING.txt.
   Source: https://github.com/pyinstaller/pyinstaller/tree/v6.22.3
 - Python 3.12.9 (python312.dll, its standard library): PSF licence - Python-LICENSE.txt. Inside it: libffi 3.4.4
