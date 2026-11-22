@@ -893,7 +893,6 @@ static void quick_exit_handler(void) {
 
 void ui_window_init(void) {
     if (window) return;
-    atexit(quick_exit_handler);
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     settings_load();
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) FATAL("SDL_Init: %s\n", SDL_GetError());
@@ -920,6 +919,8 @@ void ui_window_init(void) {
     create_swapchain();
     vk_exec_init();
     vk_shaders_init();
+    // atexit runs in reverse order. Wait and save the cache while the Vulkan layers are still alive.
+    atexit(quick_exit_handler);
 }
 
 SDL_Window *ui_window(void) { return window; }
