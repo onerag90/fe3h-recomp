@@ -21,6 +21,9 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *opts, char *why, s
 bool gamebuild_cfg_stopped(void);
 // The generator and the compiler are there (shipped builds; a source checkout with tools/venv and clang).
 bool gamebuild_available(void);
+// When it isn't (a release copy): the first of its files not found, relative to the program's folder ("" if none),
+// and whether the zip was extracted without its folders (lasgen / zig next to the program). false: nothing to report.
+bool gamebuild_missing(char *what, size_t what_size, bool *flattened);
 
 #ifdef __cplusplus
 }

@@ -184,6 +184,26 @@ bool gamebuild_available(void) {  // (asked by the menus every frame: looked up 
     return have;
 }
 
+bool gamebuild_missing(char *what, size_t what_size, bool *flattened) {
+    static const char *const need[] = {"lasgen" SEP "lasgen" PLAT_EXE_SUFFIX, "zig" SEP "zig" PLAT_EXE_SUFFIX,
+                                       "gamelib-src" SEP "cpu.h", "gamelib-src" SEP "gamelib_entry.c",
+                                       "gamelib-src" SEP "hle_symbols.txt",
+#ifdef _WIN32
+                                       "fe3hrecomp.dll.a",
+#endif
+    };
+    char p[1100];
+    *flattened = rt_resource("lasgen" PLAT_EXE_SUFFIX, NULL, p, sizeof p) ||
+                 rt_resource("zig" PLAT_EXE_SUFFIX, NULL, p, sizeof p);
+    what[0] = 0;
+    for (size_t i = 0; i < sizeof need / sizeof *need; i++)
+        if (!rt_resource(need[i], NULL, p, sizeof p)) {
+            snprintf(what, what_size, "%s", need[i]);
+            break;
+        }
+    return what[0] || *flattened;
+}
+
 // zig cc on Linux: an explicit target, so it uses its own glibc headers and stubs instead of looking for the system's
 // (SteamOS and other systems without development packages have none: "failed to find libc installation"; upstream
 // LAS Recomp 7d6c9d6, their #181). Windows / macOS unchanged.

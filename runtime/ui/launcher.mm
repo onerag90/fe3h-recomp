@@ -343,13 +343,15 @@ static void set_job(const std::string &s, bool failed = false, const std::string
     pthread_mutex_unlock(&g_lock);
 }
 
-// Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-7>, screenshots)
-enum { FAIL_NOT_FOUND = 1, FAIL_UNUSABLE, FAIL_COPY, FAIL_VERSION, FAIL_MISSING, FAIL_BUILD, FAIL_UPDATE_ONLY, FAIL_CFG };
+// Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-10>, screenshots)
+enum { FAIL_NOT_FOUND = 1, FAIL_UNUSABLE, FAIL_COPY, FAIL_VERSION, FAIL_MISSING, FAIL_BUILD, FAIL_UPDATE_ONLY, FAIL_CFG,
+       FAIL_TOOLS, FAIL_FLAT };
 static void set_failure(int k) {
     static const char *const head[] = {"", "No game files found in that folder", "Those files can't be used",
                                        "Setup didn't finish", "Not the right game", "Game files incomplete",
                                        "The game code didn't build", "Only the update's files",
-                                       "The game code didn't build"};
+                                       "The game code didn't build", "Files of FE3H Recomp are missing",
+                                       "The download was extracted without its folders"};
     static const char *const hint[] = {
         "",
         "Choose the folder that holds the game files.",
@@ -362,8 +364,12 @@ static void set_failure(int k) {
         "folder holding both) and choose that folder.",
         "The tool that builds the game code was stopped by Windows security settings (Control Flow Guard). If you "
         "changed Control flow guard in Exploit protection, set it back to the default and try again. If it keeps "
-        "happening, report it on the project's issue page."};
-    if (k >= 1 && k <= 8) set_job(head[k], true, hint[k]);
+        "happening, report it on the project's issue page.",
+        "Part of FE3H Recomp itself is missing (fe3hrecomp.log names the file). Extract the whole download again into "
+        "a new, empty folder and run it from there. If your antivirus removed a file, restore it first.",
+        "FE3H Recomp's files ended up in one folder. Extract the whole download again into a new, empty folder, "
+        "keeping its folders (7-Zip: \"Full pathnames\"; WinRAR: not \"Do not extract paths\"), and run it from there."};
+    if (k >= 1 && k <= 10) set_job(head[k], true, hint[k]);
 }
 
 static bool is_dir(const std::string &p) {
@@ -459,7 +465,15 @@ static bool build_game_code(void) {
     bool ok = gamebuild_run(g_root.c_str(), &o, why, sizeof why);
     if (!ok) {
         fprintf(stderr, "[launcher] game code: %s\n", why);
-        set_failure(gamebuild_cfg_stopped() ? FAIL_CFG : FAIL_BUILD);
+        char what[128];
+        bool flat = false;
+        if (!gamebuild_available() && gamebuild_missing(what, sizeof what, &flat)) {  // (a damaged copy of the program)
+            if (what[0]) fprintf(stderr, "[launcher] game code: not found: %s (next to the program)\n", what);
+            if (flat) fprintf(stderr, "[launcher] game code: lasgen / zig are next to the program, not in their folders\n");
+            set_failure(flat ? FAIL_FLAT : FAIL_TOOLS);
+        } else {
+            set_failure(gamebuild_cfg_stopped() ? FAIL_CFG : FAIL_BUILD);
+        }
     }
     return ok;
 }
