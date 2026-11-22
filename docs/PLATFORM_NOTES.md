@@ -219,6 +219,37 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   `.gamelib-id`). Then SDE, then a pre-release for Barthomero (i5-2400). Waiting on their reply.
 - #9 (DLSS edge shimmer): theirs to investigate; traced to the game's low-resolution stencil. Nothing for us yet.
 
+## Session 08, day 2 (2026-11-22)
+- **0065 start screen (#13), validated (RX 9070, release folder):** when the builder is missing, gamebuild_missing()
+  names the first missing file in the log and the start screen says "Files of FE3H Recomp are missing", or "The
+  download was extracted without its folders" when lasgen.exe / zig.exe sit next to the exe (#13's cause: an
+  extraction without paths). Other build failures unchanged.
+- **Licences (#14 merged; 0066, 0067):** `licenses/` folder in the release (third_party/notices: Unicorn 2.1.4 GPL 2,
+  Python 3.12.9 + libffi + bzip2, PyInstaller, shaderc / glslang / SPIRV-Tools, SDL 3, GCC 16.2.0 runtime,
+  winpthreads, Capstone moved in) with README.txt naming each one's licence and source; VMA in
+  THIRD-PARTY-NOTICES.txt. **Decision:** follow upstream LAS Recomp - link the exact published sources, no source
+  archives attached to releases, unless that becomes a problem. lasgen is described as a separate program (its GPL
+  parts don't reach fe3hrecomp.exe). libiconv: used by SDL 3 on Windows, LGPL 2.1+.
+- **PR #11 (non-AVX2, single package):** reviewed (own pass + independent review). Asked for: CPU check before
+  pre-main code (constructor(101), C++ initializers built for v2), the unsupported-CPU box always shown, why the
+  custom FMA beats zig's, an SDE run without AVX (-nhm / -wsm), gamebuild.h comment. Verified: v3 id byte-identical,
+  CPUID checks correct, all game-code names converted. Then: our test (upgrade over 0.2.7 without rebuild,
+  LARECOMP_FORCE_X86_64_V2=1, back to v3), pre-release for Barthomero (#2).
+- **Frame rate (#13 asked for 30):** FE3H sets present interval 2 early in boot (30 fps on the Switch); we never
+  applied it, so it has always run at 60. It times itself by elapsed time: same recorded durations at 30 and 60.
+  **0070, validated (RX 9070):** Settings > Video > Frame rate, 60 (default, decided: stays) or 30 (as on the
+  Switch: the game's interval applied, objects.c present_interval_wait), `frame_rate` in the ini, live;
+  `LARECOMP_PRESENT_INTERVAL=game|<n>|0` overrides it. In the CHANGELOG's Unreleased section.
+  - Ruled out: `LARECOMP_PACE=30` (0068, dropped) - FE3H ignores the timing-counter 30 fps fallback inherited from
+    LAS; that fallback (`vk_pace_frame`) does nothing here but still logs "the game's 30 fps mode": remove later.
+  - Ruled out: `LARECOMP_VSYNC_HZ` (0071, dropped) - FE3H never requests the vsync event (vi.c's timer never starts),
+    so it isn't the 60 fps limit. hle/framepace.c's hooks are Link's Awakening addresses, inert here.
+  - **Parked: above 60 fps.** The limit is the game's own frame timer (target ~16.67 ms). Next step when picked up:
+    find it in the generated code (a loop on GetSystemTick + Sleep / YieldThread; analysis local only), then a test
+    switch for its target and the same speed checks; watch for other 60 fps assumptions.
+- Open on the repo: #13 (30 fps answer pending a release), #9 (MilqueAndToast investigating), PR #11 (waiting on
+  changes), #2 (waiting on #11).
+
 ## Current state (2026-11-21, session 07)
 **Released 0.2.6 and 0.2.7 (2026-11-21)**; 0.2.7 only adds the Sharp menus and text setting (0062). Development slows down for a few weeks (noted in the changelog and release notes).
 - **PRs:** #6 zig_slim.sh quoting (Jack), #7 output resolution in Video settings (MilqueAndToast), #8 output-resolution
