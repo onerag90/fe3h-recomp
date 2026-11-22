@@ -1,0 +1,2 @@
+/third_party/capstone/LICENSE.txt -text whitespace=cr-at-eol
+/third_party/capstone/LICENSE_LLVM.TXT text eol=lf
