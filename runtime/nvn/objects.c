@@ -4,6 +4,7 @@
 
 #include "../kernel.h"
 #include "../platform.h"
+#include "../settings.h"
 #include "nvn.h"
 
 void renderer_sync(void);
@@ -721,16 +722,24 @@ NVN(nvnQueueAcquireTexture) {
     w->next = (w->next + 1) % (w->active ? w->active : 1);
     RET(0);
 }
-// The present interval (vsyncs per frame: 2 = 30 fps on the Switch's 60 Hz display) was stored but not applied: frames
-// went out as fast as the game made them. LARECOMP_PRESENT_INTERVAL (test): game = the game's own interval, <n> = n;
-// presents are then at least n vsync periods apart (the presenting thread sleeps). Default: not applied, as before.
+// The present interval: vsyncs per frame (FE3H sets 2 early on: 30 fps on the Switch's 60 Hz display). Not applied by
+// default, so the game runs at 60 (it times itself by elapsed time: same speed at 30 and 60, tested 2026-11-22). Frame
+// rate 30 (Settings > Video, g_settings.frame_rate) applies the game's interval: presents at least that many vsync
+// periods apart (the presenting thread sleeps). LARECOMP_PRESENT_INTERVAL overrides it for a session: game = the
+// game's interval, <n> = n, 0 = not applied.
 extern __thread uint64_t g_blocked_ns;  // kernel.c (the pacer counts this as idle)
 static void present_interval_wait(int game_interval) {
-    static int mode = -2;  // -1 the game's, 0 off, n fixed
-    if (mode == -2) {
+    static int forced = -3;  // -2 not set, -1 the game's, 0 off, n fixed
+    if (forced == -3) {
         const char *e = getenv("LARECOMP_PRESENT_INTERVAL");
-        mode = !e ? 0 : !strcmp(e, "game") ? -1 : atoi(e);
-        if (mode) LOG("[nvn] LARECOMP_PRESENT_INTERVAL=%s: presents paced to the %s interval\n", e, mode < 0 ? "game's" : "given");
+        forced = !e ? -2 : !strcmp(e, "game") ? -1 : atoi(e);
+        if (forced != -2) LOG("[nvn] LARECOMP_PRESENT_INTERVAL=%s: overrides the Frame rate setting\n", e);
+    }
+    int mode = forced != -2 ? forced : g_settings.frame_rate == 30 ? -1 : 0;
+    static int logged = -3;
+    if (mode != logged) {
+        logged = mode;
+        LOG("[nvn] frame rate: %s\n", mode < 0 ? "the game's present interval (30 fps)" : mode ? "fixed present interval" : "60 fps");
     }
     int n = mode < 0 ? game_interval : mode;
     if (n < 2) return;

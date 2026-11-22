@@ -57,6 +57,7 @@ typedef struct {
     bool reverb;         // room reverb effect
     bool movie_audio;
     bool show_fps;
+    int frame_rate;      // 60 (default: the game's present interval not applied) or 30 (applied, as on the Switch): nvn/objects.c
     bool bg_dim;         // dim the game behind the in-game settings menu (menu.mm); default on
     bool dpad_move;      // the d-pad (and arrow keys) move Link like the stick
     bool rumble;         // controller vibration from the game (runtime/hle/input.c)

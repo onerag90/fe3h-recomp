@@ -2,6 +2,13 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Settings
+- **Frame rate: 30 or 60** (Settings > Video). The game runs at 30 fps on the Switch; FE3H Recomp has always run it at
+  60, and that stays the default. 30 can be steadier on slower PCs. The game plays at the same speed either way. It
+  applies right away.
+
 ## 0.2.7 (2026-11-21)
 
 ### Upscalers
