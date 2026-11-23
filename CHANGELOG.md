@@ -2,12 +2,25 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.2.8 (2026-11-23)
 
 ### Settings
 - **Frame rate: 30 or 60** (Settings > Video). The game runs at 30 fps on the Switch; FE3H Recomp has always run it at
   60, and that stays the default. 30 can be steadier on slower PCs. The game plays at the same speed either way. It
   applies right away.
+
+### Fixes
+- **"The game code didn't build"** when part of FE3H Recomp itself is missing: the start screen no longer asks for
+  2 GB of free space. It says which files are missing (the log names them), or that the download was extracted
+  without its folders, which is the usual cause. (Reported in issue #13.)
+
+### Download
+- **Licences:** the download now has a `licenses` folder with the licence of every component it includes (and where
+  to find their source), and Vulkan Memory Allocator is credited in `THIRD-PARTY-NOTICES.txt`. (Capstone's notice by
+  MilqueAndToast.)
+- Smaller fixes with no visible change, by MilqueAndToast: the Windows FFmpeg build no longer asks for an Opus decoder
+  it can't include, the bundled compiler's runtime no longer contains paths from the build PC, Vulkan validation
+  errors on some textures are gone, and the Linux launcher closes cleanly with Vulkan validation on.
 
 ## 0.2.7 (2026-11-21)
 
