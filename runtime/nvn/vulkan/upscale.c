@@ -1267,7 +1267,9 @@ const char *ups_status(int u) {
 int ups_effective_upscaler(void) {
     int u = g_settings.upscaler;
 #ifdef _WIN32
-    if (fx.ok && u == fx.last_requested) return fx.last_result;
+    // Keep the spatial fallback active while an add-on retry is waiting for its next scene cut.
+    if (u == fx.last_requested && (fx.ok || fx.last_result == UPSCALE_FSR1))
+        return fx.last_result;
 #endif
     if (!temporal(u)) return u;
     return ups_temporal_selected() ? u : UPSCALE_FSR1;
