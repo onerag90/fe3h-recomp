@@ -1274,8 +1274,11 @@ static void upscaler_overlay_draw(ImGuiIO &io, float scale, double tw, double th
     row("Target", b);
     snprintf(b, sizeof b, "%.0f x %.0f", 1920.0 * sx, 1080.0 * sy);
     row("Render", b);
-    row("Upscaler", eff != u ? "AMD FSR 1 (fallback)" : up_name(u));
-    if (eff != u) row("Chosen", up_name(u));  // (not available: the reason is below)
+    if (eff != u) {
+        snprintf(b, sizeof b, "%s (fallback)", up_name(eff));
+        row("Upscaler", b);
+        row("Chosen", up_name(u));  // (not available: the reason is below)
+    } else row("Upscaler", up_name(u));
     if (UPSCALE_TEMPORAL(u)) row("Quality", qual[q]);  // (it still sets the render size under the fallback)
     if (ran && *ran) row("Running", ran);
     if (why && *why) ImGui::TextWrapped("%s", why);
