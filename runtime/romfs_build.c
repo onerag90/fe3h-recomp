@@ -86,6 +86,19 @@ static void free_tree(Dir *d) {
     free(d->dirs), free(d->files), free(d->name), free(d->path), free(d);
 }
 
+// A file split into parts: how homebrew dumpers (NXDumpTool and others) store a file over 4 GB on a FAT32 microSD
+// card - a folder with the file's name, holding only the parts 00, 01, ... in order. Seen 2026-11 (#26):
+// romfs/DATA1.bin (6.9 GB) dumped that way; the copy had one file too many and the game hung reading it.
+static bool split_file(const Dir *d) {
+    if (!d || d->ndirs || d->nfiles < 2 || !strchr(d->name, '.')) return false;  // (the game's folders have no dot)
+    for (int i = 0; i < d->nfiles; i++) {  // (sorted by name)
+        char want[8];
+        snprintf(want, sizeof want, "%02d", i);
+        if (strcmp(d->files[i]->name, want)) return false;
+    }
+    return true;
+}
+
 // flat lists, in table order
 typedef struct { Dir **dirs; File **files; int nd, nf, cd, cf; } Lists;
 static void flatten(Dir *d, Lists *l) {
@@ -136,11 +149,17 @@ bool romfs_check_clean(const char *dir, char *why, size_t why_size) {
     Lists l = {0};
     flatten(t, &l);
     bool clean = true;
-    if (l.nf != ROMFS_CLEAN_FILES) {
+    size_t dl = strlen(dir);
+    for (int i = 0; clean && i < l.nd; i++)
+        if (split_file(l.dirs[i])) {
+            snprintf(why, why_size, "romfs/%s is split into parts (a dump to a FAT32 microSD card): set up the game "
+                     "files again", strlen(l.dirs[i]->path) > dl ? l.dirs[i]->path + dl + 1 : l.dirs[i]->name);
+            clean = false;
+        }
+    if (clean && l.nf != ROMFS_CLEAN_FILES) {
         snprintf(why, why_size, "%d files in romfs, a clean 1.2.0 copy has %d", l.nf, ROMFS_CLEAN_FILES);
         clean = false;
     }
-    size_t dl = strlen(dir);
     for (size_t k = 0; clean && k < sizeof known / sizeof *known; k++) {
         const File *f = NULL;
         for (int i = 0; i < l.nf && !f; i++)
@@ -377,6 +396,35 @@ linked:
     return true;
 }
 
+// A split file (split_file) written out as the one file it was: its parts one after another
+static bool join_parts(const Dir *d, const char *dst, uint64_t *done, uint64_t total,
+                       void (*progress)(uint64_t, uint64_t)) {
+    remove(dst);
+    FILE *out = fopen(dst, "wb");
+    bool ok = out != NULL;
+    uint64_t want = 0, wrote = 0;
+    static uint8_t buf[1 << 20];
+    for (int i = 0; ok && i < d->nfiles; i++) {
+        FILE *in = fopen(d->files[i]->path, "rb");
+        if (!in) { ok = false; break; }
+        want += d->files[i]->size;
+        size_t n;
+        while (ok && (n = fread(buf, 1, sizeof buf, in)) > 0) {
+            if (fwrite(buf, 1, n, out) != n) ok = false;
+            wrote += n;
+            *done += n;
+            if (progress) progress(*done, total);
+        }
+        fclose(in);
+    }
+    if (out && fclose(out) != 0) ok = false;
+    if (wrote != want) ok = false;
+    fprintf(stderr, "[romfs] %s a split file: %s (%d parts, %llu bytes)\n", ok ? "joined" : "couldn't join", dst,
+            d->nfiles, (unsigned long long)wrote);
+    if (!ok) remove(dst);
+    return ok;
+}
+
 static bool copy_dir(Dir *d, const char *dst, uint64_t *done, uint64_t total, void (*progress)(uint64_t, uint64_t)) {
     mkdir(dst, 0755);
     for (int i = 0; i < d->nfiles; i++) {
@@ -391,7 +439,8 @@ static bool copy_dir(Dir *d, const char *dst, uint64_t *done, uint64_t total, vo
         size_t n = strlen(dst) + strlen(d->dirs[i]->name) + 2;
         char *p = malloc(n);
         snprintf(p, n, "%s/%s", dst, d->dirs[i]->name);
-        bool ok = copy_dir(d->dirs[i], p, done, total, progress);
+        bool ok = split_file(d->dirs[i]) ? join_parts(d->dirs[i], p, done, total, progress)
+                                         : copy_dir(d->dirs[i], p, done, total, progress);
         free(p);
         if (!ok) return false;
     }

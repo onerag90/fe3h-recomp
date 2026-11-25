@@ -36,6 +36,10 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   where names can now be typed in Cyrillic, e.g. with a Russian translation mod. They come from a font on your PC
   (Segoe UI on Windows, DejaVu Sans or Noto Sans on Linux). The controller's on-screen keyboard is still Latin letters
   only. (Reported in issue #25.)
+- **Game files dumped to a FAT32 microSD card** (for example with NXDumpTool): the game's biggest file (6.9 GB) is
+  stored there in two parts, which made the game hang right after Play. Setting up the game files now joins the parts
+  by itself. If your game files were set up from such a dump before, the start screen now says so: set them up again
+  from your dump. (Reported in issue #26.)
 
 ## 0.2.8 (2026-11-23)
 
