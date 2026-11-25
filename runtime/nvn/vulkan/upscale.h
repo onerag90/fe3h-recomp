@@ -6,9 +6,8 @@
 //     patching the camera matrix itself moved nothing: the game's vertex shaders take their own), so the 3D scene and
 //     its 3D overlays jitter, the 2D UI, fullscreen passes and shadow maps do not. (Not by moving the viewport: its
 //     clip edges moved with it and left the image's last row / column empty. LARECOMP_JITTER_VIEWPORT=1 does that.)
-//   - the cut: the first draw into the presented image that doesn't use the camera, after one that did (the 2D UI):
-//     there the image is snapshotted, the scene depth copied and camera motion vectors made (depth + the previous
-//     frame's matrix)
+//   - the cut: after tonemap, snapshot the scene and make depth and camera motion vectors. After a successful
+//     subnative temporal frame, keep depth/stencil-tested scene draws before the cut.
 //   - at the present: the upscaler runs on the snapshot (the scene alone, render size -> window size); pixels the UI
 //     changed since the snapshot form a mask, and there the final image (scaled up bilinearly) is laid over the result.
 //     (Feeding it the whole image, UI included, shook the UI by the jitter it never had.)
@@ -23,9 +22,14 @@
 // A vertex-stage uniform buffer bound for a draw (guest memory, read only)
 typedef struct { const float *p; uint64_t size; } UpsUbo;
 
+typedef struct {
+    bool depth_test, stencil_test;
+    uint8_t stencil_compare;  // front-face comparison mask
+} UpsDrawState;
+
 // exec.c draw(), before the pass begins: what the draw writes and the vertex stage's uniform buffers. true: jitter
 // this draw by ups_jitter_px (render pixels, +y down; exec.c turns it into the clip-space offset)
-bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *ubos, int n);
+bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *ubos, int n, UpsDrawState state);
 void ups_jitter_px(float *x, float *y);
 // Output-resolution attachments for post-cut temporal game UI / late overlays (opt in with LARECOMP_OUTPUT_UI=1).
 // prepare(false) validates clears/pass changes; prepare(true) may start the path before a draw.
@@ -62,6 +66,7 @@ int ups_effective_upscaler(void);
 // upscaler overlay (--upscaler-overlay): what the last present did, e.g. "DLSS (DLAA) 3840x2160 -> 3840x2160"; "" when no
 // temporal upscaler is chosen
 const char *ups_overlay_line(void);
+void ups_scene_boundary_reset(void);  // discard the prior scene when temporal presentation is skipped or the guest restarts
 // device.c: extensions DLSS needs (NVIDIA only; none elsewhere). Returns the count written to out (max).
 int ups_instance_extensions(const char **out, int max);
 int ups_device_extensions(VkPhysicalDevice pd, const char **out, int max);

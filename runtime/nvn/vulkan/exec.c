@@ -3379,6 +3379,7 @@ static int g_cs_n;  // (compute program table below)
 // address (the old Prog / Pipe objects are leaked, so pipeline keys holding their pointers can't collide), compute
 // programs, shared copies - and the heap import: its pages are replaced (re-imported on first use).
 void vk_exec_reset(void) {
+    ups_scene_boundary_reset();
     memset(prog_tab, 0, sizeof prog_tab);
     memset(pipe_tab, 0, sizeof pipe_tab);
     for (int i = 0; i < nwarm_pipes; i++) warm_insert(warm_pipes[i]);  // (by content: still valid)
@@ -4113,7 +4114,13 @@ static void draw_(CmdRec *r, bool indexed) {
         for (int i = 0; i < 18; i++)
             u[i] = (pr->vi->cbuf_mask & (1u << (i + 3))) && st.ubuf[0][i].addr
                        ? (UpsUbo){(const float *)(uintptr_t)st.ubuf[0][i].addr, st.ubuf[0][i].size} : (UpsUbo){NULL, 0};
-        if (ups_draw(st.rt.ncolor ? st.rt.color[0] : NULL, st.rt.ncolor, st.rt.depth, u, 18)) ups_jitter_px(&ups_jx, &ups_jy);
+        UpsDrawState state = {
+            .depth_test = st.ds[0] != 0,
+            .stencil_test = st.ds[3] != 0,
+            .stencil_compare = st.stencil_vmask[0] & 0xFF,
+        };
+        if (ups_draw(st.rt.ncolor ? st.rt.color[0] : NULL, st.rt.ncolor, st.rt.depth, u, 18, state))
+            ups_jitter_px(&ups_jx, &ups_jy);
     }
     ui_prepare(true);
     begin_pass();
@@ -5223,12 +5230,15 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, 
         }
         vk_frame_resume();
         if (t) return t;
-    } else if (ups_ui_requested()) {
+    } else {
+        ups_scene_boundary_reset();
         // Synchronizing promoted attachments records blits outside swapchain rendering.
-        bool active = ups_ui_active();
-        if (active) vk_frame_suspend();
-        ups_ui_unavailable();
-        if (active) vk_frame_resume();
+        if (ups_ui_requested()) {
+            bool active = ups_ui_active();
+            if (active) vk_frame_suspend();
+            ups_ui_unavailable();
+            if (active) vk_frame_resume();
+        }
     }
     // Three ways to the window: up (FSR 1 EASU, or the present's bilinear), the same size, or down (rendering above
     // the window: an area shrink here). Sharpening (RCAS, Video > Sharpening) after an FSR upscale or the shrink, and

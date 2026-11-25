@@ -67,10 +67,54 @@ static struct {
     char seq[512];                // (trace) this frame's draws into the presented image
     int nseq;
     bool seq_cut;
+    bool late_cut;                // (trace) the revised boundary governed the cut
+    unsigned kept, kept_jittered, eligible_after_cut;
     bool up_ok;                   // the upscaler ran at this frame's cut (to up_ow x up_oh)
     uint32_t up_ow, up_oh, out_w, out_h;  // (out_: the last present's window size)
     int used_idx;                 // (trace) the jitter index the first jittered draw took (-1: none yet)
 } g;
+
+static bool ui_extent_supported(const TexBackend *c) {
+    return c && g.out_w <= 3840 && g.out_h <= 2160 && c->width < g.out_w && c->height < g.out_h;
+}
+
+static void ups_capture(void);
+
+static bool ups_trace_enabled(void) {
+    static int enabled = -1;
+    if (enabled < 0) enabled = getenv("LARECOMP_UPS_TRACE") != NULL;
+    return enabled;
+}
+
+static bool late_cut_enabled(void) {
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *env = getenv("LARECOMP_UPS_LATE_CUT");
+        enabled = !env || strcmp(env, "0") != 0;
+        if (!enabled) LOG("[ups] late cut disabled by LARECOMP_UPS_LATE_CUT=0\n");
+    }
+    return enabled;
+}
+
+// The current evaluate occurs at the cut. Only a successfully presented
+// subnative scene can qualify the next frame to move its cut.
+static struct {
+    int requested_provider, quality;
+    bool ready;
+} scene_boundary;
+
+void ups_scene_boundary_reset(void) { scene_boundary.ready = false; }
+
+static bool scene_boundary_ready(const TexBackend *c) {
+    return late_cut_enabled() && c && scene_boundary.ready && scene_boundary.requested_provider == g_settings.upscaler &&
+           scene_boundary.quality == temporal_quality() &&
+           g.last_rw == c->width && g.last_rh == c->height && g.last_ow == g.out_w && g.last_oh == g.out_h;
+}
+
+static bool scene_draw_eligible(NvnTexture *depth, UpsDrawState state) {
+    // A zero front-face stencil comparison mask marks the boundary even with depth testing enabled.
+    return depth == g.depth && (state.stencil_test ? state.stencil_compare != 0 : state.depth_test);
+}
 
 // Does this block of 16 floats look like a perspective view-projection (a w row that carries depth), as
 // opposed to the 2D UI's orthographic transform?
@@ -94,9 +138,8 @@ static int find_vp(const float *p, uint64_t nfloats) {
 //     (inverted / infinite), near plane and field of view.
 //  2. Decides whether the draw is jittered: camera draws at the scene's size before the cut. true = exec.c shifts the
 //     draw by ups_jitter_px() in clip space (the way the sub-pixel jitter reaches the image; upscale.h).
-//  3. Detects the cut: the draw after the first draw into the presented image (the tonemap) calls ups_capture(), so
-//     everything drawn later (3D overlays, the UI) is drawn unjittered over the already upscaled scene.
-bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *ubos, int n) {
+//  3. Detects the cut after tonemap, before the first draw that should use the already upscaled scene.
+bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *ubos, int n, UpsDrawState state) {
     if (!ups_temporal_selected()) return false;
     // the camera: the G-buffer pass (3+ colour targets and a depth buffer), its first draw's cbuf 3. Battle maps have
     // the view-projection at its start; the monastery's exploration has a vec4 before it (byte 16).
@@ -126,25 +169,36 @@ bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *u
     for (int i = 0; i < n && !cam; i++)
         if (ubos[i].p) cam = find_vp(ubos[i].p, (ubos[i].size < 1024 ? ubos[i].size : 1024) / 4) >= 0;
     NvnTexture *t = color0 ? color0 : depth;
-    // jittered: camera draws at the scene's size before the cut (G-buffer, lighting's transparents), not shadow maps,
-    // offscreen views or anything drawn into the presented image after the tonemap
+    // Before tonemap, jitter camera draws at the scene's size (G-buffer, lighting's transparents).
     bool jit = cam && !g.armed && g.jitter_on && t && t->width == g.gw && t->height == g.gh;
     if (ncolor >= 3 && depth) { g.n_gb++; g.n_gb_cam += jit; }
-    if (!color0 || !renderer_texture_presented(color0)) return jit;
-    if (g.nseq < (int)sizeof g.seq - 2) {  // (trace) draws into the presented image: 3 camera, 2 not
+    if (!color0) return jit;
+    bool scene = g.armed && color0 == g.scene;
+    bool delay_cut = scene && !g.cut && scene_boundary_ready(color0->backend);
+    bool trace = ups_trace_enabled();
+    if (trace && scene && g.cut && g.late_cut && scene_draw_eligible(depth, state)) {
+        if (g.eligible_after_cut++ == 0)
+            LOG("[ups] warning: frame %llu eligible scene draw after the late cut: depth_test %d stencil_test %d stencil_compare %#x camera_match %d\n",
+                (unsigned long long)renderer_present_count() + 1, state.depth_test, state.stencil_test,
+                (unsigned)state.stencil_compare, cam);
+    }
+    if (!delay_cut && !renderer_texture_presented(color0)) return jit;
+    if (trace && g.nseq < (int)sizeof g.seq - 2) {  // (trace) draws into the presented image: 3 camera, 2 not
         if (g.cut && !g.seq_cut) { g.seq[g.nseq++] = '|'; g.seq_cut = true; }
         g.seq[g.nseq++] = cam ? '3' : '2';
     }
-    // The cut: right after the first draw into the presented image (the tonemap of the lit scene). Everything after
-    // it - the 3D overlays (unit portraits, circles, tiles: drawn in a different order each frame, mixed with 2D
-    // draws) and the UI - is drawn unjittered over the upscaled scene. (Cutting at the first 2D draw instead put some
-    // overlays through the upscaler on some frames and not on others: they flickered between soft and sharp.)
+    // The first draw into the presented image is the tonemap of the lit scene.
     if (!g.armed) {
         if (g.gdepth && color0->width == g.gw && color0->height == g.gh) { g.armed = true; g.scene = color0; g.depth = g.gdepth; }
         return jit;
     }
-    if (!g.cut && color0 == g.scene) {
-        void ups_capture(void);
+    if (scene && !g.cut) {
+        if (trace) g.late_cut = delay_cut;
+        if (delay_cut && scene_draw_eligible(depth, state)) {
+            bool jitter = cam && g.jitter_on;
+            if (trace) { g.kept++; g.kept_jittered += jitter; }
+            return jitter;
+        }
         ups_capture();
     }
     return false;
@@ -417,7 +471,7 @@ void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain
     if (ncolor != 1 || !plain_views) { ui_fallback(ncolor != 1 ? "multiple color attachments" : "attachment view"); return; }
     TexBackend *c = vk_tex(color, true);
     uint32_t w = g.out_w, h = g.out_h;
-    if (!w || !h || w > 3840 || h > 2160 || c->width >= w || c->height >= h) return;
+    if (!ui_extent_supported(c)) return;
     if (ui.active && color != ui.color) { ui_fallback("second presented target"); return; }
     if (!ui.active) {
         if (!ui_blittable(c) || c->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { ui_fallback("unsupported color image"); return; }
@@ -586,7 +640,7 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c);  // (below the ba
 
 // The cut (ups_draw): the scene image snapshotted (for the UI mask), its depth copied to R32F and camera motion
 // vectors made, before the first UI draw records.
-void ups_capture(void) {
+static void ups_capture(void) {
     g.cut = true;
     TexBackend *c = g.scene ? vk_tex(g.scene, true) : NULL, *d = g.depth ? vk_tex(g.depth, true) : NULL;
     if (!c || !c->image || !d || !d->image || !(d->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || d->width != c->width || d->height != c->height) {
@@ -1448,9 +1502,17 @@ static void frame_end(bool upscaled, uint32_t ow, uint32_t oh) {
     g.vp_ok = g.armed = g.cut = false;
     g.n_gb = g.n_gb_cam = 0;
     g.used_idx = -1;
-    if (g.nseq && getenv("LARECOMP_UPS_TRACE")) { g.seq[g.nseq] = 0; LOG("[ups] draws %s\n", g.seq); }
+    if (g.nseq && ups_trace_enabled()) {
+        unsigned long long frame = (unsigned long long)renderer_present_count() + 1;
+        g.seq[g.nseq] = 0;
+        LOG("[ups] draws %s\n", g.seq);
+        LOG("[ups] late cut frame %llu active %d kept %u jittered %u eligible_after %u\n",
+            frame, g.late_cut, g.kept, g.kept_jittered, g.eligible_after_cut);
+    }
     g.nseq = 0;
     g.seq_cut = false;
+    g.late_cut = false;
+    g.kept = g.kept_jittered = g.eligible_after_cut = 0;
     g.up_ok = false;
     g.gw = g.gh = 0;
     g.gdepth = NULL;
@@ -1537,11 +1599,10 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
     TexBackend *out = ups_image(IMG_OUT, ow, oh, VK_FORMAT_R8G8B8A8_UNORM);
     bool reset = !g.last_upscaled || !g.prev_ok || g.rw != g.last_rw || g.rh != g.last_rh || ow != g.last_ow || oh != g.last_oh;
     if (u == UPSCALE_XESS) reset |= g.last_upscaler != u;
-    static int trace = -1;  // LARECOMP_UPS_TRACE=1: each upscaled frame's inputs
-    if (trace < 0) trace = getenv("LARECOMP_UPS_TRACE") != NULL;
-    if (trace)
+    if (ups_trace_enabled())
         LOG("[ups] reset %d (last %d prev %d) jitter %.3f %.3f (idx %u) gbuffer draws %d jittered %d drawn with idx %d\n", reset,
             g.last_upscaled, g.prev_ok, g.jx, g.jy, g.jidx, g.n_gb, g.n_gb_cam, g.used_idx);
+    int quality = temporal_quality();
     uint64_t now = SDL_GetTicksNS();
     float dt = g.t_prev ? (float)((now - g.t_prev) / 1e6) : 16.7f;
     g.t_prev = now;
@@ -1560,6 +1621,8 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
     }
     vk_full_barrier(cb);
     if (!ok) return false;
+    scene_boundary.requested_provider = u;
+    scene_boundary.quality = quality;
     VkImageBlit bl = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .srcOffsets = {{0, 0, 0}, {(int32_t)ow, (int32_t)oh, 1}},
                       .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                       .dstOffsets = {{0, 0, 0}, {(int32_t)c->width, (int32_t)c->height, 1}}};
@@ -1595,6 +1658,8 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
 VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh) {
     VkImageView res = VK_NULL_HANDLE;
 #ifdef _WIN32
+    // Re-presenting a paused UI cannot qualify a new scene, with or without UI promotion.
+    ups_scene_boundary_reset();
     // F1 / a paused game may re-present without executing any guest draws. Keep the last output attachment;
     // using the guest copy would throw away its raster detail. Any new draw/clear/copy invalidates this reuse.
     if (ui.retained && !ui.dirty && ups_ui_enabled() && b && b->image == ui.retained_base &&
@@ -1673,13 +1738,16 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
     }
     g.out_w = ow;  // (the next cut upscales to this)
     g.out_h = oh;
+    scene_boundary.ready = ok && b->width < ow && b->height < oh &&
+                           scene_boundary.requested_provider == g_settings.upscaler &&
+                           scene_boundary.quality == temporal_quality();
     ui.retained = output_ui;
     ui.retained_base = b ? b->image : VK_NULL_HANDLE;
     ui.retained_upscaler = g_settings.upscaler;
     ui.retained_quality = temporal_quality();
     memcpy(ui.retained_line, g_dbg, sizeof g_dbg);
     ui.dirty = false;
-    if (!ok && getenv("LARECOMP_UPS_TRACE"))
+    if (!ok && ups_trace_enabled())
         LOG("[ups] not upscaled: armed %d cut %d vp %d b %ux%u\n", g.armed, g.cut, g.vp_ok, b ? b->width : 0, b ? b->height : 0);
     frame_end(ok, ow, oh);
 #else
