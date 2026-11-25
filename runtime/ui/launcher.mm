@@ -1422,13 +1422,34 @@ extern "C" void launcher_run(const char *root) {
     const char *fonts[] = {getenv("LARECOMP_LAUNCHER_FONT") ? getenv("LARECOMP_LAUNCHER_FONT") : "",  // (test)
                            own.c_str(), "fonts/nintendo_udsgr_std_003.ttf", "/System/Library/Fonts/Avenir Next.ttc",
                            "/System/Library/Fonts/Helvetica.ttc", "C:/Windows/Fonts/segoeui.ttf"};
-    static const ImWchar ranges[] = {0x20, 0xFF, 0x2039, 0x203A, 0x2192, 0x2192, 0x2713, 0x2713, 0x25B8, 0x25B8, 0};  // + ‹ › → ✓ ▸
+    static const ImWchar ranges[] = {0x20, 0xFF, 0x0400, 0x04FF, 0x2039, 0x203A, 0x2192, 0x2192, 0x2713, 0x2713, 0x25B8, 0x25B8, 0};  // + Cyrillic ‹ › → ✓ ▸
+    // Cyrillic (folder names, mod names - #25): Baloo 2 has none, so it comes from a system font, merged in at the size
+    // the start screen uses for system fonts (Baloo 2 runs small: its sizes are scaled up, the system font's aren't)
+    static const ImWchar cyrillic[] = {0x0400, 0x04FF, 0};
+    const char *cyr = NULL;
+    for (const char *p : {"C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/tahoma.ttf", "/System/Library/Fonts/Helvetica.ttc",
+                          "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
+                          "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+                          "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"})
+        if (!cyr && file_exists(p)) cyr = p;
+    auto add_font = [&](const char *p, float px, bool b2, float b2_scale) {
+        ImFont *f = io.Fonts->AddFontFromFileTTF(p, px * (b2 ? b2_scale : 1), NULL, ranges);
+        if (f && b2 && cyr) {
+            ImFontConfig m;
+            m.MergeMode = true;
+            m.OversampleH = 1;
+            m.PixelSnapH = true;
+            io.Fonts->AddFontFromFileTTF(cyr, px, &m, cyrillic);
+        }
+        return f;
+    };
     for (const char *p : fonts) {
         if (g_font_menu || !*p || !file_exists(p)) continue;
         bool b2 = p == own.c_str() || getenv("LARECOMP_LAUNCHER_FONT");
-        g_font_small = io.Fonts->AddFontFromFileTTF(p, 30 * (b2 ? 1.75f : 1), NULL, ranges);
-        g_font_menu = io.Fonts->AddFontFromFileTTF(p, 52 * (b2 ? 1.85f : 1), NULL, ranges);
-        g_font_title = io.Fonts->AddFontFromFileTTF(p, 92 * (b2 ? 2.3f : 1), NULL, ranges);
+        g_font_small = add_font(p, 30, b2, 1.75f);
+        g_font_menu = add_font(p, 52, b2, 1.85f);
+        g_font_title = add_font(p, 92, b2, 2.3f);
+        if (b2) fprintf(stderr, "[launcher] Cyrillic: %s\n", cyr ? cyr : "no system font with it found");
     }
     if (!g_font_menu) g_font_small = g_font_menu = g_font_title = io.Fonts->AddFontDefault();
     // the title's serif: EB Garamond (OFL, shipped: third_party/fonts/EBGaramond), close to the game's own lettering

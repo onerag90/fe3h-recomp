@@ -246,6 +246,33 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   them from the cache in 0.0 s, but a "buffer-texture compute variant" then took over 10 s. Same scenes log
   `[output-ui] legacy fallback: compute dispatch after output UI` (x12, x3), as seen once in the 0.2.8 test.
 
+## Session 09, later (2026-11-25)
+- **Game Files fixes, validated (RX 9070, release folders):** 0073 (exefs/ + romfs/ side by side first; never search
+  inside mods/ or dlc/; own copy picked: used as it is, else "That's FE3H Recomp's own copy"), 0074 (#25: only the data
+  root's own exefs / romfs / dlc count as the own copy, so a dump in `extracted/<name>/` is copied; DLC found before the
+  old copy is removed). Seen: a dump folder with mods inside sets up; the own copy builds only; a dump in
+  `extracted/My dump/` sets up and stays untouched.
+- **#25 (Linux AppImage):** the reporter's dump was in `extracted/Fire Emblem Files/` next to the program. linux.c treats
+  an `extracted` folder next to the program as a developer setup (data root there, and no log file): a folder name
+  players pick. For the Linux contributor. "??????": the start screen's font ranges were Latin only (0x20-0xFF); the
+  name entry's too (the Russian translation's default name). 0075: Cyrillic in the name entry / overlay fonts (system
+  fonts, GetGlyphRangesCyrillic) and merged into the start screen's Baloo 2 from a system font (Segoe UI, Tahoma,
+  Helvetica, DejaVu Sans, Noto Sans; logged `[launcher] Cyrillic:`). Not covered: the Settings window's Baloo 2 font,
+  the controller's on-screen keyboard. Under Proton: only if the prefix has Segoe UI or Tahoma (guess).
+- **PR #24 (Integer Scaling), validated on the RX 9070 (1440p, fullscreen and windowed):** exact 4x / 2x / 1x with
+  centred borders (Internal resolution is a share of the window: 50% of a 1662x1008 window is 831x467, 2x fills the
+  width), Match display unchanged, Dynamic / 150% / 200% smooth, live resize, restart, window screenshots match the
+  screen. Waiting on a menu-text change (the "does nothing at Match display" hint), then squash-merge.
+- **PR #23 (FSR 3 when FSR 4 is unavailable), reviewed:** the bug is real (after the first frame neither FSR 4 nor
+  FSR 3 ran: bilinear); fix checked against fault / missing DLL / mid-session Get AMD FSR. Asked to keep the "needs a
+  supported AMD Radeon GPU" status line. To test: RTX 3050 Ti with FSR 4 chosen.
+- **PR #22 (character-edge shimmer), reviewed, not tested:** delays the cut for depth/stencil-tested scene draws after
+  a good frame with output UI. Concerns: per-draw eligibility vs. per-frame draw order (the old soft/sharp overlay
+  flicker), output-UI fallback frames (battle effects) switching it off for the next frame, only with Sharp menus on.
+  To do: RX 9070 test (Prologue heel, large battle with moving cursor, spell effects), then independent review.
+- **Issues:** #20 ultrawide and #21 monastery draw distance: game-side, long-term; asked #21 about an existing emulator
+  mod or cheat (romfs mods and Atmosphere cheats work here).
+
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
   #13 closed), `licenses` folder (#14, 0066, 0067), Opus decoder request dropped (0063), #16 (sRGB view usage), #17

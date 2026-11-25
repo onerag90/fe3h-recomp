@@ -467,9 +467,11 @@ static void load_fonts(ImGuiIO &io) {
     for (const char *p : paths) {
         if (FILE *f = fopen(p, "rb")) fclose(f);  // a missing file is an assertion in ImGui, not a NULL return
         else continue;
-        if (!g_font) g_font = io.Fonts->AddFontFromFileTTF(p, 34, &cfg);
+        // (Latin and Cyrillic: Cyrillic names in the name entry, e.g. the Russian translation's default name - #25)
+        if (!g_font) g_font = io.Fonts->AddFontFromFileTTF(p, 34, &cfg, io.Fonts->GetGlyphRangesCyrillic());
         if (g_font && !g_font_big) {
-            ImFontConfig b = cfg; b.FontNo = 0; g_font_big = io.Fonts->AddFontFromFileTTF(p, 56, &b);
+            ImFontConfig b = cfg; b.FontNo = 0;
+            g_font_big = io.Fonts->AddFontFromFileTTF(p, 56, &b, io.Fonts->GetGlyphRangesCyrillic());
             if (g_font_big) merge_korean(io, 56);  // (the name entry's font)
         }
     }
