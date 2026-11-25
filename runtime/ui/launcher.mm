@@ -443,13 +443,17 @@ static void find_dlc(const std::string &dir, int depth, std::vector<std::string>
     for (auto &s : sub) find_dlc(s, depth + 1, packs);
 }
 
-// Whether a found folder is inside the program's own copy (setting up again deletes that first)
+// Whether a found folder is inside the program's own copy: the exefs / romfs / dlc folders setting up again deletes
+// first (runtime/paths.c GAME_FILES). Other folders in the data root, e.g. a dump kept in extracted/<name>/, are not.
 static bool inside_own_copy(const std::string &p) {
     char a[4096], b[4096];
-    mkdir(g_root.c_str(), 0755);
-    if (!realpath(p.c_str(), a) || !realpath(g_root.c_str(), b)) return false;
-    size_t n = strlen(b);
-    return !strncmp(a, b, n) && (a[n] == '/' || a[n] == '\\' || !a[n]);
+    if (!realpath(p.c_str(), a)) return false;
+    for (const char *own : {"exefs", "romfs", "dlc"}) {
+        if (!realpath((g_root + "/" + own).c_str(), b)) continue;
+        size_t n = strlen(b);
+        if (!strncmp(a, b, n) && (a[n] == '/' || a[n] == '\\' || !a[n])) return true;
+    }
+    return false;
 }
 
 static bool build_id_ok(const std::string &main_path) {  // (the right game: main.npdm next to main)
@@ -504,6 +508,7 @@ static void *extract_thread(void *) {
     pthread_mutex_unlock(&g_lock);
     g_done = 0, g_total = 0, g_phase_base = 0, g_build_frac = -1, g_copy_skipped = false;
     std::string exefs, romfs;
+    std::vector<std::string> packs;  // (DLC beside the game files)
     bool unusable = false;  // (game packages rather than its files)
     if (src.empty() && check_copied_files(g_root).empty()) {  // copied already (an update needs new game code)
         g_copy_skipped = true;
@@ -513,7 +518,10 @@ static void *extract_thread(void *) {
     set_job("Looking for the game files...");
     find_game(src, 0, exefs, romfs, unusable);
     if (exefs.empty() || romfs.empty()) { set_failure(unusable ? FAIL_UNUSABLE : FAIL_NOT_FOUND); goto done; }
-    if (inside_own_copy(exefs)) {  // (picked our own copy: use it as it is, as with no folder chosen)
+    find_dlc(src, 0, packs);  // (DLC beside the game files: copied too)
+    if (inside_own_copy(exefs) || inside_own_copy(romfs) ||
+        std::any_of(packs.begin(), packs.end(), [](const std::string &pk) { return inside_own_copy(pk); })) {
+        // (picked our own copy: use it as it is, as with no folder chosen)
         fprintf(stderr, "[launcher] the chosen folder is our own copy of the game files\n");
         pthread_mutex_lock(&g_lock);
         g_src.clear();
@@ -529,8 +537,6 @@ static void *extract_thread(void *) {
         rt_remove_game_files(g_root.c_str());  // (an earlier or interrupted setup's; removes the folder too)
         mkdir(g_root.c_str(), 0755);
         unsigned long long rbytes = romfs_dir_bytes(romfs.c_str());
-        std::vector<std::string> packs;  // (DLC beside the game files: copied too)
-        find_dlc(src, 0, packs);
         unsigned long long dbytes = 0;
         for (auto &pk : packs) dbytes += romfs_dir_bytes((pk + "/romfs").c_str());
         g_total = rbytes + dbytes;  // (no image built from them any more: the game reads the romfs folder)

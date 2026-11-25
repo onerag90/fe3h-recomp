@@ -17,6 +17,9 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   folder (for example from an emulator): a mod's folder was taken for the game's own files.
 - **Game Files: choosing FE3H Recomp's own `extracted` folder** said "No game files found in that folder". It now
   uses the game files already there (and builds the game code if needed), or says that it's FE3H Recomp's own copy.
+- **Game Files: game files kept inside FE3H Recomp's `extracted` folder** (for example `extracted/My dump/exefs`) were
+  refused with "No game files found in that folder". They're now set up like any other folder; only FE3H Recomp's own
+  `exefs`, `romfs` and `dlc` folders there count as its own copy. (Reported in issue #25.)
 
 ## 0.2.8 (2026-11-23)
 
