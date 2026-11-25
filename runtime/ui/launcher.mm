@@ -1423,8 +1423,9 @@ extern "C" void launcher_run(const char *root) {
                            own.c_str(), "fonts/nintendo_udsgr_std_003.ttf", "/System/Library/Fonts/Avenir Next.ttc",
                            "/System/Library/Fonts/Helvetica.ttc", "C:/Windows/Fonts/segoeui.ttf"};
     static const ImWchar ranges[] = {0x20, 0xFF, 0x0400, 0x04FF, 0x2039, 0x203A, 0x2192, 0x2192, 0x2713, 0x2713, 0x25B8, 0x25B8, 0};  // + Cyrillic ‹ › → ✓ ▸
-    // Cyrillic (folder names, mod names - #25): Baloo 2 has none, so it comes from a system font, merged in at the size
-    // the start screen uses for system fonts (Baloo 2 runs small: its sizes are scaled up, the system font's aren't)
+    // Cyrillic (folder names, mod names - #25): Baloo 2 has none, so it comes from a system font, merged in at 77% of
+    // Baloo 2's size (Segoe UI at the start screen's plain system-font size came out ~1.35x too small next to Baloo 2's
+    // capitals at 1440p - 2026-11-25; baselines line up on their own)
     static const ImWchar cyrillic[] = {0x0400, 0x04FF, 0};
     const char *cyr = NULL;
     for (const char *p : {"C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/tahoma.ttf", "/System/Library/Fonts/Helvetica.ttc",
@@ -1439,7 +1440,7 @@ extern "C" void launcher_run(const char *root) {
             m.MergeMode = true;
             m.OversampleH = 1;
             m.PixelSnapH = true;
-            io.Fonts->AddFontFromFileTTF(cyr, px, &m, cyrillic);
+            io.Fonts->AddFontFromFileTTF(cyr, px * b2_scale * 0.77f, &m, cyrillic);
         }
         return f;
     };
