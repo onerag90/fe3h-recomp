@@ -219,6 +219,32 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   `.gamelib-id`). Then SDE, then a pre-release for Barthomero (i5-2400). Waiting on their reply.
 - #9 (DLSS edge shimmer): theirs to investigate; traced to the game's low-resolution stencil. Nothing for us yet.
 
+## Session 08, end (2026-11-25): 0.2.8 released, open queue
+- **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
+  #13 closed), `licenses` folder (#14, 0066, 0067), Opus decoder request dropped (0063), #16 (sRGB view usage), #17
+  (Linux launcher exit with validation), #19 (no build paths in the zig runtime). #16 + #19 validated on the RX 9070
+  from a fresh release folder (game code built with the packaged zig, FSR 4 + Sharp menus and text). No shader or
+  game-code rebuild in this release.
+  - Seen in that test, not from these PRs: `[output-ui] legacy fallback: compute dispatch after output UI` about a
+    dozen times in one scene. Watch for it in other logs; unknown whether 0.2.7 had it.
+- **PR #11 (non-AVX2):** rebased onto 0.2.8 at `5653d8b` (duplicate zig commit dropped, uses #19). Next: our test -
+  install over 0.2.8 without a rebuild, `LARECOMP_FORCE_X86_64_V2=1` through a battle, back to v3 - then a
+  pre-release for Barthomero (#2, i5-2400). Full first build + gameplay without AVX still unverified.
+- **PR #18 (Intel XeSS):** welcome (decided). Rebased at `a151ad4`; Intel's DLL loads only when XeSS is chosen at
+  startup, "(restart required)" shown otherwise. To do: test on AMD (RX 9070 / RX 6800 XT); no Intel Arc here (say so
+  in the notes). MilqueAndToast plans a hotfix: Sharp menus and text not active on the title screen with FSR 3 / XeSS.
+- **New PRs (not reviewed yet):** #22 character-edge shimmer with temporal upscalers (for #9; FSR 4 tested through
+  OptiScaler on an RTX 3070, real AMD test wanted), #23 keep FSR 3 when FSR 4 is unavailable, #24 integer scaling in
+  Video settings (scope trimmed by its author).
+- **#15 (Linux audio crackle, OneXFly F1 Pro, Steam Game Mode):** `SDL_AUDIO_DRIVER=pulseaudio %command%` fixes it
+  for the reporter (found by MilqueAndToast, who is looking at making it the default where needed). Linux is
+  community-maintained. Also: with an `extracted` folder next to the program, the Linux build writes no log file
+  (linux.c treats it as a developer setup) - one for the Linux contributor.
+- **New requests (not triaged):** #25 Cyrillic not supported, #20 ultrawide resolutions, #21 draw distance / LOD in
+  the monastery.
+- Still parked: above 60 fps (the game's own frame timer); removing the inherited `vk_pace_frame` fallback that logs
+  "the game's 30 fps mode" but does nothing in FE3H.
+
 ## Session 08, day 2 (2026-11-22)
 - **0065 start screen (#13), validated (RX 9070, release folder):** when the builder is missing, gamebuild_missing()
   names the first missing file in the log and the start screen says "Files of FE3H Recomp are missing", or "The
