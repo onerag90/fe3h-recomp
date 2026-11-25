@@ -779,12 +779,17 @@ static void tab_display(void) {
         }
         if (opt_choice("Internal resolution", &ri, res, NRES, RES_DEFAULT_AT, d, false)) g_settings.res_mode = res_mode[ri];
     }
-    {   // each OS's own upscaler next to bilinear (UPSCALE_SHARP: MetalFX on macOS, AMD FSR 1 on Windows)
+    {   // The default is MetalFX on macOS and AMD FSR 1 elsewhere.
+        constexpr int up_default = 2;
 #ifdef __APPLE__
-        static const char *ups[] = {"Bilinear", "MetalFX"};
+        static const char *ups[] = {"None - Bilinear", "Integer Scaling", "MetalFX"};
+        static const int upv[] = {UPSCALE_BILINEAR, UPSCALE_INTEGER, UPSCALE_METALFX};
         const char *ud = "How the image is scaled up to the window when it renders at a lower resolution. MetalFX: Apple's "
-                         "upscaler, sharper. Bilinear: plain and soft.";
-        int ui = g_settings.upscaler == UPSCALE_BILINEAR ? 0 : 1;
+                         "upscaler, sharper. Bilinear: smooths between pixels. Integer Scaling: uses whole-number zoom with black borders. "
+                         "Uses smooth fitting with Dynamic resolution or when the picture is too large.";
+        constexpr int nup = sizeof upv / sizeof upv[0];
+        int ui = up_default;
+        for (int i = 0; i < nup; i++) if (upv[i] == g_settings.upscaler) ui = i;
         char udm[512];
         if (g_settings.res_mode == RES_MATCH || g_settings.res_mode == RES_S150 || g_settings.res_mode == RES_S200) {
             // (renders at or above the window's size: nothing to scale up)
@@ -792,26 +797,28 @@ static void tab_display(void) {
             ud = udm;
             opt_disable_next();
         }
-        if (opt_choice("Upscaler", &ui, ups, 2, 1, ud)) g_settings.upscaler = ui ? UPSCALE_SHARP : UPSCALE_BILINEAR;
+        if (opt_choice("Upscaler", &ui, ups, nup, up_default, ud)) g_settings.upscaler = upv[ui];
 #else
-        const char *ups[] = {"Bilinear", "AMD FSR 1", "AMD FSR 3", "AMD FSR 4", "NVIDIA DLSS"
+        const char *ups[] = {"None - Bilinear", "Integer Scaling", "AMD FSR 1", "AMD FSR 3", "AMD FSR 4", "NVIDIA DLSS"
 #ifdef _WIN32
                             , g_settings.upscaler == UPSCALE_XESS && ups_xess_needs_restart()
                                   ? "Intel XeSS (restart required)" : "Intel XeSS"
 #endif
         };
-        static const int upv[] = {UPSCALE_BILINEAR, UPSCALE_FSR1, UPSCALE_FSR3, UPSCALE_FSR4, UPSCALE_DLSS
+        static const int upv[] = {UPSCALE_BILINEAR, UPSCALE_INTEGER, UPSCALE_FSR1, UPSCALE_FSR3, UPSCALE_FSR4, UPSCALE_DLSS
 #ifdef _WIN32
                                   , UPSCALE_XESS
 #endif
         };
         constexpr int nup = sizeof upv / sizeof upv[0];
-        int ui = 1;
+        int ui = up_default;
         for (int i = 0; i < nup; i++) if (upv[i] == g_settings.upscaler) ui = i;
         char udm[1024];
         int n = snprintf(udm, sizeof udm,
                          "How the image is scaled up to the window when it renders at a lower resolution. "
-                         "AMD FSR 1: edge-aware upscaling and sharpening. Bilinear: plain and soft. "
+                         "AMD FSR 1: edge-aware upscaling and sharpening. Bilinear: smooths between pixels. "
+                         "Integer Scaling: uses whole-number zoom with black borders. Uses smooth fitting with Dynamic resolution "
+                         "or when the picture is too large. "
                          "AMD FSR 3, AMD FSR 4 (recent Radeon GPUs; FSR 3 where it isn't offered), NVIDIA DLSS (GeForce RTX)"
 #ifdef _WIN32
                          ", and Intel XeSS"
@@ -819,13 +826,14 @@ static void tab_display(void) {
                          ": temporal upscalers, "
                          "the sharpest and most stable, and anti-aliasing as well - at Match display they smooth edges "
                          "without scaling.");
-        if (ui < 2 && (g_settings.res_mode == RES_S150 || g_settings.res_mode == RES_S200))
-            n += snprintf(udm + n, sizeof udm - (size_t)n, "\n\nBilinear and FSR 1 aren't used at 150%% or 200%%: the game renders above your display's resolution.");
-        else if (g_settings.res_mode == RES_MATCH && ui < 2)
-            n += snprintf(udm + n, sizeof udm - (size_t)n, "\n\nBilinear and FSR 1 do nothing at Match display.");
+        bool spatial = !UPSCALE_TEMPORAL(upv[ui]);
+        if (spatial && (g_settings.res_mode == RES_S150 || g_settings.res_mode == RES_S200))
+            n += snprintf(udm + n, sizeof udm - (size_t)n, "\n\nBilinear, Integer Scaling and FSR 1 aren't used at 150%% or 200%%: the game renders above your display's resolution.");
+        else if (spatial && g_settings.res_mode == RES_MATCH)
+            n += snprintf(udm + n, sizeof udm - (size_t)n, "\n\nBilinear, Integer Scaling and FSR 1 do nothing at Match display.");
         const char *why = ups_status(g_settings.upscaler);
         if (why && *why) snprintf(udm + n, sizeof udm - (size_t)n, "\n\n%s", why);
-        if (opt_choice("Upscaler", &ui, ups, nup, 1, udm)) g_settings.upscaler = upv[ui];
+        if (opt_choice("Upscaler", &ui, ups, nup, up_default, udm)) g_settings.upscaler = upv[ui];
 #ifdef _WIN32
         addon_rows(scale);
 #endif
@@ -1281,6 +1289,7 @@ static void upscaler_overlay_draw(ImGuiIO &io, float scale, double tw, double th
     eff = ups_effective_upscaler();
 #endif
     auto up_name = [](int x) {
+        if (x == UPSCALE_INTEGER) return "Integer Scaling";
         return x == UPSCALE_BILINEAR ? "None (bilinear)" : x == UPSCALE_METALFX ? "MetalFX" : x == UPSCALE_FSR1 ? "AMD FSR 1"
                : x == UPSCALE_FSR3 ? "AMD FSR 3" : x == UPSCALE_FSR4 ? "AMD FSR 4" : x == UPSCALE_DLSS ? "NVIDIA DLSS"
                : x == UPSCALE_XESS ? "Intel XeSS" : "?";

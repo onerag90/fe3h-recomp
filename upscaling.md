@@ -346,7 +346,7 @@ Video tab (Windows):
 
 | Row | What it does with a temporal upscaler chosen |
 |---|---|
-| Upscaler | Bilinear, AMD FSR 1, AMD FSR 3, AMD FSR 4, NVIDIA DLSS, Intel XeSS |
+| Upscaler | None - Bilinear, Integer Scaling, AMD FSR 1, AMD FSR 3, AMD FSR 4, NVIDIA DLSS, Intel XeSS |
 | Upscaler quality | Native (DLAA with DLSS, Native AA with FSR, AA with XeSS), Quality, Balanced, Performance, Ultra Performance. Greyed out unless a temporal upscaler is chosen |
 | Internal resolution | Greyed out: Upscaler quality sets the render size instead |
 | Anti-aliasing | Greyed out: the upscalers anti-alias the image themselves |
@@ -356,7 +356,7 @@ The same settings in `fe3hrecomp.ini`:
 
 | Key | Values | Default |
 |---|---|---|
-| `upscaler` | `bilinear`, `fsr1`, `fsr3`, `fsr4`, `dlss`, `xess` | `fsr1` (Windows) |
+| `upscaler` | `bilinear`, `integer`, `fsr1`, `fsr3`, `fsr4`, `dlss`, `xess` | `fsr1` (Windows) |
 | `upscaler_quality` | `native`, `quality`, `balanced`, `performance`, `ultra_performance` | `quality` |
 | `xess_quality` | `aa`, `quality`, `balanced`, `performance`, `ultra_performance` | `quality` |
 
@@ -364,6 +364,8 @@ For FSR 3 / 4 and DLSS, Quality uses 67% of the output size, Balanced 59%, Perfo
 and Native 100%. XeSS uses the input size recommended by the runtime when available. Its nominal divisors are
 1 for AA, 1.7 for Quality, 2 for Balanced, 2.3 for Performance, and 3 for Ultra Performance. Temporal upscalers
 take their render size from the quality setting in place of `resolution`. XeSS has its own saved quality choice.
+
+Integer Scaling centers the picture at the largest whole-number scale that fits, with black borders where needed. Dynamic resolution and pictures larger than the available viewport use smooth fitting. The old `nearest` value loads as Integer Scaling and is saved as `integer`.
 
 ### 5.4 Switches
 

@@ -8,7 +8,8 @@ enum { RES_MATCH = 0, /* 1..8 = 1x..8x */ RES_DYNAMIC = 9, RES_Q75 = 10, RES_Q25
 // (11 was 67% of the display: larecomp.ini "67%" now loads as RES_Q75)
 enum { UPSCALE_BILINEAR = 0, UPSCALE_METALFX = 1 /* macOS */, UPSCALE_FSR1 = 2 /* Windows: AMD FSR 1 */,
        // Windows temporal upscalers (runtime/nvn/vulkan/upscale.c)
-       UPSCALE_FSR3 = 3, UPSCALE_FSR4 = 4, UPSCALE_DLSS = 5, UPSCALE_XESS = 6 };
+       UPSCALE_FSR3 = 3, UPSCALE_FSR4 = 4, UPSCALE_DLSS = 5, UPSCALE_XESS = 6,
+       UPSCALE_INTEGER = 7 };
 #define UPSCALE_TEMPORAL(u) ((u) == UPSCALE_FSR3 || (u) == UPSCALE_FSR4 || (u) == UPSCALE_DLSS || (u) == UPSCALE_XESS)
 // the temporal upscalers' quality modes: the render size as a share of the display (ups_quality_scale)
 enum { UPQ_NATIVE = 0 /* DLAA / native AA */, UPQ_QUALITY, UPQ_BALANCED, UPQ_PERFORMANCE, UPQ_ULTRA, UPQ_N };

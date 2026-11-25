@@ -172,6 +172,7 @@ void settings_load(void) {
                                   (n >= 1 && n <= 4) ? n : n > 4 ? 4 : RES_MATCH;  // (5x-8x were removed)
         }
         else if (!strcmp(key, "upscaler")) g_settings.upscaler = !strcmp(val, "bilinear") ? UPSCALE_BILINEAR
+                                                                             : (!strcmp(val, "integer") || !strcmp(val, "nearest")) ? UPSCALE_INTEGER
 #ifdef _WIN32
                                                                              : !strcmp(val, "fsr3") ? UPSCALE_FSR3 : !strcmp(val, "fsr4") ? UPSCALE_FSR4
                                                                              : !strcmp(val, "dlss") ? UPSCALE_DLSS : !strcmp(val, "xess") ? UPSCALE_XESS
@@ -255,7 +256,8 @@ void settings_save(void) {
     fprintf(f, "show_fps = %d\n", g_settings.show_fps);
     fprintf(f, "frame_rate = %d\n", g_settings.frame_rate);
     fprintf(f, "bg_dim = %d\n", g_settings.bg_dim);
-    fprintf(f, "upscaler = %s\n", g_settings.upscaler == UPSCALE_METALFX ? "metalfx" : g_settings.upscaler == UPSCALE_FSR1 ? "fsr1" :
+    fprintf(f, "upscaler = %s\n", g_settings.upscaler == UPSCALE_INTEGER ? "integer" :
+               g_settings.upscaler == UPSCALE_METALFX ? "metalfx" : g_settings.upscaler == UPSCALE_FSR1 ? "fsr1" :
                g_settings.upscaler == UPSCALE_FSR3 ? "fsr3" : g_settings.upscaler == UPSCALE_FSR4 ? "fsr4" :
                g_settings.upscaler == UPSCALE_DLSS ? "dlss" : g_settings.upscaler == UPSCALE_XESS ? "xess" : "bilinear");
     fprintf(f, "upscaler_quality = %s\n", quality_name(g_settings.ups_quality, "native"));

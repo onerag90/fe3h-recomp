@@ -24,6 +24,7 @@ static SDL_Window *window;
 static atomic_bool ui_ready;
 static id<MTLRenderPipelineState> present_pipe;
 static id<MTLSamplerState> present_sampler;
+static id<MTLSamplerState> present_nearest_sampler;
 id<MTLBuffer> g_guest_buffer;  // wraps the guest heap so GPU addresses map to buffer offsets
 uint64_t g_guest_buffer_base;
 
@@ -579,6 +580,8 @@ void backend_init(void) {
     MTLSamplerDescriptor *sd = [MTLSamplerDescriptor new];
     sd.minFilter = sd.magFilter = MTLSamplerMinMagFilterLinear;
     present_sampler = [dev newSamplerStateWithDescriptor:sd];
+    sd.minFilter = sd.magFilter = MTLSamplerMinMagFilterNearest;
+    present_nearest_sampler = [dev newSamplerStateWithDescriptor:sd];
     // Wrap the guest heap: memory pools live there, and GPU addresses are guest addresses.
     g_guest_buffer_base = HEAP_BASE;
     g_guest_buffer = [dev newBufferWithBytesNoCopy:(void *)HEAP_BASE length:HEAP_MAX
@@ -1020,7 +1023,8 @@ void backend_present(NvnTexture *t) {
             // spatial upscaler brings it to the window's size first (the whole image, so the interior crop below
             // still applies); the present pass then samples it about 1:1. Its own pass: the drawable's pass is
             // ended and resumed (load) around it.
-            id<MTLTexture> up = metalfx_upscale(cb, src, vw / crop[2], vh / crop[3]);
+            double ow = vw / crop[2], oh = vh / crop[3];
+            id<MTLTexture> up = metalfx_upscale(cb, src, ow, oh);
             if (up) {
                 [enc endEncoding];
                 up = metalfx_encode(cb, src);
@@ -1031,14 +1035,15 @@ void backend_present(NvnTexture *t) {
                 enc = [cb renderCommandEncoderWithDescriptor:rp2];
                 src = up;
             }
+            memcpy(g_shot_crop, crop, sizeof crop);
+            bool nearest = output_integer_viewport(src.width, src.height, crop, &vx, &vy, &vw, &vh);
             float flip = renderer_origin_lower_left() ? 1.0f : 0.0f;
             [enc setViewport:(MTLViewport){vx, vy, vw, vh, 0, 1}];
             [enc setRenderPipelineState:present_pipe];
             float pv[8] = {flip, 0, 0, 0, crop[0], crop[1], crop[2], crop[3]};
-            memcpy(g_shot_crop, crop, sizeof crop);
             [enc setVertexBytes:pv length:sizeof pv atIndex:0];
             [enc setFragmentTexture:src atIndex:0];
-            [enc setFragmentSamplerState:present_sampler atIndex:0];
+            [enc setFragmentSamplerState:nearest ? present_nearest_sampler : present_sampler atIndex:0];
             [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         }
         [enc endEncoding];
