@@ -272,6 +272,14 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   To do: RX 9070 test (Prologue heel, large battle with moving cursor, spell effects), then independent review.
 - **Issues:** #20 ultrawide and #21 monastery draw distance: game-side, long-term; asked #21 about an existing emulator
   mod or cheat (romfs mods and Atmosphere cheats work here).
+- **Evening:** #11 accepted (Barthomero, i5-2400: the v0.2.9-test1 pre-release builds and plays, 23 fps in battle at
+  30 fps / Match display 1366x768 / Bilinear / SMAA, "a bit worse than Eden"; logs asked for, to see whether it's
+  CPU-bound) and squash-merged (faba4aa); #24 squash-merged (26743d5) with the restored "do nothing at Match display"
+  hints (text only, the RX 9070 test stands). #23 `fba419b`: the supported-Radeon line again when AMD's DLL lists all
+  its providers and none is 4.x; still to test on the RTX 3050 Ti. #22 reworked (`91cb1e7`, `197ce27`): no longer tied
+  to Sharp menus; author traced 6,802 Rivalry frames (12-22 draws kept before the cut, none eligible after it) and
+  forced output-UI / XeSS failures (one frame on the old cut after a failure); still to test on the RX 9070 (native
+  FSR 4), then an independent review. #20: 5120x1440 shows 16:9 with bars; lustrousdragon offers to test.
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,

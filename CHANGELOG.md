@@ -4,6 +4,18 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ## Unreleased
 
+### Compatibility
+- **Older CPUs:** FE3H Recomp now runs on CPUs without AVX2 (for example Intel Core 2nd / 3rd generation, such as the
+  i5-2400, or AMD before Ryzen). When it builds the game code it picks a version your CPU can run; on CPUs with AVX2
+  nothing changes and the game code isn't built again. (by MilqueAndToast; issue #2, tested on an i5-2400 by
+  Barthomero)
+
+### Settings
+- **Integer Scaling** (Settings > Video > Upscaler): shows the game at the largest whole-number zoom that fits the
+  window, with black borders where needed, for sharp, even pixels. For example at 1440p, Internal resolution 50% is
+  shown at exactly 2x. With Dynamic resolution, or when the picture is larger than the window, it scales smoothly as
+  before. "Bilinear" is now called "None - Bilinear". (by MilqueAndToast)
+
 ### Upscalers
 - **Intel XeSS** is now an upscaler option (Settings > Video). Like AMD FSR and NVIDIA DLSS, Intel's files aren't
   included: choose XeSS and use **Get Intel XeSS** to download them, then restart the game. Tested on AMD and NVIDIA
