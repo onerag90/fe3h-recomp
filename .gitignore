@@ -9,9 +9,13 @@ generated-*/
 # Nintendo fonts (users import their own; only the README ships)
 /fonts/*
 !/fonts/README.md
-# the upscalers' vendor files: fetched by tools/fetch_ffx_sdk.sh / fetch_dlss_sdk.sh, never committed (upscaling.md)
+# the upscalers' vendor files, fetched locally after consent (upscaling.md)
 /third_party/DLSS/
 /third_party/FidelityFX-SDK/
+/third_party/XeSS-SDK/
+/libxess.dll*
+/intel_xess_license.txt*
+/intel_xess_third_party.txt*
 # build output, caches, saves and settings
 build/
 /cache/

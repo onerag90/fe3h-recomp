@@ -60,12 +60,22 @@ static const AddonFile k_ngx[] = {
     {"lib/Windows_x86_64/rel/nvngx_dlss.dll", "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e", 58956912,
      "nvngx_dlss.dll"},
 };
+// Intel XeSS SDK v3.0.2 (as tools/fetch_xess_sdk.sh). Install notices before the runtime.
+#define XESS_RAW "https://raw.githubusercontent.com/intel/xess/8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0/"
+static const AddonFile k_xess[] = {
+    {"LICENSE.txt", "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df", 4194, "intel_xess_license.txt"},
+    {"third-party-programs.txt", "e8d8899dbfc4de0e8ca25560be9358e03c1405d7c956d20a1838c3c709b9b51c", 35788,
+     "intel_xess_third_party.txt"},
+    {"bin/libxess.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7", 77795704, "libxess.dll"},
+};
 static const Addon k_addons[ADDON_COUNT] = {
     {"AMD FidelityFX SDK", "fsr", FFX_RAW,
      "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/docs/license.md",
      k_ffx, 2},
     {"NVIDIA DLSS SDK", "dlss", NGX_RAW,
      "https://github.com/NVIDIA/DLSS/blob/9981c6350dc58c0ce21f024fd65e31e851c31689/LICENSE.txt", k_ngx, 8},
+    {"Intel XeSS SDK", "xess", XESS_RAW,
+     "https://github.com/intel/xess/blob/8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0/LICENSE.txt", k_xess, 3},
 };
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -138,6 +148,10 @@ bool addons_ready(AddonKind k) {
         next_to_exe(p, sizeof p, "amd_fidelityfx_upscaler_vk.dll");
         return exists(p);
     }
+    if (k == ADDON_XESS) {
+        next_to_exe(p, sizeof p, "libxess.dll");
+        return exists(p);
+    }
     next_to_exe(p, sizeof p, "fe3h-dlss.dll");
     if (!exists(p)) return false;
     next_to_exe(p, sizeof p, "nvngx_dlss.dll");
@@ -164,7 +178,7 @@ static bool find_tools(Tools *t) {
 
 bool addons_supported(AddonKind k) {
 #ifdef _WIN32
-    if (k == ADDON_FSR) return true;
+    if (k != ADDON_DLSS) return true;
     static int have = -1;  // (asked by the menu every frame: looked up once)
     if (have < 0) { Tools t; have = find_tools(&t); }
     return have;
@@ -228,6 +242,7 @@ static bool copy_file(const char *from, const char *to) {
     char buf[65536];
     size_t n;
     while (ok && (n = fread(buf, 1, sizeof buf, in)) > 0) ok = fwrite(buf, 1, n, out) == n;
+    if (in && ferror(in)) ok = false;
     if (in) fclose(in);
     if (out && fclose(out) != 0) ok = false;
     if (!ok) remove(to);
@@ -416,12 +431,15 @@ static void *job_thread(void *arg) {
     if (!ok && g_cancel[k]) { set(k, ADDON_IDLE, 0, "", "cancelled"); return NULL; }
     if (!ok) {
         char m[300];
-        snprintf(m, sizeof m, "Couldn't set up %s: %s.", k == ADDON_FSR ? "AMD FSR" : "NVIDIA DLSS", err);
+        const char *name = k == ADDON_FSR ? "AMD FSR" : k == ADDON_XESS ? "Intel XeSS" : "NVIDIA DLSS";
+        snprintf(m, sizeof m, "Couldn't set up %s: %s.", name, err);
         set(k, ADDON_FAILED, 0, "", m);
         return NULL;
     }
     __atomic_store_n(&g_done[k], 1, __ATOMIC_RELEASE);
-    set(k, ADDON_DONE, 1, "", k == ADDON_FSR ? "AMD FSR 3 / 4 are set up." : "NVIDIA DLSS is set up: restart the game to use it.");
+    set(k, ADDON_DONE, 1, "", k == ADDON_FSR ? "AMD FSR 3 / 4 are set up."
+                             : k == ADDON_XESS ? "Intel XeSS is set up. Restart the game to use it."
+                                               : "NVIDIA DLSS is set up: restart the game to use it.");
     return NULL;
 }
 

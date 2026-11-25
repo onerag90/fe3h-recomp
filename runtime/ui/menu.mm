@@ -38,6 +38,10 @@ extern "C" const char *ups_status(int upscaler);  // nvn/vulkan/upscale.c: why t
 extern "C" bool ups_dlss_needs_files(void);       // (same file: an NVIDIA GPU, but no usable fe3h-dlss.dll)
 extern "C" int ups_ui_forced(void);               // (same file: LARECOMP_OUTPUT_UI set for this session: 1 / 0, else -1)
 extern "C" bool ups_dlss_crashed(void);           // (same file: DLSS crashed or is blocked after a crash)
+#ifdef _WIN32
+bool ups_xess_needs_files(void);
+bool ups_xess_needs_restart(void);
+#endif
 #endif
 void save_editor_on_open(void);
 void rando_tab_draw(float scale);
@@ -584,7 +588,7 @@ extern "C" double output_scale_dynamic_factor(void);
 // sets their render size, and Internal resolution is greyed out while one is chosen; Anti-aliasing is greyed out too (they
 // anti-alias the image themselves); Sharpening's text says how Default treats Native. Help texts follow the chosen upscaler.
 #ifdef _WIN32
-// The vendor's licence, before Get AMD FSR / Get NVIDIA DLSS downloads anything: read it here (scrolls with the
+// The vendor's licence, before the add-on downloads its runtime: read it here (scrolls with the
 // mouse wheel, the d-pad / left stick, L / R a page) or in a browser; Accept starts the download, Cancel / B backs out.
 static void addon_license_popup(AddonKind k, const AddonStatus &s, float scale) {
     static const char *pid = "##addon_license";
@@ -601,11 +605,15 @@ static void addon_license_popup(AddonKind k, const AddonStatus &s, float scale) 
         return;
     }
     bool fsr = k == ADDON_FSR;
-    ImGui::TextUnformatted(fsr ? "AMD's licence for AMD FSR 3 / 4" : "NVIDIA's licence for NVIDIA DLSS");
+    bool xess = k == ADDON_XESS;
+    ImGui::TextUnformatted(fsr ? "AMD's licence for AMD FSR 3 / 4" : xess ? "Intel's licence for Intel XeSS"
+                                                                         : "NVIDIA's licence for NVIDIA DLSS");
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", fsr ? "AMD FSR 3 / 4 need a file from AMD's FidelityFX SDK, which can't be included with the game. If you "
                                     "accept AMD's licence below, the game downloads it (36 MB) from AMD's GitHub page and puts it "
                                     "next to fe3hrecomp.exe, with a copy of the licence. You only do this once."
+                                  : xess ? "If you accept Intel's licence, the game downloads XeSS Super Resolution (78 MB) "
+                                           "from Intel's GitHub page. Restart the game when the download finishes."
                                   : "NVIDIA DLSS needs files from NVIDIA's DLSS SDK, which can't be included with the game. If you "
                                     "accept NVIDIA's licence below, the game downloads them (63 MB) from NVIDIA's GitHub page, "
                                     "builds the small bridge it uses to reach DLSS (fe3h-dlss.dll, a few seconds) and puts them "
@@ -628,7 +636,8 @@ static void addon_license_popup(AddonKind k, const AddonStatus &s, float scale) 
     ImGui::PopTextWrapPos();
     ImGui::EndChild();
     ImGui::Spacing();
-    if (ImGui::Button(fsr ? "I accept AMD's licence: download" : "I accept NVIDIA's licence: download")) {
+    if (ImGui::Button(fsr ? "I accept AMD's licence: download" : xess ? "I accept Intel's licence: download"
+                                                                    : "I accept NVIDIA's licence: download")) {
         addons_accept(k);
         ImGui::CloseCurrentPopup();
     }
@@ -643,19 +652,20 @@ static void addon_license_popup(AddonKind k, const AddonStatus &s, float scale) 
     ImGui::EndPopup();
 }
 
-// Below the Upscaler row, while the chosen FSR 3 / 4 or DLSS still needs its vendor's files: the row that gets them
+// Below the Upscaler row, while the chosen upscaler still needs its vendor's files: the row that gets them
 // (runtime/addons.c), what it's doing, and how it went.
 static void addon_rows(float scale) {
     int u = g_settings.upscaler;
-    if (u != UPSCALE_FSR3 && u != UPSCALE_FSR4 && u != UPSCALE_DLSS) return;
-    AddonKind k = u == UPSCALE_DLSS ? ADDON_DLSS : ADDON_FSR;
+    if (!UPSCALE_TEMPORAL(u)) return;
+    AddonKind k = u == UPSCALE_XESS ? ADDON_XESS : u == UPSCALE_DLSS ? ADDON_DLSS : ADDON_FSR;
     AddonStatus s;
     addons_status(k, &s);
     bool crashed = k == ADDON_DLSS && ups_dlss_crashed();  // (the same setup: a new bridge also clears the block)
-    bool needed = k == ADDON_FSR ? !addons_ready(k) : (ups_dlss_needs_files() || crashed) && !addons_generation(k);
+    bool fsr = k == ADDON_FSR, xess = k == ADDON_XESS;
+    bool needed = fsr ? !addons_ready(k) : xess ? ups_xess_needs_files()
+                                              : (ups_dlss_needs_files() || crashed) && !addons_generation(k);
     if (s.state == ADDON_IDLE && !needed) return;
-    bool fsr = k == ADDON_FSR;
-    const char *label = fsr ? "Get AMD FSR" : crashed ? "Set up NVIDIA DLSS again" : "Get NVIDIA DLSS";
+    const char *label = fsr ? "Get AMD FSR" : xess ? "Get Intel XeSS" : crashed ? "Set up NVIDIA DLSS again" : "Get NVIDIA DLSS";
     char value[64] = "", desc[900];
     int n = snprintf(desc, sizeof desc, "%s",
                      crashed ? "Downloads NVIDIA's DLSS files again (63 MB), builds the small bridge the game uses to reach "
@@ -664,7 +674,9 @@ static void addon_rows(float scale) {
                      : fsr ? "Downloads AMD's FidelityFX file for AMD FSR 3 / 4 (36 MB) from AMD's GitHub page and puts it next to "
                            "fe3hrecomp.exe. AMD's licence is shown first: nothing is downloaded unless you accept it. Once "
                            "only; FSR 3 / 4 work right away."
-                         : "Downloads NVIDIA's DLSS files (63 MB) from NVIDIA's GitHub page, builds the small bridge the game "
+                     : xess ? "Downloads XeSS Super Resolution from Intel's GitHub page (78 MB) after you accept Intel's "
+                              "licence. Restart the game after installation to use XeSS."
+                     : "Downloads NVIDIA's DLSS files (63 MB) from NVIDIA's GitHub page, builds the small bridge the game "
                            "uses to reach DLSS, and puts them next to fe3hrecomp.exe. NVIDIA's licence is shown first: nothing "
                            "is downloaded unless you accept it. Once only; DLSS works from the next start.");
     switch (s.state) {
@@ -759,8 +771,8 @@ static void tab_display(void) {
         if (g_settings.res_mode == RES_DYNAMIC)
             n += snprintf(d + n, sizeof d - n, " Dynamic: %.0f%% of the display right now.", output_scale_dynamic_factor() * 100);
         n += snprintf(d + n, sizeof d - n, "\nOutput resolution: %.0f x %.0f.", output_size.x, output_size.y);
-        if (UPSCALE_TEMPORAL(g_settings.upscaler)) {  // (FSR 3 / 4, DLSS: "Upscaler quality" sets it)
-            snprintf(d + n, sizeof d - n, "\n\nSet by Upscaler quality while AMD FSR 3 / 4 or NVIDIA DLSS is the upscaler.");
+        if (UPSCALE_TEMPORAL(g_settings.upscaler)) {
+            snprintf(d + n, sizeof d - n, "\n\nSet by Upscaler quality while a temporal upscaler is selected.");
             opt_disable_next();
         }
         if (opt_choice("Internal resolution", &ri, res, NRES, RES_DEFAULT_AT, d, false)) g_settings.res_mode = res_mode[ri];
@@ -780,17 +792,29 @@ static void tab_display(void) {
         }
         if (opt_choice("Upscaler", &ui, ups, 2, 1, ud)) g_settings.upscaler = ui ? UPSCALE_SHARP : UPSCALE_BILINEAR;
 #else
-        // FSR 1 / bilinear: spatial. FSR 3 / FSR 4 / DLSS: temporal (runtime/nvn/vulkan/upscale.c) - they also
-        // anti-alias, so they work at Match display too (native AA, DLSS's DLAA)
-        static const char *ups[] = {"Bilinear", "AMD FSR 1", "AMD FSR 3", "AMD FSR 4", "NVIDIA DLSS"};
-        static const int upv[] = {UPSCALE_BILINEAR, UPSCALE_FSR1, UPSCALE_FSR3, UPSCALE_FSR4, UPSCALE_DLSS};
+        const char *ups[] = {"Bilinear", "AMD FSR 1", "AMD FSR 3", "AMD FSR 4", "NVIDIA DLSS"
+#ifdef _WIN32
+                            , g_settings.upscaler == UPSCALE_XESS && ups_xess_needs_restart()
+                                  ? "Intel XeSS (restart required)" : "Intel XeSS"
+#endif
+        };
+        static const int upv[] = {UPSCALE_BILINEAR, UPSCALE_FSR1, UPSCALE_FSR3, UPSCALE_FSR4, UPSCALE_DLSS
+#ifdef _WIN32
+                                  , UPSCALE_XESS
+#endif
+        };
+        constexpr int nup = sizeof upv / sizeof upv[0];
         int ui = 1;
-        for (int i = 0; i < 5; i++) if (upv[i] == g_settings.upscaler) ui = i;
+        for (int i = 0; i < nup; i++) if (upv[i] == g_settings.upscaler) ui = i;
         char udm[1024];
         int n = snprintf(udm, sizeof udm,
                          "How the image is scaled up to the window when it renders at a lower resolution. "
                          "AMD FSR 1: edge-aware upscaling and sharpening. Bilinear: plain and soft. "
-                         "AMD FSR 3, AMD FSR 4 (recent Radeon GPUs; FSR 3 where it isn't offered) and NVIDIA DLSS (GeForce RTX): temporal upscalers, "
+                         "AMD FSR 3, AMD FSR 4 (recent Radeon GPUs; FSR 3 where it isn't offered), NVIDIA DLSS (GeForce RTX)"
+#ifdef _WIN32
+                         ", and Intel XeSS"
+#endif
+                         ": temporal upscalers, "
                          "the sharpest and most stable, and anti-aliasing as well - at Match display they smooth edges "
                          "without scaling.");
         if (ui < 2 && (g_settings.res_mode == RES_S150 || g_settings.res_mode == RES_S200))
@@ -799,17 +823,19 @@ static void tab_display(void) {
             n += snprintf(udm + n, sizeof udm - (size_t)n, "\n\nBilinear and FSR 1 do nothing at Match display.");
         const char *why = ups_status(g_settings.upscaler);
         if (why && *why) snprintf(udm + n, sizeof udm - (size_t)n, "\n\n%s", why);
-        if (opt_choice("Upscaler", &ui, ups, 5, 1, udm)) g_settings.upscaler = upv[ui];
+        if (opt_choice("Upscaler", &ui, ups, nup, 1, udm)) g_settings.upscaler = upv[ui];
 #ifdef _WIN32
         addon_rows(scale);
 #endif
-        // FSR 3 / 4, DLSS: the render size, as games offer it (in place of Internal resolution). Native is each
-        // vendor's own name for it: DLAA (NVIDIA), Native AA (AMD)
+        bool xess = g_settings.upscaler == UPSCALE_XESS;
         const char *qual[UPQ_N] = {ups_native_name(g_settings.upscaler), "Quality", "Balanced", "Performance", "Ultra Performance"};
         char qd[640];
         float qsx, qsy;
         renderer_get_scale(&qsx, &qsy);
-        int qn = snprintf(qd, sizeof qd,
+        int qn = xess ? snprintf(qd, sizeof qd,
+                          "Intel XeSS AA uses the display's resolution for anti-aliasing. Nominal render sizes: "
+                          "Quality 59%%, Balanced 50%%, Performance 43%%, Ultra Performance 33%%. The XeSS runtime "
+                          "provides the input size when available.") : snprintf(qd, sizeof qd,
                           "How large AMD FSR 3 / 4 or NVIDIA DLSS renders the game before scaling it up to your display. "
                           "%s: your display's own resolution, anti-aliasing only. Quality: 67%% of it. Balanced: 59%%. "
                           "Performance: 50%%. Ultra Performance: 33%%, for slower GPUs or very high resolutions. The game's "
@@ -822,24 +848,24 @@ static void tab_display(void) {
                      "\n\nRendering at %.0f x %.0f.\nOutput resolution: %.0f x %.0f.",
                      1920.0 * qsx, 1080.0 * qsy, output_size.x, output_size.y);
         else {
-            snprintf(qd + qn, sizeof qd - (size_t)qn, "\n\nOnly for AMD FSR 3, AMD FSR 4 and NVIDIA DLSS.");
+            snprintf(qd + qn, sizeof qd - (size_t)qn, "\n\nOnly for temporal upscalers.");
             opt_disable_next();
         }
-        opt_choice("Upscaler quality", &g_settings.ups_quality, qual, UPQ_N, UPQ_QUALITY, qd);
+        opt_choice("Upscaler quality", xess ? &g_settings.xess_quality : &g_settings.ups_quality, qual, UPQ_N, UPQ_QUALITY, qd);
 #ifdef _WIN32
         {   // the output-resolution UI (upscale.c ups_ui_requested; LARECOMP_OUTPUT_UI overrides it for a session)
             char od[640];
             int on = snprintf(od, sizeof od,
                               "Experimental. Draws the game's menus, text and HUD at your display's resolution instead "
-                              "of the lower size AMD FSR 3 / 4 or NVIDIA DLSS render at, so they stay sharp below "
-                              "Native. Uses a little more video memory. If something looks wrong with it on, turn it "
+                              "of the lower size used by the selected temporal upscaler, so they stay sharp below "
+                              "native resolution. Uses a little more video memory. If something looks wrong with it on, turn it "
                               "off and please tell us (with fe3hrecomp.log).");
             if (ups_ui_forced() >= 0) {
                 snprintf(od + on, sizeof od - (size_t)on, "\n\nSet to %s for this session by LARECOMP_OUTPUT_UI.",
                          ups_ui_forced() ? "on" : "off");
                 opt_disable_next();
             } else if (!UPSCALE_TEMPORAL(g_settings.upscaler)) {
-                snprintf(od + on, sizeof od - (size_t)on, "\n\nOnly for AMD FSR 3, AMD FSR 4 and NVIDIA DLSS.");
+                snprintf(od + on, sizeof od - (size_t)on, "\n\nOnly for temporal upscalers.");
                 opt_disable_next();
             }
             opt_toggle("Sharp menus and text", &g_settings.output_ui, false, od);
@@ -853,7 +879,7 @@ static void tab_display(void) {
         opt_choice("Sharpening", &g_settings.sharpness, sh, 4, SHARP_DEFAULT,
                    "Sharpens the final image (AMD's contrast-adaptive sharpening, after any upscaler). Default: AMD's "
                    "own strength when the image is scaled up or down, none when it renders at your display's own "
-                   "resolution (Match display, or Native with FSR 3 / 4 and DLSS), where it makes character outlines "
+                   "resolution (Match display, or a temporal upscaler's native quality), where it makes character outlines "
                    "look jagged. Low / High: that strength everywhere. Off: the image as rendered.");
     }
 #endif
@@ -1254,10 +1280,12 @@ static void upscaler_overlay_draw(ImGuiIO &io, float scale, double tw, double th
 #endif
     auto up_name = [](int x) {
         return x == UPSCALE_BILINEAR ? "None (bilinear)" : x == UPSCALE_METALFX ? "MetalFX" : x == UPSCALE_FSR1 ? "AMD FSR 1"
-               : x == UPSCALE_FSR3 ? "AMD FSR 3" : x == UPSCALE_FSR4 ? "AMD FSR 4" : x == UPSCALE_DLSS ? "NVIDIA DLSS" : "?";
+               : x == UPSCALE_FSR3 ? "AMD FSR 3" : x == UPSCALE_FSR4 ? "AMD FSR 4" : x == UPSCALE_DLSS ? "NVIDIA DLSS"
+               : x == UPSCALE_XESS ? "Intel XeSS" : "?";
     };
     const char *qual[UPQ_N] = {ups_native_name(u), "Quality", "Balanced", "Performance", "Ultra Performance"};
-    int q = g_settings.ups_quality >= 0 && g_settings.ups_quality < UPQ_N ? g_settings.ups_quality : UPQ_QUALITY;
+    int q = u == UPSCALE_XESS ? g_settings.xess_quality : g_settings.ups_quality;
+    if (q < 0 || q >= UPQ_N) q = UPQ_QUALITY;
     ImGui::SetWindowFontScale(0.6f);
     const char *why = NULL, *ran = NULL;
 #ifndef __APPLE__

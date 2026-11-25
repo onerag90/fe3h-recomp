@@ -11,7 +11,8 @@ out=$1
              "AMD FidelityFX Super Resolution 1 (EASU / RCAS shaders):third_party/fsr/LICENSE.txt" \
              "SMAA:third_party/smaa/LICENSE.txt" \
              "Dear ImGui:third_party/imgui/LICENSE.txt" \
-             "Vulkan Memory Allocator:third_party/vma/LICENSE.txt"; do
+             "Vulkan Memory Allocator:third_party/vma/LICENSE.txt" \
+             "Intel XeSS public API headers:third_party/xess/LICENSE.txt"; do
         printf '\n==============================================================================\n%s\n\n' "${n%%:*}"
         cat "${n##*:}"
     done

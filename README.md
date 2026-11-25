@@ -106,10 +106,11 @@ Requirements: Windows 10+ x86-64, a CPU with AVX2 and a GPU with Vulkan 1.3.
    [docs/BUILD-windows.md](docs/BUILD-windows.md), which LAS wrote for Link's Awakening; the steps are the same.
 2. **Game files:** put your extracted `exefs/` and `romfs/` in `extracted/` and set them up on the start screen as
    in LAS. The game reads `extracted/romfs/` directly (no `romfs.bin` image any more).
-3. **Optional: the upscalers' vendor files** (AMD FSR 3 / FSR 4, NVIDIA DLSS). They aren't in the repository or the
+3. **Optional: the upscalers' vendor files** (AMD FSR 3 / FSR 4, NVIDIA DLSS, Intel XeSS). They aren't in the repository or the
    releases; each script shows the vendor's licence and downloads only if you accept it:
-   `tools/fetch_ffx_sdk.sh` (AMD's DLL) and `tools/fetch_dlss_sdk.sh` (NVIDIA's DLSS SDK: the build then makes
-   `fe3h-dlss.dll`; **don't share builds made with it**). Without them the build has FSR 1 and bilinear. See
+   `tools/fetch_ffx_sdk.sh` (AMD's DLL), `tools/fetch_dlss_sdk.sh` (NVIDIA's DLSS SDK: the build then makes
+   `fe3h-dlss.dll`; **don't share builds made with it**), or `tools/fetch_xess_sdk.sh` (Intel's XeSS Super Resolution DLL).
+   Without them the build has FSR 1 and bilinear. See
    [upscaling.md](upscaling.md#14-getting-the-sdk-files), and its
    [line-endings note](upscaling.md#55-line-endings-and-the-game-code-id) if you build from a Windows checkout.
 4. **Build**, from an MSYS2 UCRT64 shell:
@@ -168,17 +169,16 @@ Translation mods replace one English text: the US one (Settings > Game > Languag
   keeps battles much smoother (the battle lighting's cost grows with the pixel count). 150% or 200% renders above
   your display and shrinks the image to it: the smoothest edges, if your GPU has room. **Sharpening** (Default, High,
   Low or Off) sets how crisp the final image is; Default doesn't sharpen at Match display.
-- **Upscaler:** AMD FSR 3, AMD FSR 4 (Radeon GPUs whose driver offers it; FSR 3 where not) and NVIDIA DLSS (GeForce RTX) are
+- **Upscaler:** AMD FSR 3, AMD FSR 4 (Radeon GPUs whose driver offers it; FSR 3 where not), NVIDIA DLSS (GeForce RTX), and Intel XeSS (Windows) are
   temporal upscalers. While
   one of them is selected, **Upscaler quality** sets the render size instead of Internal resolution. Its Native level
-  is anti-aliasing only: DLAA with DLSS, Native AA with FSR. Anti-aliasing (SMAA) is greyed out, because they
+  is anti-aliasing only: DLAA with DLSS, Native AA with FSR, and AA with XeSS. Anti-aliasing (SMAA) is greyed out, because they
   anti-alias the image themselves. See [upscaling.md](upscaling.md).
-- **Getting FSR 3 / 4 and DLSS (Windows, once):** they need files from AMD and NVIDIA that we aren't allowed to
-  include, so the game fetches them for you. In **Settings > Video**, pick the upscaler; a **Get AMD FSR** or
-  **Get NVIDIA DLSS** row appears under it. Choose it, read the vendor's licence and accept it: the game downloads
+- **Getting FSR 3 / 4, DLSS and XeSS (Windows, once).** In **Settings > Video**, pick the upscaler. Select **Get AMD FSR**,
+  **Get NVIDIA DLSS**, or **Get Intel XeSS**, then read and accept the vendor's licence. The game downloads
   the files from the vendor's own GitHub page, checks them, and puts them next to `fe3hrecomp.exe` (with a copy of
   the licence). FSR 3 / 4 work right away (a 36 MB download); DLSS (63 MB, plus a few seconds to build the small
-  bridge `fe3h-dlss.dll` that connects the game to it) works after a restart. Until then the game uses AMD FSR 1, and
+  bridge `fe3h-dlss.dll` that connects the game to it) and XeSS (78 MB) work after a restart. Until then the game uses AMD FSR 1, and
   the row says why. An update of the game keeps these files; if a new version needs DLSS set up again, the row
   comes back. Nothing is downloaded unless you accept the licence.
 - **Keyboard and mouse:** WASD moves, E / Q confirm / back, F / R are X / Y, Z / C are L / R, 1 / 3 are ZL / ZR,
@@ -276,6 +276,9 @@ Nothing owned by Nintendo is ever committed: no game files, no extracted or gene
   bridge of ours (`runtime/dlss/`, MIT) that each player's PC builds from NVIDIA's DLSS SDK after they accept
   NVIDIA's licence (Get NVIDIA DLSS). NVIDIA's files are never bundled, and the game itself contains no NVIDIA code.
   NVIDIA and DLSS are trademarks of NVIDIA Corporation.
+- **Intel XeSS:** the Windows Vulkan renderer uses XeSS Super Resolution through Intel's MIT-licensed API headers
+  (`third_party/xess`). Get Intel XeSS fetches the XeSS SDK v3.0.2 runtime from Intel after you accept its licence.
+  Intel and XeSS are trademarks of Intel Corporation or its subsidiaries.
 - **Libraries:** [SDL 3](https://libsdl.org) (zlib), [FFmpeg](https://ffmpeg.org) (LGPL),
   [Dear ImGui](https://github.com/ocornut/imgui) (MIT),
   [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) (MIT),

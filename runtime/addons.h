@@ -4,6 +4,7 @@
 //                  fe3hrecomp.exe (used right away)
 //   NVIDIA DLSS:   NVIDIA's DLSS SDK files from GitHub; fe3h-dlss.dll (runtime/dlss/) is built from them with the zig
 //                  shipped with the game, and put next to the exe with nvngx_dlss.dll (used from the next start)
+//   Intel XeSS:    libxess.dll from Intel's XeSS SDK on GitHub, next to the exe (used from the next start)
 // Every file is a pinned version, checked against its SHA-256 before it is used. Windows only.
 #pragma once
 #include <stdbool.h>
@@ -12,7 +13,7 @@
 extern "C" {
 #endif
 
-typedef enum { ADDON_FSR, ADDON_DLSS, ADDON_COUNT } AddonKind;
+typedef enum { ADDON_FSR, ADDON_DLSS, ADDON_XESS, ADDON_COUNT } AddonKind;
 
 typedef enum {
     ADDON_IDLE,

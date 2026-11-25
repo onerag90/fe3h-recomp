@@ -33,6 +33,7 @@ void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain
 TexBackend *ups_ui_attachment(NvnTexture *t, NvnTexture *color, int ncolor);
 bool ups_ui_active(void);
 bool ups_ui_enabled(void);
+void ups_ui_new_guest_boot(void);  // reopen the cold menu gate when the guest restarts
 bool ups_ui_requested(void);  // Settings > Video "Sharp menus and text", or LARECOMP_OUTPUT_UI (off with LARECOMP_UPS_SHIFT)
 int ups_ui_forced(void);  // LARECOMP_OUTPUT_UI=1 / =0 overrides the setting for the session: 1 / 0, else -1
 void ups_ui_unavailable(void);  // discard output-UI state when post_process skips the temporal path
@@ -50,6 +51,9 @@ bool ups_temporal_selected(void);
 bool ups_dlss_needs_files(void);
 // DLSS crashed (this run, or blocked after a crash with this driver): the menu offers Set up NVIDIA DLSS again
 bool ups_dlss_crashed(void);
+bool ups_xess_needs_files(void);
+bool ups_xess_needs_restart(void);
+bool ups_xess_input_size(uint32_t ow, uint32_t oh, int quality, uint32_t *iw, uint32_t *ih);
 // what the menu shows: "" when the chosen upscaler works here, else why not (static string)
 const char *ups_status(int upscaler);
 // What scales the image: the chosen upscaler, or UPSCALE_FSR1 when a temporal one is chosen but unavailable (missing DLL,
@@ -61,3 +65,13 @@ const char *ups_overlay_line(void);
 // device.c: extensions DLSS needs (NVIDIA only; none elsewhere). Returns the count written to out (max).
 int ups_instance_extensions(const char **out, int max);
 int ups_device_extensions(VkPhysicalDevice pd, const char **out, int max);
+// XeSS startup negotiation. Extension arrays belong to the loaded SDK.
+bool ups_xess_instance_requirements(const char *const **exts, uint32_t *count, uint32_t *api);
+bool ups_xess_device_requirements(const char *const **exts, uint32_t *count);
+bool ups_xess_device_features(VkPhysicalDeviceFeatures2 *f, VkPhysicalDeviceVulkan12Features *f12,
+                              VkPhysicalDeviceVulkan13Features *f13,
+                              VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT *md, bool mutable_ext);
+void ups_xess_device_ready(void);
+void ups_xess_reject(const char *reason);
+void ups_xess_reset(void);
+void ups_xess_retire_inactive(void);  // after submission, outside rendering

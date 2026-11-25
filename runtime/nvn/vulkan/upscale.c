@@ -29,11 +29,18 @@
 #endif
 
 bool renderer_texture_presented(NvnTexture *t);
+uint64_t renderer_present_count(void);
 uint32_t nvn_depth_mode(void);
 VkSampler vk_default_sampler(bool linear);
 
-static bool temporal(int u) { return u == UPSCALE_FSR3 || u == UPSCALE_FSR4 || u == UPSCALE_DLSS; }
+static bool temporal(int u) { return u == UPSCALE_FSR3 || u == UPSCALE_FSR4 || u == UPSCALE_DLSS || u == UPSCALE_XESS; }
+static int temporal_quality(void) { return g_settings.upscaler == UPSCALE_XESS ? g_settings.xess_quality : g_settings.ups_quality; }
 static bool ui_provider_ready(void);
+static bool ui_seen_scene;
+
+void ups_ui_new_guest_boot(void) {
+    ui_seen_scene = false;
+}
 // ================================================================== per-frame tracking (camera, jitter, the cut)
 static struct {
     float vp[16];            // this frame's camera view-projection (unjittered, column-major), valid: vp_ok
@@ -50,6 +57,8 @@ static struct {
     bool inverted, infinite; // depth convention, from the matrix
     float near_, fov;
     bool last_upscaled;      // the previous frame went through the upscaler (else history reset)
+    bool xess_reversed_depth;
+    int last_upscaler;
     uint32_t last_rw, last_rh, last_ow, last_oh;
     uint64_t t_prev;
     NvnTexture *gdepth;           // the G-buffer's depth (the scene depth)
@@ -96,6 +105,7 @@ bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *u
         for (int o = 0; o <= 4 && vpo < 0; o += 4)
             if (ubos[0].size >= (uint64_t)(o + 16) * 4 && is_perspective(ubos[0].p + o)) vpo = o;
     if (vpo >= 0) {
+        ui_seen_scene = true;
         ups_ui_access(NULL, "3D camera appeared after menu draws");
         memcpy(g.vp, ubos[0].p + vpo, sizeof g.vp);
         g.vp_ok = true;
@@ -156,8 +166,9 @@ static float halton(uint32_t i, uint32_t b) {
 // ================================================================== GPU passes: images, pipelines
 // Images of their own: 0 snapshot (the presented image's format), 1 motion vectors (RG16F), 2 depth (R32F),
 // 3 UI mask (R8), 4 output (RGBA8, storage)
-enum { IMG_SNAP, IMG_MV, IMG_DEPTH, IMG_MASK, IMG_OUT, IMG_COMP, IMG_BG, IMG_N };  // (5: the upscaled scene + the UI)
+enum { IMG_SNAP, IMG_MV, IMG_DEPTH, IMG_MASK, IMG_OUT, IMG_COMP, IMG_BG, IMG_XESS_IN, IMG_XESS_OUT, IMG_N };
 static TexBackend imgs[IMG_N];
+static uint64_t xess_last_use;  // timeline value of the last recorded use of the XeSS context or linear images
 
 // One of this module's own images (imgs[]): created on first use, recreated when the size or format changes.
 static TexBackend *ups_image(int i, uint32_t w, uint32_t h, VkFormat f) {
@@ -170,13 +181,22 @@ static TexBackend *ups_image(int i, uint32_t w, uint32_t h, VkFormat f) {
     }
     if (!d->image) {
         VkImageUsageFlags u = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        if (i != IMG_SNAP) u |= VK_IMAGE_USAGE_STORAGE_BIT;
-        if (i == IMG_MV || i == IMG_DEPTH || i == IMG_MASK || i == IMG_COMP) u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (i != IMG_SNAP && i != IMG_XESS_IN) u |= VK_IMAGE_USAGE_STORAGE_BIT;
+        if (i == IMG_MV || i == IMG_DEPTH || i == IMG_MASK || i == IMG_OUT || i == IMG_COMP || i == IMG_XESS_IN)
+            u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = f,
                                 .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
                                 .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = u};
         VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
-        VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &d->image, &d->mem, NULL));
+        VkResult result = vmaCreateImage(g_vk.vma, &ci, &ai, &d->image, &d->mem, NULL);
+        if (result != VK_SUCCESS && (i == IMG_XESS_IN || i == IMG_XESS_OUT)) {
+            LOG("[xess] linear %s image allocation at %ux%u returned %d\n",
+                i == IMG_XESS_IN ? "input" : "output", w, h, result);
+            d->image = VK_NULL_HANDLE;
+            d->mem = VK_NULL_HANDLE;
+            return NULL;
+        }
+        VK_CHECK(result);
         d->format = f; d->width = w; d->height = h; d->depth = 1; d->layers = 1; d->levels = 1;
         d->samples = 1; d->aspect = VK_IMAGE_ASPECT_COLOR_BIT; d->base_type = VK_IMAGE_VIEW_TYPE_2D;
         vk_image_init_layout(vk_cmd(), d->image, d->aspect);
@@ -188,6 +208,16 @@ static TexBackend *ups_image(int i, uint32_t w, uint32_t h, VkFormat f) {
 static VkImageView view_of(TexBackend *b, VkImageAspectFlags aspect) {
     static const VkComponentMapping id = {0};
     return vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, b->format, 0, 1, 0, 1, id, aspect);
+}
+
+// The XeSS post pass returns gamma-encoded RGBA8 for scanout and legacy composition.
+// Blitting into an sRGB attachment uses the SDK's linear output because Vulkan encodes it automatically.
+static TexBackend *ups_scene_blit_source(VkFormat dst) {
+    if (g_settings.upscaler == UPSCALE_XESS && (dst == VK_FORMAT_R8G8B8A8_SRGB || dst == VK_FORMAT_B8G8R8A8_SRGB)) {
+        xess_last_use = vk_pending_seq();
+        return &imgs[IMG_XESS_OUT];
+    }
+    return &imgs[IMG_OUT];
 }
 
 // ================================================================== output-resolution game UI
@@ -208,7 +238,7 @@ static struct {
     bool dirty, retained;
     VkImage retained_base;
     int retained_upscaler, retained_quality;
-    int ready_fsr;
+    int ready_provider;
     char retained_line[128];
 } ui;
 
@@ -393,7 +423,7 @@ void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain
         if (!ui_blittable(c) || c->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { ui_fallback("unsupported color image"); return; }
         vk_end_pass();
         if (!ui_image(&ui.image, c, w, h)) { ui_fallback("color allocation"); return; }
-        vk_ui_blit(g.cut && g.up_ok ? &imgs[IMG_OUT] : c, &ui.image);
+        vk_ui_blit(g.cut && g.up_ok ? ups_scene_blit_source(ui.image.format) : c, &ui.image);
         ui.color = color; ui.nd = ui.draws = 0; ui.active = true;
         extern uint32_t vk_view_gen;
         vk_view_gen++;
@@ -448,8 +478,9 @@ static VkDescriptorSetLayout sl;
 
 // fullscreen pass `fs` writing n colour targets of the given formats
 static VkPipeline ups_pipeline(const char *fs, int n, const VkFormat *fmt) {
-    static struct { const char *fs; VkPipeline p; } cache[4];
-    for (int i = 0; i < 4; i++) if (cache[i].p && cache[i].fs == fs) return cache[i].p;
+    static struct { const char *fs; VkPipeline p; } cache[6];
+    for (size_t i = 0; i < sizeof cache / sizeof *cache; i++)
+        if (cache[i].p && !strcmp(cache[i].fs, fs)) return cache[i].p;
     if (!pl) {
         VkDescriptorSetLayoutBinding b[3];
         for (uint32_t i = 0; i < 3; i++)
@@ -488,7 +519,8 @@ static VkPipeline ups_pipeline(const char *fs, int n, const VkFormat *fmt) {
                                        .pColorBlendState = &cb, .pDynamicState = &dy, .layout = pl};
     VkPipeline p;
     VK_CHECK(vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p));
-    for (int i = 0; i < 4; i++) if (!cache[i].p) { cache[i].fs = fs; cache[i].p = p; break; }
+    for (size_t i = 0; i < sizeof cache / sizeof *cache; i++)
+        if (!cache[i].p) { cache[i].fs = fs; cache[i].p = p; break; }
     return p;
 }
 
@@ -582,6 +614,15 @@ void ups_capture(void) {
     float pc[24] = {0};
     for (int i = 0; i < 16; i++) pc[i] = (float)r[i];
     pc[16] = nvn_depth_mode() == 0 ? 1.0f : 0.0f;
+    int u = g_settings.upscaler;
+    if (u == UPSCALE_XESS) {
+        pc[17] = 1.0f;  // XeSS consumes camera motion in render pixels; FSR and DLSS keep backward UV deltas.
+        // On the camera axis z_clip = a * w_clip + b, so z_ndc = a + b / w_clip.
+        // A positive b means depth decreases with distance, including finite reverse-Z projections.
+        double zw = cur[2] * cur[3] + cur[6] * cur[7] + cur[10] * cur[11];
+        double ww = cur[3] * cur[3] + cur[7] * cur[7] + cur[11] * cur[11];
+        g.xess_reversed_depth = ww > 0.0 && cur[14] - (zw / ww) * cur[15] > 0.0;
+    }
     pc[18] = 1.0f / (float)c->width;
     pc[19] = 1.0f / (float)c->height;
     TexBackend *mv = ups_image(IMG_MV, c->width, c->height, VK_FORMAT_R16G16_SFLOAT);
@@ -592,10 +633,7 @@ void ups_capture(void) {
     g.rw = c->width;
     g.rh = c->height;
     g.up_ok = ups_run_at_cut(cb, c);
-    if (ups_ui_requested()) {
-        int u = g_settings.upscaler;
-        ui.ready_fsr = g.up_ok && (u == UPSCALE_FSR3 || u == UPSCALE_FSR4) ? u : 0;
-    }
+    if (ups_ui_requested()) ui.ready_provider = g.up_ok ? u : 0;
 }
 
 // ================================================================== backends
@@ -611,15 +649,21 @@ static HMODULE load_next_to_exe(const char *name) {
     return LoadLibraryA(name);
 }
 
-// Whether a DLL sits next to fe3hrecomp.exe, without loading it (the menu asks before the first upscaled frame).
-static bool present_next_to_exe(const char *name) {
+static bool next_to_exe_attributes(const char *name, DWORD *attributes) {
     char p[1100];
-    if (!plat_exe_path(p, sizeof p - 64)) return true;  // (can't tell: say nothing)
+    if (!plat_exe_path(p, sizeof p - 64)) return false;
     char *s = strrchr(p, '\\'), *f = strrchr(p, '/');
-    if (f > s) s = f;
-    if (!s) return true;
+    if (f && (!s || f > s)) s = f;
+    if (!s) return false;
     snprintf(s + 1, sizeof p - (size_t)(s + 1 - p), "%s", name);
-    return GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES;
+    *attributes = GetFileAttributesA(p);
+    return true;
+}
+
+// The settings UI only reports a missing file when its location is known.
+static bool present_next_to_exe(const char *name) {
+    DWORD attributes;
+    return !next_to_exe_attributes(name, &attributes) || attributes != INVALID_FILE_ATTRIBUTES;
 }
 
 static VkFormat rgba_unorm(VkFormat f) { return f == VK_FORMAT_R8G8B8A8_SRGB ? VK_FORMAT_R8G8B8A8_UNORM : f == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM : f; }
@@ -642,6 +686,21 @@ static struct {
 
 // After the menu's Get AMD FSR put the DLL in (runtime/addons.c), a run that found none tries it again.
 static int fx_gen;
+// Cold FSR3 can use ordinary menu composition if its official local add-on
+// is present. Only the real scene evaluation proves it can run.
+static bool ffx_cold_menu_ready(void) {
+    static int checked_generation = -1;
+    static bool present;
+    int generation = addons_generation(ADDON_FSR);
+    if (checked_generation != generation) {
+        DWORD attributes;
+        present = next_to_exe_attributes("amd_fidelityfx_upscaler_vk.dll", &attributes) &&
+                  attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+        checked_generation = generation;
+    }
+    return !fx.tried && present;
+}
+
 static void ffx_retry_check(void) {
     if (fx.tried && !fx.ok && !fx.faulted && !fx.dll && addons_generation(ADDON_FSR) != fx_gen) {
         LOG("[fsr] amd_fidelityfx_upscaler_vk.dll is there now: trying it\n");
@@ -1171,17 +1230,76 @@ static bool ngx_run(VkCommandBuffer cb, TexBackend *color, TexBackend *out, bool
     }
     return true;
 }
+#include "xess_backend.h"
+#else
+bool ups_xess_input_size(uint32_t ow, uint32_t oh, int q, uint32_t *iw, uint32_t *ih) {
+    (void)ow; (void)oh; (void)q; (void)iw; (void)ih;
+    return false;
+}
+bool ups_xess_instance_requirements(const char *const **exts, uint32_t *count, uint32_t *api) {
+    (void)exts; (void)count; (void)api;
+    return false;
+}
+bool ups_xess_device_requirements(const char *const **exts, uint32_t *count) {
+    (void)exts; (void)count;
+    return false;
+}
+bool ups_xess_device_features(VkPhysicalDeviceFeatures2 *f, VkPhysicalDeviceVulkan12Features *f12,
+                              VkPhysicalDeviceVulkan13Features *f13, VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT *md,
+                              bool mutable_ext) {
+    (void)f; (void)f12; (void)f13; (void)md; (void)mutable_ext;
+    return false;
+}
+void ups_xess_device_ready(void) {}
+void ups_xess_reject(const char *reason) { (void)reason; }
+void ups_xess_reset(void) {}
+void ups_xess_retire_inactive(void) {}
 #endif  // _WIN32
 
 static char g_dbg[128];  // the last present's upscale, for the upscaler overlay (ups_overlay_line)
 const char *ups_overlay_line(void) {
     int u = g_settings.upscaler;
     if (temporal(u) && !ups_temporal_selected()) {  // (ups_present isn't called any more: say what runs instead)
-        static char fb[64];
+        static char fb[128];
+#ifdef _WIN32
+        if (u == UPSCALE_XESS) {
+            const char *why = ups_xess_needs_restart() ? "restart required" : xs.failure;
+            snprintf(fb, sizeof fb, "fallback: AMD FSR 1 (%s)", why ? why : "XeSS not ready");
+            return fb;
+        }
+#endif
         snprintf(fb, sizeof fb, "fallback: AMD FSR 1 (%s off)", u == UPSCALE_DLSS ? "DLSS" : "FSR 3 / 4");
         return fb;
     }
     return g_dbg;
+}
+
+#ifdef _WIN32
+typedef enum { XESS_SETUP_NONE, XESS_SETUP_FILES, XESS_SETUP_RESTART, XESS_SETUP_PATH_ERROR } XessSetup;
+
+static XessSetup xess_setup(void) {
+    // A skipped or missing DLL can be offered on selection. Only startup can negotiate Vulkan for it.
+    if (xs.disabled || (!xs.skipped && !xs.missing)) return XESS_SETUP_NONE;
+    wchar_t path[4096];
+    if (!xess_dll_path(path, sizeof path / sizeof *path)) return XESS_SETUP_PATH_ERROR;
+    return xess_dll_present(path) ? XESS_SETUP_RESTART : XESS_SETUP_FILES;
+}
+#endif
+
+bool ups_xess_needs_files(void) {
+#ifdef _WIN32
+    return xess_setup() == XESS_SETUP_FILES;
+#else
+    return false;
+#endif
+}
+
+bool ups_xess_needs_restart(void) {
+#ifdef _WIN32
+    return xess_setup() == XESS_SETUP_RESTART;
+#else
+    return false;
+#endif
 }
 
 // An NVIDIA GPU, but no fe3h-dlss.dll this game can use (none, another version's, or one that doesn't load): the
@@ -1209,8 +1327,9 @@ bool ups_temporal_selected(void) {
 #ifdef _WIN32
     int u = g_settings.upscaler;
     if (!temporal(u)) return false;
-    if (u != UPSCALE_DLSS) ffx_retry_check();
+    if (u == UPSCALE_XESS) return xs.negotiated && !xs.failure;
     if (u == UPSCALE_DLSS) return ng.ok && (!ng.init_tried || ng.init_ok);  // (loaded at start-up; started on first use)
+    ffx_retry_check();
     return !fx.tried || fx.ok;
 #else
     return false;
@@ -1220,7 +1339,22 @@ bool ups_temporal_selected(void) {
 // Why the chosen upscaler can't be used here (shown in the menu and the upscaler overlay), or "" when it works.
 const char *ups_status(int u) {
 #ifdef _WIN32
-    if (u == UPSCALE_DLSS) {
+    if (u == UPSCALE_XESS) {
+        XessSetup setup = xess_setup();
+        if (setup == XESS_SETUP_RESTART)
+            return "Restart the game to use Intel XeSS. Until then AMD FSR 1 is used.";
+        if (setup == XESS_SETUP_FILES)
+            return "libxess.dll is missing. AMD FSR 1 is used instead.";
+        if (setup == XESS_SETUP_PATH_ERROR && !xs.failure)
+            return "Can't locate the XeSS install folder. AMD FSR 1 is used instead.";
+        if (xs.skipped && xs.disabled)
+            return "XeSS blocked by LARECOMP_NO_XESS. AMD FSR 1 is used instead.";
+        if (xs.failure) {
+            static char reason[160];
+            snprintf(reason, sizeof reason, "%s. AMD FSR 1 is used instead.", xs.failure);
+            return reason;
+        }
+    } else if (u == UPSCALE_DLSS) {
         if (ng.fail == NG_DISABLED) return "NVIDIA DLSS is turned off (LARECOMP_NO_DLSS). AMD FSR 1 is used instead.";
         if ((ng.fail == NG_NO_BRIDGE || ng.fail == NG_OLD_BRIDGE || ng.fail == NG_BLOCKED || ng.fail == NG_FAULT) &&
             addons_generation(ADDON_DLSS))
@@ -1260,16 +1394,28 @@ const char *ups_status(int u) {
 int ups_effective_upscaler(void) {
     int u = g_settings.upscaler;
     if (!temporal(u)) return u;
+#ifdef _WIN32
+    if (u == UPSCALE_XESS && xs.frame_failure) return UPSCALE_FSR1;
+#endif
     return ups_temporal_selected() ? u : UPSCALE_FSR1;
 }
 
-// A successful FSR scene dispatch establishes that the chosen upscaler can be used for pure menus.
-// Upstream loads FSR lazily at the cut. This check never loads a DLL or queries a version.
 static bool ui_provider_ready(void) {
 #ifdef _WIN32
     if (!ups_temporal_selected()) return false;
     int u = g_settings.upscaler;
-    return u == UPSCALE_DLSS || (g.vp_ok ? g.cut && g.up_ok : ui.ready_fsr == u);
+    if (u == UPSCALE_DLSS) return true;
+    if (g.vp_ok) return g.cut && g.up_ok;
+    if (ui.ready_provider == u) return true;
+    if (ui_seen_scene) return false;
+    // XeSS must also have a valid cached input recommendation for this target.
+    if (u == UPSCALE_XESS)
+        return xs.size.output.x == g.out_w && xs.size.output.y == g.out_h &&
+               xs.size.quality == xess_quality(g_settings.xess_quality) &&
+               xs.size.optimal.x && xs.size.optimal.x <= g.out_w &&
+               xs.size.optimal.y && xs.size.optimal.y <= g.out_h;
+    // The shared AMD DLL does not establish whether FSR4 can run.
+    return u == UPSCALE_FSR3 && ffx_cold_menu_ready();
 #else
     return false;
 #endif
@@ -1287,7 +1433,8 @@ void ups_ui_unavailable(void) {
     if (ui.active) ui_fallback("temporal provider unavailable");
     ui_frame_end();
     ui.retained = false;
-    ui.ready_fsr = 0;
+    ui.ready_provider = 0;
+    if (g_settings.upscaler == UPSCALE_XESS) g.prev_ok = g.last_upscaled = g.vp_ok = g.armed = g.cut = false;
 }
 
 static void frame_end(bool upscaled, uint32_t ow, uint32_t oh) {
@@ -1297,6 +1444,7 @@ static void frame_end(bool upscaled, uint32_t ow, uint32_t oh) {
         g.prev_ok = true;
     } else if (!upscaled) g.prev_ok = false;
     g.last_upscaled = upscaled;
+    g.last_upscaler = g_settings.upscaler;
     g.vp_ok = g.armed = g.cut = false;
     g.n_gb = g.n_gb_cam = 0;
     g.used_idx = -1;
@@ -1378,11 +1526,17 @@ static bool ffx_run_guarded(VkCommandBuffer cb, int kind, TexBackend *color, Tex
 // jittered one (semi-transparent UI edges shimmered when the UI was laid over the result afterwards).
 static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
 #ifdef _WIN32
-    uint32_t ow = g.out_w, oh = g.out_h;
-    if (!ow || !oh || c->width > ow + 1 || c->height > oh + 1 || getenv("LARECOMP_UPS_SHIFT")) return false;
     int u = g_settings.upscaler;
+    xs.frame_failure = NULL;
+    uint32_t ow = g.out_w, oh = g.out_h;
+    if (!ow || !oh || getenv("LARECOMP_UPS_SHIFT")) return false;
+    if (c->width > ow + 1 || c->height > oh + 1) {
+        if (u == UPSCALE_XESS) xs.frame_failure = "input larger than XeSS output";
+        return false;
+    }
     TexBackend *out = ups_image(IMG_OUT, ow, oh, VK_FORMAT_R8G8B8A8_UNORM);
     bool reset = !g.last_upscaled || !g.prev_ok || g.rw != g.last_rw || g.rh != g.last_rh || ow != g.last_ow || oh != g.last_oh;
+    if (u == UPSCALE_XESS) reset |= g.last_upscaler != u;
     static int trace = -1;  // LARECOMP_UPS_TRACE=1: each upscaled frame's inputs
     if (trace < 0) trace = getenv("LARECOMP_UPS_TRACE") != NULL;
     if (trace)
@@ -1394,6 +1548,7 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
     if (dt > 100) dt = 100;
     bool ok = false;
     if (u == UPSCALE_DLSS) ok = ngx_run_guarded(cb, &imgs[IMG_SNAP], out, reset, dt);
+    else if (u == UPSCALE_XESS) ok = xess_run(cb, &imgs[IMG_SNAP], out, reset);
     else {
         int kind = u;
         if (kind == UPSCALE_FSR4 && !(fx.fsr4_checked && !fx.fsr4_ok)) {
@@ -1408,7 +1563,8 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
     VkImageBlit bl = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .srcOffsets = {{0, 0, 0}, {(int32_t)ow, (int32_t)oh, 1}},
                       .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                       .dstOffsets = {{0, 0, 0}, {(int32_t)c->width, (int32_t)c->height, 1}}};
-    vkCmdBlitImage(cb, out->image, VK_IMAGE_LAYOUT_GENERAL, c->image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_LINEAR);
+    TexBackend *scene = ups_scene_blit_source(c->format);
+    vkCmdBlitImage(cb, scene->image, VK_IMAGE_LAYOUT_GENERAL, c->image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_LINEAR);
     vk_full_barrier(cb);
     // what the game's image holds before the UI: the UI mask is what differs from it at the present
     TexBackend *bg = ups_image(IMG_BG, c->width, c->height, c->format);
@@ -1421,7 +1577,8 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
     static uint32_t lw, lh, low, loh;
     static int lu = -1;
     if (lw != c->width || lh != c->height || low != ow || loh != oh || lu != u)
-        LOG("[upscale] %s %ux%u -> %ux%u\n", u == UPSCALE_DLSS ? "dlss" : u == UPSCALE_FSR4 && fx.fsr4_ok ? "fsr4" : "fsr3",
+        LOG("[upscale] %s %ux%u -> %ux%u\n", u == UPSCALE_XESS ? "xess" :
+            u == UPSCALE_DLSS ? "dlss" : u == UPSCALE_FSR4 && fx.fsr4_ok ? "fsr4" : "fsr3",
             c->width, c->height, ow, oh);
     lw = c->width; lh = c->height; low = ow; loh = oh; lu = u;
     return true;
@@ -1441,12 +1598,13 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
     // F1 / a paused game may re-present without executing any guest draws. Keep the last output attachment;
     // using the guest copy would throw away its raster detail. Any new draw/clear/copy invalidates this reuse.
     if (ui.retained && !ui.dirty && ups_ui_enabled() && b && b->image == ui.retained_base &&
-        ui.retained_upscaler == g_settings.upscaler && ui.retained_quality == g_settings.ups_quality &&
+        ui.retained_upscaler == g_settings.upscaler && ui.retained_quality == temporal_quality() &&
         ui.image.width == ow && ui.image.height == oh) {
         memcpy(g_dbg, ui.retained_line, sizeof g_dbg);
         return view_of(&ui.image, VK_IMAGE_ASPECT_COLOR_BIT);
     }
     ui.retained = false;
+    if (!g.cut) xs.frame_failure = NULL;
     bool output_ui = ui.active && ups_ui_enabled() && ui.color && ui.color->backend == b && ui.image.width == ow && ui.image.height == oh;
     if (!ui_sync()) {
         ui_legacy_state("depth shader transfer failed at present");
@@ -1488,7 +1646,12 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
     {   // (upscaler overlay: what ran this frame)
         int u = g_settings.upscaler;
         if (!ups_temporal_selected()) g_dbg[0] = 0;
+        else if (!ok && u == UPSCALE_XESS && xs.frame_failure)
+            snprintf(g_dbg, sizeof g_dbg, "fallback: AMD FSR 1 (%s)", xs.frame_failure);
         else if (!ok) snprintf(g_dbg, sizeof g_dbg, "idle (no 3D scene this frame)");
+        else if (u == UPSCALE_XESS)
+            snprintf(g_dbg, sizeof g_dbg, "XeSS-SR %u.%u.%u%s %ux%u -> %ux%u", xs.version.major, xs.version.minor,
+                     xs.version.patch, xs.active.qualitySetting == XESS_QUALITY_SETTING_AA ? " (AA)" : "", g.rw, g.rh, ow, oh);
         else snprintf(g_dbg, sizeof g_dbg, "%s %ux%u -> %ux%u",
                       u == UPSCALE_DLSS ? (ng.q == FE3H_DLSS_DLAA ? "DLSS (DLAA)" : "DLSS")
                                         : u == UPSCALE_FSR4 && fx.fsr4_ok ? "FSR 4" : "FSR 3",
@@ -1513,7 +1676,7 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
     ui.retained = output_ui;
     ui.retained_base = b ? b->image : VK_NULL_HANDLE;
     ui.retained_upscaler = g_settings.upscaler;
-    ui.retained_quality = g_settings.ups_quality;
+    ui.retained_quality = temporal_quality();
     memcpy(ui.retained_line, g_dbg, sizeof g_dbg);
     ui.dirty = false;
     if (!ok && getenv("LARECOMP_UPS_TRACE"))

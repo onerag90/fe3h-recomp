@@ -7,17 +7,23 @@ enum { RES_MATCH = 0, /* 1..8 = 1x..8x */ RES_DYNAMIC = 9, RES_Q75 = 10, RES_Q25
        RES_S150 = 13, RES_S200 = 14 /* 150% / 200% of the display: supersampled, shrunk to the window */ };
 // (11 was 67% of the display: larecomp.ini "67%" now loads as RES_Q75)
 enum { UPSCALE_BILINEAR = 0, UPSCALE_METALFX = 1 /* macOS */, UPSCALE_FSR1 = 2 /* Windows: AMD FSR 1 */,
-       // Windows, temporal (runtime/nvn/vulkan/upscale.c): AMD FSR 3, AMD FSR 4 (AMD Radeon RX 9000; else FSR 3), NVIDIA DLSS
-       UPSCALE_FSR3 = 3, UPSCALE_FSR4 = 4, UPSCALE_DLSS = 5 };
-#define UPSCALE_TEMPORAL(u) ((u) == UPSCALE_FSR3 || (u) == UPSCALE_FSR4 || (u) == UPSCALE_DLSS)
+       // Windows temporal upscalers (runtime/nvn/vulkan/upscale.c)
+       UPSCALE_FSR3 = 3, UPSCALE_FSR4 = 4, UPSCALE_DLSS = 5, UPSCALE_XESS = 6 };
+#define UPSCALE_TEMPORAL(u) ((u) == UPSCALE_FSR3 || (u) == UPSCALE_FSR4 || (u) == UPSCALE_DLSS || (u) == UPSCALE_XESS)
 // the temporal upscalers' quality modes: the render size as a share of the display (ups_quality_scale)
 enum { UPQ_NATIVE = 0 /* DLAA / native AA */, UPQ_QUALITY, UPQ_BALANCED, UPQ_PERFORMANCE, UPQ_ULTRA, UPQ_N };
-// UPQ_NATIVE's name: each vendor's own (NVIDIA: DLAA, AMD: Native AA), plain "Native" while no temporal upscaler is chosen
+// UPQ_NATIVE's name in the selected upscaler's quality menu.
 static inline const char *ups_native_name(int upscaler) {
+    if (upscaler == UPSCALE_XESS) return "AA";
     return upscaler == UPSCALE_DLSS ? "Native (DLAA)" : UPSCALE_TEMPORAL(upscaler) ? "Native AA" : "Native";
 }
 static inline double ups_quality_scale(int q) {
     static const double s[UPQ_N] = {1.0, 1.0 / 1.5, 1.0 / 1.7, 0.5, 1.0 / 3.0};  // (AMD's / NVIDIA's ratios)
+    return q >= 0 && q < UPQ_N ? s[q] : s[UPQ_QUALITY];
+}
+static inline double ups_quality_scale_for(int upscaler, int q) {
+    if (upscaler != UPSCALE_XESS) return ups_quality_scale(q);
+    static const double s[UPQ_N] = {1.0, 1.0 / 1.7, 0.5, 1.0 / 2.3, 1.0 / 3.0};
     return q >= 0 && q < UPQ_N ? s[q] : s[UPQ_QUALITY];
 }
 #ifdef __APPLE__
@@ -50,6 +56,7 @@ typedef struct {
     int res_mode;        // RES_MATCH, 1..4 (N x the Switch's 1080p), RES_DYNAMIC, RES_Q75/50/25 (share of the display)
     int upscaler;        // UPSCALE_*: how a lower internal resolution reaches the window (MetalFX: macOS, FSR 1: Windows)
     int ups_quality;     // UPQ_*: FSR 3 / 4, DLSS: the render size (in place of res_mode while one of them is chosen)
+    int xess_quality;    // UPQ_*: Intel XeSS keeps its own quality choice
     int antialias;       // AA_*: anti-aliasing of the game image before it is scaled to the window
     int sharpness;       // SHARP_*: sharpening of the final image (Vulkan; macOS: MetalFX's own)
     int shader_wait;     // SHADER_WAIT_*: draws wait for shaders still building (no pop-in) or are skipped
@@ -79,7 +86,7 @@ typedef struct {
     bool aspect_asked;   // the start screen's one-time "authentic 16:9 or unlocked?" question was answered
     bool menu_tip_seen;  // the start screen's one-time "how to open the menu" note was shown (first PLAY ever)
     bool smooth_portraits; // battle-map unit portraits: the diamond's edge from the game's smooth mask (exec.c draw_)
-    bool output_ui;      // FSR 3 / 4, DLSS: menus, text and HUD at the output size (upscale.c ups_ui_requested); default off
+    bool output_ui;      // temporal upscalers: menus, text and HUD at the output size (upscale.c ups_ui_requested); default off
     int update_check;    // UPDATE_*: check git.onerag90.de for a newer release when the start screen opens
     // cheats (runtime/ui/cheats.mm), applied every frame while a save is loaded
     bool cheat_hearts;   // health kept full

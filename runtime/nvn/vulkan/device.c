@@ -22,6 +22,29 @@ VkG g_vk;
 static SDL_Window *window;
 static atomic_bool ui_ready;
 static VkDebugUtilsMessengerEXT messenger;
+static bool has_ext(VkExtensionProperties *e, uint32_t n, const char *name);
+
+static bool extension_enabled(const char *const *list, uint32_t n, const char *name) {
+    for (uint32_t i = 0; i < n; i++) if (!strcmp(list[i], name)) return true;
+    return false;
+}
+
+static bool append_xess_extensions(const char **ext, uint32_t *count, const char *const *required, uint32_t n,
+                                   VkExtensionProperties *available, uint32_t na) {
+    uint32_t end = *count;
+    for (uint32_t i = 0; i < n; i++) {
+        const char *name = required[i];
+        if (extension_enabled(ext, end, name)) continue;
+        if (!has_ext(available, na, name)) {
+            LOG("[xess] required Vulkan extension %s missing\n", name);
+            ups_xess_reject("XeSS Vulkan extension is missing");
+            return false;
+        }
+        ext[end++] = name;
+    }
+    *count = end;
+    return true;
+}
 
 // ================================================================== instance / device
 static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT type,
@@ -33,45 +56,72 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBi
 }
 
 // LARECOMP_VK_VALIDATION=1: Khronos validation layer (MSYS2 package vulkan-validation-layers)
-// Upscalers: adds the instance extensions NVIDIA DLSS (NGX) asks for, when the driver has them
-// (ups_instance_extensions); the extension array has room for them.
 static void create_instance(void) {
     Uint32 n_sdl = 0;
     const char *const *sdl_ext = SDL_Vulkan_GetInstanceExtensions(&n_sdl);
-    const char *ext[32];
+    uint32_t na = 0;
+    VK_CHECK(vkEnumerateInstanceExtensionProperties(NULL, &na, NULL));
+    VkExtensionProperties *ia = calloc(na ? na : 1, sizeof *ia);
+    const char **ext = calloc((size_t)n_sdl + na + 1, sizeof *ext);
+    if (!ia || !ext) FATAL("Vulkan instance extension allocation failed\n");
+    VK_CHECK(vkEnumerateInstanceExtensionProperties(NULL, &na, ia));
     uint32_t n_ext = 0;
-    for (Uint32 i = 0; i < n_sdl && n_ext < 14; i++) ext[n_ext++] = sdl_ext[i];
+    for (Uint32 i = 0; i < n_sdl; i++) ext[n_ext++] = sdl_ext[i];
     {   // what NVIDIA DLSS needs (upscale.c; none without an NVIDIA driver), when the driver has it
-        const char *ue[8];
-        int nu = ups_instance_extensions(ue, 8);
-        uint32_t na = 0;
-        vkEnumerateInstanceExtensionProperties(NULL, &na, NULL);
-        VkExtensionProperties *ia = calloc(na ? na : 1, sizeof *ia);
-        vkEnumerateInstanceExtensionProperties(NULL, &na, ia);
-        for (int i = 0; i < nu && n_ext < 30; i++) {
-            bool dup = false, have = false;
-            for (uint32_t j = 0; j < n_ext; j++) dup |= !strcmp(ext[j], ue[i]);
-            for (uint32_t j = 0; j < na; j++) have |= !strcmp(ia[j].extensionName, ue[i]);
-            if (!dup && have) ext[n_ext++] = ue[i];
-        }
-        free(ia);
+        const char *ue[32];
+        int nu = ups_instance_extensions(ue, 32);
+        for (int i = 0; i < nu; i++)
+            if (!extension_enabled(ext, n_ext, ue[i]) && has_ext(ia, na, ue[i])) ext[n_ext++] = ue[i];
     }
     bool validate = getenv("LARECOMP_VK_VALIDATION") != NULL;
-    if (validate) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+    bool debug_ext = validate && !extension_enabled(ext, n_ext, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    if (debug_ext) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
     const char *layers[] = {"VK_LAYER_KHRONOS_validation"};
     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "LARecomp",
                              .pEngineName = "LARecomp", .apiVersion = VK_API_VERSION_1_3};
+    uint32_t base_count = n_ext, xess_count = 0, xess_api = 0;
+    const char *const *xess_ext = NULL;
+    bool xess = ups_xess_instance_requirements(&xess_ext, &xess_count, &xess_api);
+    if (xess && xess_api > app.apiVersion) {
+        uint32_t loader_api = 0;
+        if (vkEnumerateInstanceVersion(&loader_api) != VK_SUCCESS || loader_api < xess_api) {
+            ups_xess_reject("Vulkan loader version is too old for XeSS");
+            xess = false;
+        }
+    }
+    if (xess) xess = append_xess_extensions(ext, &n_ext, xess_ext, xess_count, ia, na);
+    if (xess && xess_api > app.apiVersion) app.apiVersion = xess_api;
+    free(ia);
     VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
                                .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext,
                                .enabledLayerCount = validate ? 1 : 0, .ppEnabledLayerNames = layers};
     VkResult r = vkCreateInstance(&ci, NULL, &g_vk.inst);
+    if (r == VK_ERROR_LAYER_NOT_PRESENT && validate) {
+        LOG("[vk] validation layer unavailable (%d); continuing without\n", r);
+        ci.enabledLayerCount = 0;
+        validate = false;
+        if (debug_ext && !(xess && extension_enabled(xess_ext, xess_count, VK_EXT_DEBUG_UTILS_EXTENSION_NAME))) {
+            memmove(ext + base_count - 1, ext + base_count, (ci.enabledExtensionCount - base_count) * sizeof *ext);
+            base_count--;
+            ci.enabledExtensionCount--;
+        }
+        r = vkCreateInstance(&ci, NULL, &g_vk.inst);
+    }
+    if (r != VK_SUCCESS && xess) {
+        LOG("[xess] vkCreateInstance returned %d, retrying baseline\n", r);
+        ups_xess_reject("Vulkan instance creation with XeSS failed");
+        ci.enabledExtensionCount = base_count;
+        app.apiVersion = VK_API_VERSION_1_3;
+        r = vkCreateInstance(&ci, NULL, &g_vk.inst);
+    }
     if (r != VK_SUCCESS && validate) {
         LOG("[vk] validation layer unavailable (%d); continuing without\n", r);
         ci.enabledLayerCount = 0;
-        ci.enabledExtensionCount--;
+        if (debug_ext) ci.enabledExtensionCount--;
         validate = false;
         r = vkCreateInstance(&ci, NULL, &g_vk.inst);
     }
+    free(ext);
     if (r != VK_SUCCESS) FATAL("vkCreateInstance: %d (is a Vulkan 1.3 driver installed?)\n", r);
     if (validate) {
         PFN_vkCreateDebugUtilsMessengerEXT f =
@@ -209,13 +259,13 @@ static void *pipeline_cache_saver(void *a) {  // every 3 minutes, when it change
     return NULL;
 }
 
-// Upscalers: adds the device extensions DLSS asks for (ups_device_extensions); the extension array grew from 10 to 32.
 static void create_device(void) {
     uint32_t ne = 0;
-    vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL);
-    VkExtensionProperties *ep = calloc(ne, sizeof *ep);
-    vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, ep);
-    const char *ext[32];
+    VK_CHECK(vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL));
+    VkExtensionProperties *ep = calloc(ne ? ne : 1, sizeof *ep);
+    const char **ext = calloc((size_t)ne + 1, sizeof *ext);
+    if (!ep || !ext) FATAL("Vulkan device extension allocation failed\n");
+    VK_CHECK(vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, ep));
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     // (the output-resolution UI's one-pass depth / stencil copy, upscale.c: enabled wherever offered, since the menu can
@@ -234,7 +284,6 @@ static void create_device(void) {
     if (budget) ext[n_ext++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
     bool dbc_ext = has_ext(ep, ne, VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME);
     g_fault_ext = fault;
-    free(ep);
 
     // features the backend relies on (all present on current desktop drivers)
     VkPhysicalDeviceDepthBiasControlFeaturesEXT dbc_have = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT};
@@ -258,13 +307,10 @@ static void create_device(void) {
     g_vk.bias_exact = g_vk.bias_unorm && dbc_have.depthBiasExact;
     if (g_vk.bias_unorm) ext[n_ext++] = VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME;
     {   // NVIDIA DLSS's (upscale.c: those the driver lists as needed and the device has)
-        const char *ue[16];
-        int nu = ups_device_extensions(g_vk.phys, ue, 16);
-        for (int i = 0; i < nu && n_ext < 28; i++) {
-            bool dup = false;
-            for (uint32_t j = 0; j < n_ext; j++) dup |= !strcmp(ext[j], ue[i]);
-            if (!dup) ext[n_ext++] = ue[i];
-        }
+        const char *ue[32];
+        int nu = ups_device_extensions(g_vk.phys, ue, 32);
+        for (int i = 0; i < nu; i++)
+            if (!extension_enabled(ext, n_ext, ue[i])) ext[n_ext++] = ue[i];
     }
     LOG("[vk] depth bias control: %s%s\n", g_vk.bias_unorm ? "yes" : "no", g_vk.bias_exact ? " (exact)" : "");
     VkPhysicalDeviceDepthBiasControlFeaturesEXT dbc = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT,
@@ -377,7 +423,40 @@ static void create_device(void) {
                                   .queueCount = 1, .pQueuePriorities = &prio};
     VkDeviceCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f, .queueCreateInfoCount = 1,
                              .pQueueCreateInfos = &qi, .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext};
-    VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
+    uint32_t xess_count = 0;
+    const char *const *xess_ext = NULL;
+    VkPhysicalDeviceFeatures2 base_f = f;
+    VkPhysicalDeviceVulkan12Features base_f12 = f12;
+    VkPhysicalDeviceVulkan13Features base_f13 = f13;
+    bool xess = ups_xess_device_requirements(&xess_ext, &xess_count);
+    if (xess) xess = append_xess_extensions(ext, &n_ext, xess_ext, xess_count, ep, ne);
+    free(ep);
+    VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT md = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT,
+    };
+    if (xess) {
+        bool mutable_ext = extension_enabled(ext, n_ext, VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME) ||
+                           extension_enabled(ext, n_ext, VK_VALVE_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME);
+        xess = ups_xess_device_features(&f, &f12, &f13, &md, mutable_ext);
+    }
+    VkResult result = VK_SUCCESS;
+    if (xess) {
+        VkDeviceCreateInfo xdi = di;
+        xdi.enabledExtensionCount = n_ext;
+        result = vkCreateDevice(g_vk.phys, &xdi, NULL, &g_vk.dev);
+        if (result == VK_SUCCESS) ups_xess_device_ready();
+        else {
+            LOG("[xess] vkCreateDevice returned %d, retrying baseline\n", result);
+            ups_xess_reject("Vulkan device creation with XeSS failed");
+        }
+    }
+    if (!xess || result != VK_SUCCESS) {
+        f = base_f;
+        f12 = base_f12;
+        f13 = base_f13;
+        VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
+    }
+    free(ext);
     g_vk.shader_stencil_export = stencil_export;
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
     {   // keep 32-bit denormals in translated shaders where the GPU can (maxwell/shader.h maxwell_glsl_denorm_preserve)
@@ -760,9 +839,11 @@ static void backend_present_locked(NvnTexture *t) {
         char sp[64];
         if (win_shots > 1) snprintf(sp, sizeof sp, "build/window_%ld.png", k + 1);
         vk_frame_end(shot ? (win_shots > 1 ? sp : "build/window.png") : NULL);
+        ups_xess_retire_inactive();
         if (shot && k == win_shots - 1 && getenv("LARECOMP_EXIT_AFTER_SHOT")) { fflush(stderr); _exit(0); }
     } else {
         renderer_submit();
+        ups_xess_retire_inactive();
     }
     extern void vk_prof_frame(uint64_t frame, uint64_t present_ns);
     vk_prof_frame(total_frames, SDL_GetTicksNS() - t0);
@@ -933,11 +1014,13 @@ void backend_init(void) {
 // ---- in-place reboot (runtime/main.c teardown; main thread, guest threads stopped)
 void backend_reset(void) {
     if (!g_vk.dev) return;
+    ups_xess_reset();
     vkDeviceWaitIdle(g_vk.dev);
     extern void vk_textures_reset(void);
     extern void vk_exec_reset(void);
     vk_textures_reset();
     vk_exec_reset();
+    ups_ui_new_guest_boot();
     g_last_presented = NULL;
 }
 void backend_guest_memory_reset(void) {}  // (exec.c re-imports the heap on first use)

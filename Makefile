@@ -101,12 +101,19 @@ BACKEND_OBJ += $(B)/rt/platform/windows_rc.o  # the .exe's icon (Explorer, taskb
 # in third_party/fidelityfx; AMD's DLL isn't in the repository: tools/fetch_ffx_sdk.sh (after accepting AMD's licence).
 # NVIDIA DLSS: the exe never has NVIDIA code in it; it loads fe3h-dlss.dll (runtime/dlss/), built here only with
 # NVIDIA's SDK in third_party/DLSS (tools/fetch_dlss_sdk.sh, after accepting NVIDIA's licence; DLSS=0 skips it). The
-# fetched DLLs are copied next to the exe; make dist ships neither vendor's files (players get them with the menu's
-# Get AMD FSR / Get NVIDIA DLSS: runtime/addons.c).
+# fetched DLLs are copied next to the exe. Intel XeSS uses the MIT API headers in third_party/xess and loads Intel's
+# runtime only if present. tools/fetch_xess_sdk.sh and `make xess-files` set it up locally; make dist excludes it.
 FFX_DLL  := third_party/FidelityFX-SDK/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll
 NGX_DIR  := third_party/DLSS
 NGX_LIB  := $(NGX_DIR)/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib
 NGX_DLL  := $(NGX_DIR)/lib/Windows_x86_64/rel/nvngx_dlss.dll
+XESS_DIR := third_party/XeSS-SDK
+XESS_DLL := $(XESS_DIR)/libxess.dll
+XESS_LICENSE := $(XESS_DIR)/intel_xess_license.txt
+XESS_NOTICES := $(XESS_DIR)/intel_xess_third_party.txt
+ifneq ($(wildcard $(XESS_DLL)),)
+XESS_COPIES := $(addprefix $(dir $(EXE)),intel_xess_license.txt intel_xess_third_party.txt libxess.dll)
+endif
 DLSS     ?= $(if $(wildcard $(NGX_LIB)),1,0)
 ifneq ($(PLATFORM),windows)
 override DLSS := 0
@@ -114,7 +121,7 @@ endif
 override DLSS := $(filter 1,$(DLSS))
 UPS_INC  := -Ithird_party/fidelityfx/api/include -Ithird_party/fidelityfx/upscalers/include
 UPS_DLLS := $(wildcard $(FFX_DLL)) $(if $(DLSS),$(NGX_DLL))
-UPS_COPIES = $(addprefix $(dir $(EXE)),$(notdir $(UPS_DLLS)) $(if $(DLSS),fe3h-dlss.dll))  # (= : EXE is set further down)
+UPS_COPIES = $(addprefix $(dir $(EXE)),$(notdir $(UPS_DLLS)) $(if $(DLSS),fe3h-dlss.dll)) $(XESS_COPIES)
 WINDRES  ?= windres
 IMGUI_OBJ += $(B)/imgui/imgui_impl_vulkan.o
 UIFLAGS  := -x c++ $(OSFLAGS)  # the .mm UI sources are plain C++ apart from __APPLE__ blocks
@@ -149,6 +156,7 @@ $(B)/obj/tools/gamelib_entry.o: tools/gamelib_entry.c $(GAMELIB_SRCS)
 TRANSLATOR_ID := $(shell cat runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h runtime/nvn/maxwell/scf*.[ch] | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
 $(B)/rt/nvn/vulkan/exec.o: runtime/nvn/maxwell/translate.c $(wildcard runtime/nvn/maxwell/scf*.[ch])
 $(B)/rt/nvn/vulkan/upscale.o: RTFLAGS += -fms-extensions  # (__try / __except around the calls into fe3h-dlss.dll and the FidelityFX DLL)
+$(B)/rt/nvn/vulkan/upscale.o: $(wildcard third_party/xess/include/xess/*.h)
 $(B)/rt/nvn/vulkan/exec.o: RTFLAGS += -DTRANSLATOR_ID='"$(TRANSLATOR_ID)"'
 $(B)/rt/gamelib.o: $(GAMELIB_SRCS)
 $(B)/rt/gamelib.o: RTFLAGS += -DGAMELIB_ID='"$(GAMELIB_ID)"'
@@ -190,6 +198,18 @@ $(dir $(EXE))amd_fidelityfx_upscaler_vk.dll: $(FFX_DLL)
 	cp $< $@
 $(dir $(EXE))nvngx_dlss.dll: $(NGX_DLL)
 	cp $< $@
+ifeq ($(PLATFORM),windows)
+.PHONY: xess-files
+xess-files: $(dir $(EXE))libxess.dll
+$(dir $(EXE))libxess.dll: $(XESS_DLL) | $(dir $(EXE))intel_xess_license.txt $(dir $(EXE))intel_xess_third_party.txt
+	cp $< $@
+$(dir $(EXE))intel_xess_license.txt: $(XESS_LICENSE)
+	@mkdir -p $(dir $@)
+	cp $< $@
+$(dir $(EXE))intel_xess_third_party.txt: $(XESS_NOTICES)
+	@mkdir -p $(dir $@)
+	cp $< $@
+endif
 # fe3h-dlss.dll, the bridge to DLSS (runtime/dlss/fe3h_dlss.h): what the menu's Get NVIDIA DLSS builds on a player's PC
 # (runtime/addons.c), here with NVIDIA's SDK from tools/fetch_dlss_sdk.sh. NVIDIA's library is built with MSVC: the MSVC
 # runtime pieces it needs (dlss/msvc_shim.c), and empty stand-ins for the MSVC-only libraries it names (msvcprt,
@@ -286,6 +306,8 @@ dist:
 	$(MAKE) B=$(WIN_B) DEPS=$(CURDIR)/build/deps-win RELEASE=1 DLSS=0 $(WIN_B)/fe3hrecomp.exe
 	! nm $(WIN_B)/fe3hrecomp.exe | grep ' f_70' >/dev/null  # (no game code inside)
 	! nm $(WIN_B)/fe3hrecomp.exe | grep -i ' NVSDK_NGX' >/dev/null  # (no NVIDIA code inside: it is only ever in fe3h-dlss.dll)
+	objdump -p $(WIN_B)/fe3hrecomp.exe > $(WIN_B)/pe-imports.txt
+	! grep -iE 'DLL Name:.*libxess' $(WIN_B)/pe-imports.txt  # (XeSS must be optional at startup)
 	rm -rf build/dist && mkdir -p "$(DIST)/gamelib-src"
 	cp $(WIN_B)/fe3hrecomp.exe $(WIN_B)/fe3hrecomp.dll.a "$(DIST)/"
 	tools/zig_slim.sh $(strip $(filter-out -Iruntime,$(GENFLAGS)))  # (zig with its runtime built ahead of time)
@@ -301,7 +323,7 @@ dist:
 	cp third_party/fonts/EBGaramond/EBGaramond12-Regular.ttf "$(DIST)/"  # (menu and start screen font, OFL)
 	cp third_party/fonts/EBGaramond/OFL.txt "$(DIST)/EBGaramond-OFL.txt"
 	cp README.md CHANGELOG.md LICENSE "$(DIST)/"  # (licenses and source links of the bundled components: README "License")
-	tools/third_party_notices.sh "$(DIST)/THIRD-PARTY-NOTICES.txt"  # (MIT code built in: Ryujinx, FSR 1, SMAA, Dear ImGui, VMA)
+	tools/third_party_notices.sh "$(DIST)/THIRD-PARTY-NOTICES.txt"  # (MIT code built in: Ryujinx, FSR 1, SMAA, Dear ImGui, VMA, XeSS headers)
 	cp build/deps-win/src/ffmpeg/COPYING.LGPLv2.1 "$(DIST)/FFmpeg-LGPL-2.1.txt"  # (the FFmpeg DLLs' licence)
 	mkdir -p "$(DIST)/licenses" && cp third_party/notices/* "$(DIST)/licenses/"  # (the bundled DLLs and the generator's parts: licenses/README.txt)
 	cp third_party/capstone/LICENSE.txt "$(DIST)/licenses/Capstone-LICENSE.txt"
@@ -310,6 +332,7 @@ dist:
 	    xargs -I{} cp -u {} "$(DIST)/"
 	! ls "$(DIST)" | grep -iE 'x264|x265|xvid|postproc'  # (no GPL codec libraries in the release)
 	! ls "$(DIST)" "$(DIST)/dlss-src" | grep -iE 'nvngx|nvsdk|fidelityfx|fe3h-dlss'  # (no NVIDIA or AMD files: each player fetches them)
+	! find "$(DIST)" \( -iname 'libxess*' -o -iname 'libxell*' -o -iname 'intel_xess_*' \) | grep .
 	cd "$(DIST)" && { find . -type f ! -name files.txt | sed 's|^\./||' | LC_ALL=C sort; echo files.txt; } > files.txt  # (what an update replaces: runtime/updater.c)
 	cd build/dist && if command -v zip >/dev/null; then zip -qr "FE3H-Recomp-$(VERSION)-windows.zip" "FE3H Recomp"; \
 	    else /c/Windows/System32/tar.exe -a -cf "FE3H-Recomp-$(VERSION)-windows.zip" "FE3H Recomp"; fi

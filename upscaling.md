@@ -93,13 +93,13 @@ NGX also gets a data folder, `<exe folder>\cache`, for its own files.
 The vendors' files are **not part of this repository** and are never shipped: each one is fetched by the player or
 the person building, after accepting its licence.
 
-**Players (releases, Windows):** Settings > Video, pick AMD FSR 3 / 4 or NVIDIA DLSS; a **Get AMD FSR** / **Get
-NVIDIA DLSS** row appears under the Upscaler row while the files are missing (`runtime/addons.c`, `menu.mm`
+**Players (releases, Windows).** In Settings > Video, pick AMD FSR 3 / 4, NVIDIA DLSS or Intel XeSS. The **Get AMD FSR**,
+**Get NVIDIA DLSS** or **Get Intel XeSS** row appears under the Upscaler row when setup is needed (`runtime/addons.c`, `menu.mm`
 `addon_rows`). It first downloads only the vendor's licence and shows it (scrollable, or "Read it in a browser");
 nothing else happens unless they accept. Then:
 
 - the same pinned files as the scripts below come from the vendor's GitHub (`raw.githubusercontent.com`, at the pinned
-  commit), with Windows' own `curl.exe` (as the updater), into `<data root>\cache\addon-fsr` / `addon-dlss`; each is
+  commit), with Windows' own `curl.exe` (as the updater), into `<data root>\cache\addon-fsr`, `addon-dlss` or `addon-xess`. Each is
   checked against its size and SHA-256 (in `addons.c`) before it's used, and a retry keeps the ones already right;
 - AMD: `amd_fidelityfx_upscaler_vk.dll` (36 MB) goes next to the exe and is used right away (`ffx_retry_check`);
 - NVIDIA: the five NGX headers, `nvsdk_ngx_d.lib` and `nvngx_dlss.dll` (63 MB in all); `fe3h-dlss.dll` is compiled
@@ -107,7 +107,10 @@ nothing else happens unless they accept. Then:
   (`zig lld-link @zig/rt/link.rsp`), then `nvngx_dlss.dll` and it go next to the exe (the bridge last: a failure
   part-way leaves nothing the game takes as set up) and the DLSS crash guard's file is cleared, so a new bridge gets a
   new try. Used from the next start, which loads it under the crash guard and checks its interface version (NGX's
-  Vulkan extensions are chosen when the device is made; it isn't loaded into the running game to check it);
+  Vulkan extensions are chosen when the device is made);
+- Intel: `libxess.dll` (78 MB), `intel_xess_license.txt` and `intel_xess_third_party.txt` go next to the exe. The
+  XeSS runtime loads at startup when Intel XeSS is selected. If the Upscaler row says restart required, AMD FSR 1
+  runs until you restart with Intel XeSS selected, so Vulkan can enable the runtime's features and extensions.
 - a copy of the licence goes next to them (`amd_fidelityfx_license.md`, `nvidia_dlss_license.txt`), the work folder
   is deleted. Files are written beside their final name and renamed over it; a DLL in use is moved to `.old` first.
 - Cancel stops the download or the build within a tenth of a second; what was fetched stays for the next try. Once
@@ -119,17 +122,22 @@ nothing else happens unless they accept. Then:
 ```bash
 tools/fetch_ffx_sdk.sh     # AMD's upscaler DLL (FSR 3 / FSR 4): shows AMD's licence, asks you to accept it
 tools/fetch_dlss_sdk.sh    # NVIDIA's DLSS SDK: shows NVIDIA's licence, asks you to accept it
+tools/fetch_xess_sdk.sh    # Intel's XeSS Super Resolution DLL and notices, after you accept Intel's licence
 make -j$(nproc)
 ```
 
-- Each script clones only the files it needs from the vendor's GitHub repository, at a pinned commit (the release
+- The AMD and NVIDIA scripts clone only the files they need from the vendor's GitHub repository, at a pinned commit (the release
   tag's: FidelityFX SDK v2.4.0 `7539ae8b`, DLSS SDK v310.9.16 `9981c635`); git checks every file against it. It
   shows the licence with your pager and downloads nothing unless you type `yes`. `--accept-amd-license` /
   `--accept-nvidia-license` accept it without asking (for scripts). Each writes `ACCEPTED.txt` with the date.
 - Without NVIDIA's SDK the build makes no `fe3h-dlss.dll` (the menu offers Get NVIDIA DLSS only in releases, which
   ship the compiler). With it, `make` builds `fe3h-dlss.dll` with MSYS2's clang; `make DLSS=0` skips it.
 - **Builds made with NVIDIA's SDK are for you:** don't share or post them (NVIDIA's terms).
-- About 95 MB of downloads (NVIDIA's SDK 61 MB, AMD's DLL 35 MB). Needs `git` 2.25 or newer.
+- The Intel script checks the size and SHA-256 of each file from the [XeSS SDK v3.0.2 commit](https://github.com/intel/xess/tree/8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0).
+  `make xess-files` copies the verified files next to an existing build. `make dist` excludes the Intel DLL and
+  its software licence and includes the MIT notice for the public headers. The headers come from
+  [Intel's subsequent MIT licensing commit](https://github.com/intel/xess/commit/de0fb9c1c510661c571164e1418ceca8101dab69),
+  which kept the v3.0.2 declarations intact.
 
 ---
 
@@ -310,7 +318,16 @@ The FidelityFX SDK licence allows installing, copying and distributing the Softw
 | NVIDIA DLSS | A GeForce RTX GPU, an NVIDIA driver that provides the NGX core, and `fe3h-dlss.dll` + `nvngx_dlss.dll` next to the exe (Get NVIDIA DLSS, or `make` with the SDK: [§1.4](#14-getting-the-sdk-files)) | RTX 4090 (Jack, direct-call version); RTX 3050 Ti laptop, driver 621.01 (NGX library, then the bridge built by Get NVIDIA DLSS) |
 | AMD FSR 3 | A Vulkan 1.3 GPU; `amd_fidelityfx_upscaler_vk.dll` next to the exe (Get AMD FSR, or `tools/fetch_ffx_sdk.sh`) | RTX 4090 (Jack); RX 9070 |
 | AMD FSR 4 | A Radeon GPU and driver for which AMD's DLL offers the 4.x provider; else FSR 3 ([§1.2](#12-how-fsr-4-is-reached)) | RX 9070 (driver 26.8.1); RX 6800 XT (driver 26.10.1) |
+| Intel XeSS Super Resolution | Windows, a Vulkan device that supports the SDK's requested features and extensions, and `libxess.dll` next to the exe | GeForce RTX 3070, Prologue (Vulkan) |
 | AMD FSR 1 (the fallback, and an upscaler of its own) | Nothing extra | Yes |
+
+The optional Intel XeSS-SR add-on requires the x64 Microsoft Visual C++ Redistributable 14.40.33810 or later.
+If the runtime is missing on a fresh Windows installation, install Microsoft's x64 package.
+[Intel XeSS SDK v3.0.2 deployment guide](https://github.com/intel/xess/blob/8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0/doc/xess_sr_developer_guide_english.md#deployment) ·
+[Microsoft Visual C++ Redistributable downloads](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist#latest-supported-redistributable-version)
+
+With XeSS-SR 2.0.2 at 2560×1440 output, the Prologue ran with 1506×848 input at Quality, 854×480 at Ultra Performance,
+and 2560×1440 at AA. XeSS gameplay on Intel Arc and AMD Radeon remains unverified.
 
 Everything else is the game's own requirement (the README: Windows 10+ x86-64, a CPU with AVX2, a GPU with Vulkan 1.3).
 
@@ -329,8 +346,8 @@ Video tab (Windows):
 
 | Row | What it does with a temporal upscaler chosen |
 |---|---|
-| Upscaler | Bilinear, AMD FSR 1, AMD FSR 3, AMD FSR 4, NVIDIA DLSS |
-| Upscaler quality | Native (DLAA with DLSS, Native AA with FSR), Quality, Balanced, Performance, Ultra Performance: the render size as a share of the display. Greyed out unless a temporal upscaler is chosen |
+| Upscaler | Bilinear, AMD FSR 1, AMD FSR 3, AMD FSR 4, NVIDIA DLSS, Intel XeSS |
+| Upscaler quality | Native (DLAA with DLSS, Native AA with FSR, AA with XeSS), Quality, Balanced, Performance, Ultra Performance. Greyed out unless a temporal upscaler is chosen |
 | Internal resolution | Greyed out: Upscaler quality sets the render size instead |
 | Anti-aliasing | Greyed out: the upscalers anti-alias the image themselves |
 | Sharpening | RCAS after the upscaler. Default leaves a Native image alone; Low and High sharpen it too |
@@ -339,10 +356,14 @@ The same settings in `fe3hrecomp.ini`:
 
 | Key | Values | Default |
 |---|---|---|
-| `upscaler` | `bilinear`, `fsr1`, `fsr3`, `fsr4`, `dlss` | `fsr1` (Windows) |
+| `upscaler` | `bilinear`, `fsr1`, `fsr3`, `fsr4`, `dlss`, `xess` | `fsr1` (Windows) |
 | `upscaler_quality` | `native`, `quality`, `balanced`, `performance`, `ultra_performance` | `quality` |
+| `xess_quality` | `aa`, `quality`, `balanced`, `performance`, `ultra_performance` | `quality` |
 
-Render size as a share of the display: Quality 67%, Balanced 59%, Performance 50%, Ultra Performance 33%, Native 100%. At 4K those are 2560×1440, 2259×1271, 1920×1080, 1280×720 and 3840×2160. The `resolution` key has no effect while `upscaler` is `fsr3`, `fsr4` or `dlss`.
+For FSR 3 / 4 and DLSS, Quality uses 67% of the output size, Balanced 59%, Performance 50%, Ultra Performance 33%,
+and Native 100%. XeSS uses the input size recommended by the runtime when available. Its nominal divisors are
+1 for AA, 1.7 for Quality, 2 for Balanced, 2.3 for Performance, and 3 for Ultra Performance. Temporal upscalers
+take their render size from the quality setting in place of `resolution`. XeSS has its own saved quality choice.
 
 ### 5.4 Switches
 
@@ -350,6 +371,7 @@ Render size as a share of the display: Quality 67%, Balanced 59%, Performance 50
 |---|---|
 | `--upscaler-overlay` (command line) | A window with the target and render sizes, the upscaler in use (and the one chosen, if it fell back) and what ran on the last frame |
 | `LARECOMP_NO_DLSS=1` | DLSS off; falls back to FSR 1 ([§3](#3-failure-and-fallback)) |
+| `LARECOMP_NO_XESS=1` | Disable XeSS for this launch |
 | `make DLSS=0` (build) | Build without DLSS although NVIDIA's SDK is there |
 | `LARECOMP_NGX_FAULT_TEST=init\|create\|eval\|ffx\|hard` | Test hook for the crash guard: faults on purpose at that call |
 | `LARECOMP_UPS_TRACE=1` | Logs each frame's reset flag, jitter, jittered draw count and the draw order into the presented image |

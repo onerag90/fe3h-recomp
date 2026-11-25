@@ -437,7 +437,7 @@ static const char *builtin_src(const char *name, int *stage) {
     }
     // Temporal upscalers (upscale.c). ups_mv: camera motion vectors from scene depth: r = previous VP * inverse(this
     // VP) (NDC to the previous frame's clip space), a.x = 1: GL depth (ndc z = 2d - 1), a.zw = 1 / size. Out: mv
-    // (previous uv - this uv) and the depth as R32F (what FSR / DLSS read).
+    // (previous uv - this uv) and the depth as R32F. XeSS (a.y = 1) wants render pixels instead of UV units.
     if (!strcmp(name, "ups_mv.frag")) {
         *stage = STAGE_FRAGMENT;
         return "#version 450\n"
@@ -452,8 +452,35 @@ static const char *builtin_src(const char *name, int *stage) {
                "  vec4 ndc = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, pc.a.x > 0.5 ? d * 2.0 - 1.0 : d, 1.0);\n"
                "  vec4 p = pc.r * ndc;\n"
                "  vec2 puv = vec2(p.x / p.w * 0.5 + 0.5, 0.5 - p.y / p.w * 0.5);\n"
-               "  mv = p.w > 1e-7 ? puv - uv : vec2(0.0);\n"
+               "  vec2 v = p.w > 1e-7 ? puv - uv : vec2(0.0);\n"
+               "  mv = pc.a.y > 0.5 ? v / pc.a.zw : v;\n"
                "  dout = d;\n"
+               "}\n";
+    }
+    // XeSS takes linear SDR color. Keep the existing gamma-encoded image for HUD blending and presentation.
+    if (!strcmp(name, "xess_linear.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D scene;\n"
+               "layout(push_constant) uniform P { vec4 info; } pc;\n"
+               "layout(location = 0) out vec4 o;\n"
+               "void main() {\n"
+               "  vec4 c = texelFetch(scene, ivec2(gl_FragCoord.xy), 0);\n"
+               "  vec3 s = clamp(c.rgb, 0.0, 1.0);\n"
+               "  if (pc.info.x == 0.0)\n"
+               "    s = mix(pow((s + 0.055) / 1.055, vec3(2.4)), s / 12.92, lessThanEqual(s, vec3(0.04045)));\n"
+               "  o = vec4(s, c.a);\n"
+               "}\n";
+    }
+    if (!strcmp(name, "xess_srgb.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D scene;\n"
+               "layout(location = 0) out vec4 o;\n"
+               "void main() {\n"
+               "  vec3 l = clamp(texelFetch(scene, ivec2(gl_FragCoord.xy), 0).rgb, 0.0, 1.0);\n"
+               "  vec3 s = mix(1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, l * 12.92, lessThanEqual(l, vec3(0.0031308)));\n"
+               "  o = vec4(s, 1.0);\n"
                "}\n";
     }
     // ups_mask: where the UI drew after the scene (the final image vs the snapshot taken at the cut): 1, else 0

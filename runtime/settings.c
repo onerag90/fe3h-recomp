@@ -50,6 +50,7 @@ Settings g_settings = {
     .upscaler = UPSCALE_SHARP,  // (MetalFX on macOS, AMD FSR 1 on Windows)
     .sharpness = SHARP_DEFAULT,
     .ups_quality = UPQ_QUALITY,
+    .xess_quality = UPQ_QUALITY,
 };
 
 // The game's own text languages: its RomFS carries these per region (regionUS/USen|USes|USfr, regionEU/EUen|EUes|...,
@@ -118,8 +119,20 @@ static void fe3h_settings(void) {
     g_settings.rando_seed[0] = 0;
 }
 
-// Upscalers: reads upscaler = bilinear / fsr1 / fsr3 / fsr4 / dlss (fsr3 / fsr4 / dlss on Windows only) and
-// upscaler_quality = native / quality / balanced / performance / ultra_performance.
+static const char *const quality_names[UPQ_N] = {"native", "quality", "balanced", "performance", "ultra_performance"};
+
+static int read_quality(const char *value, const char *native) {
+    if (!strcmp(value, native)) return UPQ_NATIVE;
+    for (int q = UPQ_QUALITY; q < UPQ_N; q++)
+        if (!strcmp(value, quality_names[q])) return q;
+    return UPQ_QUALITY;
+}
+
+static const char *quality_name(int q, const char *native) {
+    if (q == UPQ_NATIVE) return native;
+    return quality_names[q >= 0 && q < UPQ_N ? q : UPQ_QUALITY];
+}
+
 void settings_load(void) {
     static bool loaded;
     if (loaded) return;
@@ -130,7 +143,7 @@ void settings_load(void) {
     bool tip_key = false, aspect_key = false, res_v2 = false;
     while (fgets(line, sizeof line, f)) {
         char key[64];
-        char val[128];
+        char val[128] = "";
         // (a file saved by a Windows editor ends its lines in \r\n: the \r and trailing spaces would stay in the value;
         // and may start with a UTF-8 mark, which would end up in the first key)
         if ((uint8_t)line[0] == 0xEF && (uint8_t)line[1] == 0xBB && (uint8_t)line[2] == 0xBF) memmove(line, line + 3, strlen(line + 3) + 1);
@@ -161,12 +174,12 @@ void settings_load(void) {
         else if (!strcmp(key, "upscaler")) g_settings.upscaler = !strcmp(val, "bilinear") ? UPSCALE_BILINEAR
 #ifdef _WIN32
                                                                              : !strcmp(val, "fsr3") ? UPSCALE_FSR3 : !strcmp(val, "fsr4") ? UPSCALE_FSR4
-                                                                             : !strcmp(val, "dlss") ? UPSCALE_DLSS
+                                                                             : !strcmp(val, "dlss") ? UPSCALE_DLSS : !strcmp(val, "xess") ? UPSCALE_XESS
 #endif
                                                                              : UPSCALE_SHARP;  // (metalfx / fsr1: this OS's)
         else if (!strcmp(key, "upscaler_quality"))
-            g_settings.ups_quality = !strcmp(val, "native") ? UPQ_NATIVE : !strcmp(val, "balanced") ? UPQ_BALANCED :
-                                     !strcmp(val, "performance") ? UPQ_PERFORMANCE : !strcmp(val, "ultra_performance") ? UPQ_ULTRA : UPQ_QUALITY;
+            g_settings.ups_quality = read_quality(val, "native");
+        else if (!strcmp(key, "xess_quality")) g_settings.xess_quality = read_quality(val, "aa");
         else if (!strcmp(key, "sharpness"))
             g_settings.sharpness = !strcmp(val, "off") ? SHARP_OFF : !strcmp(val, "low") ? SHARP_LOW : !strcmp(val, "high") ? SHARP_HIGH : SHARP_DEFAULT;
         else if (!strcmp(key, "antialias")) g_settings.antialias = !strcmp(val, "off") ? AA_OFF : AA_SMAA;  // ("fxaa": SMAA now)
@@ -244,11 +257,9 @@ void settings_save(void) {
     fprintf(f, "bg_dim = %d\n", g_settings.bg_dim);
     fprintf(f, "upscaler = %s\n", g_settings.upscaler == UPSCALE_METALFX ? "metalfx" : g_settings.upscaler == UPSCALE_FSR1 ? "fsr1" :
                g_settings.upscaler == UPSCALE_FSR3 ? "fsr3" : g_settings.upscaler == UPSCALE_FSR4 ? "fsr4" :
-               g_settings.upscaler == UPSCALE_DLSS ? "dlss" : "bilinear");
-    {
-        static const char *const qn[UPQ_N] = {"native", "quality", "balanced", "performance", "ultra_performance"};
-        fprintf(f, "upscaler_quality = %s\n", qn[g_settings.ups_quality >= 0 && g_settings.ups_quality < UPQ_N ? g_settings.ups_quality : UPQ_QUALITY]);
-    }
+               g_settings.upscaler == UPSCALE_DLSS ? "dlss" : g_settings.upscaler == UPSCALE_XESS ? "xess" : "bilinear");
+    fprintf(f, "upscaler_quality = %s\n", quality_name(g_settings.ups_quality, "native"));
+    fprintf(f, "xess_quality = %s\n", quality_name(g_settings.xess_quality, "aa"));
     {
         static const char *const sn[] = {"off", "low", "default", "high"};
         fprintf(f, "sharpness = %s\n", sn[g_settings.sharpness >= 0 && g_settings.sharpness <= 3 ? g_settings.sharpness : SHARP_DEFAULT]);

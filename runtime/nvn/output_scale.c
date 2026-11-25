@@ -16,6 +16,9 @@
 #include "../hle.h"
 #include "../settings.h"
 #include "output_scale.h"
+#ifdef _WIN32
+#include "vulkan/upscale.h"
+#endif
 
 #define MAX_TEX 16384.0
 
@@ -59,8 +62,7 @@ static void dyn_update(double now, double gpu_ms) {
 
 double output_scale_dynamic_factor(void) { return g_dyn; }
 
-// Upscalers: with AMD FSR 3 / FSR 4 or NVIDIA DLSS chosen, the render size is the display's size times the
-// Upscaler quality ratio (ups_quality_scale) instead of the Internal resolution setting.
+// Temporal upscalers set the render size from Upscaler quality instead of Internal resolution.
 void output_scale(double dw, double dh, bool reshape_allowed, double now, double gpu_ms, OutScale *o) {
     double fit = fmin(dw / 1920.0, dh / 1080.0);
     static double forced = -1, wide_test = -1;
@@ -69,12 +71,14 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
     double shape = wide_test > 0 ? wide_test : (dw / dh) / (16.0 / 9.0);
     bool reshape = reshape_allowed && fabs(shape - 1.0) > 0.005;
     if (!reshape) shape = 1.0;
+    int u = g_settings.upscaler;
+    int quality = u == UPSCALE_XESS ? g_settings.xess_quality : g_settings.ups_quality;
     // render height in units of the Switch's 1080 lines
     double h;
     int mode = g_settings.res_mode;
     if (forced > 0) h = forced;
-    else if (UPSCALE_TEMPORAL(g_settings.upscaler))  // FSR 3 / 4, DLSS: their quality mode's share of the display
-        h = (reshape ? dh / 1080.0 : fit) * ups_quality_scale(g_settings.ups_quality);
+    else if (UPSCALE_TEMPORAL(u))
+        h = (reshape ? dh / 1080.0 : fit) * ups_quality_scale_for(u, quality);
     else if (mode >= 1 && mode <= 8) h = mode;
     else {
         h = reshape ? dh / 1080.0 : fit;  // Match display
@@ -97,5 +101,17 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
         double f2 = fmin(dw / (1920.0 * wide_test), dh / 1080.0);
         o->vw = 1920.0 * wide_test * f2; o->vh = 1080.0 * f2;
     }
+#ifdef _WIN32
+    if (u == UPSCALE_XESS && forced <= 0 && wide_test <= 0 && o->vw >= 1 && o->vh >= 1) {
+        // Match post_process's rounding and output cap. The SDK can round each input dimension separately.
+        uint32_t ow = (uint32_t)lround(fmin(o->vw, MAX_TEX));
+        uint32_t oh = (uint32_t)lround(fmin(o->vh, MAX_TEX));
+        uint32_t iw = 0, ih = 0;
+        if (ups_xess_input_size(ow, oh, quality, &iw, &ih) && iw && ih && iw <= ow && ih <= oh) {
+            o->sx = iw / 1920.0;
+            o->sy = ih / 1080.0;
+        }
+    }
+#endif
     o->vx = (dw - o->vw) / 2; o->vy = (dh - o->vh) / 2;
 }
