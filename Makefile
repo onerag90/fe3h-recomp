@@ -36,7 +36,8 @@ MINFLAG  := $(if $(MACOS_MIN),-mmacosx-version-min=$(MACOS_MIN))
 CC       := clang $(MINFLAG) $(CROSS)
 CXX      := clang++ $(MINFLAG) $(CROSS)
 IMGUI    := third_party/imgui
-GENFLAGS := -O1 -fno-strict-aliasing -Wno-return-type -Wno-unused-label -fvisibility=hidden -Iruntime
+GEN_BASE_FLAGS := -O1 -fno-strict-aliasing -Wno-return-type -Wno-unused-label -fvisibility=hidden -Iruntime
+GENFLAGS := $(GEN_BASE_FLAGS)
 
 # The game code (made by `make gen` from your own game files) is its own library next to the app (runtime/gamelib.h);
 # the app itself holds none of it
@@ -89,8 +90,13 @@ else
 EXE      := $(B)/fe3hrecomp.exe
 DEPINC   := $(if $(DEPS),-I$(DEPS)/include)
 OSFLAGS  := -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -D_CRT_RAND_S -DWIN32_LEAN_AND_MEAN -DNOMINMAX
-GENARCH  ?= -march=x86-64-v3  # AVX2 + FMA for the lifted FP/SIMD code (simd.h); override for older CPUs
-GENFLAGS += -D_FILE_OFFSET_BITS=64 $(GENARCH)
+# Target of the game DLL built by a source checkout.
+GENARCH  ?= -march=x86-64-v3
+HOSTTARGET ?= -march=x86-64-v2
+WIN_GEN_BASE := $(GEN_BASE_FLAGS) -D_FILE_OFFSET_BITS=64
+WIN_GEN_V3 := $(WIN_GEN_BASE) -march=x86-64-v3
+WIN_GEN_V2 := $(WIN_GEN_BASE) -march=x86-64-v2
+GENFLAGS := $(WIN_GEN_BASE) $(GENARCH)
 LDFLAGS  := -fuse-ld=lld -Wl,--stack,16777216 $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 -lavformat -lavcodec -lavutil -lswscale \
             -lvulkan-1 -lwinmm -lole32 -lshell32 -lcomdlg32 -luuid -lshaderc_shared \
             $(if $(RELEASE),-Wl$(comma)--subsystem$(comma)windows)  # release: no console window (log -> fe3hrecomp.log)
@@ -128,7 +134,7 @@ UIFLAGS  := -x c++ $(OSFLAGS)  # the .mm UI sources are plain C++ apart from __A
 GAMELIB  := $(B)/fe3hgame.dll
 # the runtime functions it calls: exported by the .exe, linked through its import library
 LDFLAGS  += -Wl,--export-all-symbols -Wl,--out-implib,$(B)/fe3hrecomp.dll.a
-GAMELIB_LDFLAGS := -shared -fuse-ld=lld $(B)/fe3hrecomp.dll.a
+GAMELIB_LDFLAGS := -shared -fuse-ld=lld $(GENARCH) $(B)/fe3hrecomp.dll.a
 GAMELIB_SHARED := -shared  # (+ the import library: runtime/gamebuild.c)
 endif
 
@@ -137,33 +143,90 @@ endif
 GAMELIB_SRCS := tools/gen.py tools/cheats.py tools/lifter.py tools/analyze.py tools/nso.py tools/passes.py tools/patches.py \
                 tools/simd_c.py tools/rando/patch_variants.json tools/gamelib_entry.c runtime/hle/hle_symbols.txt \
                 runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h
-GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS)') | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
+gamelib_id = $(shell (cat $(1); echo '$(2)') | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
+GAMELIB_DEV_SRCS := $(GAMELIB_SRCS)
+GAMELIB_DEV_HASH_FLAGS := $(GENFLAGS)
+HOST_GAME_FLAGS := $(GENFLAGS)
+ifeq ($(PLATFORM),windows)
+GAMELIB_FMA_SRC := tools/gamelib_fma.c
+GAMELIB_FMA_LICENSE := third_party/musl-fma/MUSL-FMA-LICENSE.txt
+GAMELIB_V2_SRCS := $(GAMELIB_SRCS) $(GAMELIB_FMA_SRC)
+GAMELIB_V2_ID := $(call gamelib_id,$(GAMELIB_V2_SRCS),$(WIN_GEN_V2))
+# Keep the two trailing spaces in the historical v3 hash input so existing game DLLs remain valid.
+empty :=
+space := $(empty) $(empty)
+HOST_GAME_FLAGS := $(WIN_GEN_V3)$(space)$(space)
+ifeq ($(strip $(GENARCH)),-march=x86-64-v3)
+GAMELIB_DEV_HASH_FLAGS := $(HOST_GAME_FLAGS)
+endif
+ifeq ($(strip $(GENARCH)),-march=x86-64-v2)
+GAMELIB := $(B)/fe3hgame-v2.dll
+GAMELIB_DEV_SRCS := $(GAMELIB_V2_SRCS)
+GEN_OBJ += $(B)/obj/tools/gamelib_fma.o
+endif
+else
+HOSTTARGET := $(filter -march=x86-64-v2,$(strip $(GENARCH)))
+endif
+GAMELIB_ID := $(call gamelib_id,$(GAMELIB_DEV_SRCS),$(GAMELIB_DEV_HASH_FLAGS))
+HOST_GAME_ID := $(call gamelib_id,$(GAMELIB_SRCS),$(HOST_GAME_FLAGS))
+HOST_GAME_CFLAGS := $(strip $(filter-out -Iruntime,$(HOST_GAME_FLAGS)))
+GAMELIB_V2_CFLAGS := $(strip $(filter-out -Iruntime,$(WIN_GEN_V2)))
 
 RT_OBJ   := $(patsubst runtime/%.c,$(B)/rt/%.o,$(RT_SRC))
 RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(DEPINC) $(OSFLAGS) $(UPS_INC)
 CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn $(DEPINC)
 
+RTFLAGS  += $(HOSTTARGET)
+CXXFLAGS += $(HOSTTARGET)
+ifneq ($(strip $(HOSTTARGET)),)
+$(B)/rt/platform/$(PLATFORM).o $(B)/rt/main.o: RTFLAGS += -march=x86-64
+ifneq ($(PLATFORM),windows)
+$(B)/rt/platform/$(PLATFORM).o: RTFLAGS += -DGAMELIB_X86_64_V2
+endif
+endif
+
 all: $(EXE) $(if $(GEN_SRC),$(GAMELIB)) $(UPS_COPIES)
 
-$(B)/obj/%.o: $(GEN)/%.c runtime/cpu.h
+# Generator inputs invalidate the game objects and the runtime's target metadata. Other objects track their own ISA.
+.PHONY: force-build-config
+$(B)/.gamelib-id: force-build-config
+	@mkdir -p $(dir $@)
+	@if [ "$$(cat $@ 2>/dev/null)" != "$(GAMELIB_ID)" ]; then echo $(GAMELIB_ID) > $@; fi
+
+$(B)/.gamelib-targets: force-build-config
+	@mkdir -p $(dir $@)
+	@if [ "$$(cat $@ 2>/dev/null)" != '$(HOST_GAME_ID) $(HOST_GAME_CFLAGS) $(GAMELIB_V2_ID) $(GAMELIB_V2_CFLAGS)' ]; then \
+	    echo '$(HOST_GAME_ID) $(HOST_GAME_CFLAGS) $(GAMELIB_V2_ID) $(GAMELIB_V2_CFLAGS)' > $@; fi
+
+$(B)/.host-target: force-build-config
+	@mkdir -p $(dir $@)
+	@if [ ! -f $@ ] || [ "$$(cat $@)" != '$(strip $(HOSTTARGET))' ]; then echo '$(strip $(HOSTTARGET))' > $@; fi
+
+$(B)/obj/%.o: $(GEN)/%.c runtime/cpu.h $(B)/.gamelib-id
 	@mkdir -p $(dir $@)
 	@$(CC) $(GENFLAGS) -c $< -o $@
 
-$(B)/obj/tools/gamelib_entry.o: tools/gamelib_entry.c $(GAMELIB_SRCS)
+$(B)/obj/tools/gamelib_entry.o: tools/gamelib_entry.c $(GAMELIB_DEV_SRCS) $(B)/.gamelib-id
 	@mkdir -p $(dir $@)
 	$(CC) $(GENFLAGS) -DGAMELIB_ID='"$(GAMELIB_ID)"' -c $< -o $@
+
+$(B)/obj/tools/gamelib_fma.o: tools/gamelib_fma.c $(B)/.gamelib-id
+	@mkdir -p $(dir $@)
+	$(CC) $(GENFLAGS) -c $< -o $@
+
 # the shader translator's id: cached translations (cache/xlat, runtime/nvn/vulkan/exec.c) from another one aren't used
 TRANSLATOR_ID := $(shell cat runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h runtime/nvn/maxwell/scf*.[ch] | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
 $(B)/rt/nvn/vulkan/exec.o: runtime/nvn/maxwell/translate.c $(wildcard runtime/nvn/maxwell/scf*.[ch])
 $(B)/rt/nvn/vulkan/upscale.o: RTFLAGS += -fms-extensions  # (__try / __except around the calls into fe3h-dlss.dll and the FidelityFX DLL)
 $(B)/rt/nvn/vulkan/upscale.o: $(wildcard third_party/xess/include/xess/*.h)
 $(B)/rt/nvn/vulkan/exec.o: RTFLAGS += -DTRANSLATOR_ID='"$(TRANSLATOR_ID)"'
-$(B)/rt/gamelib.o: $(GAMELIB_SRCS)
-$(B)/rt/gamelib.o: RTFLAGS += -DGAMELIB_ID='"$(GAMELIB_ID)"'
-# the start screen's build of it (runtime/gamebuild.c) uses the same flags
-$(B)/rt/gamebuild.o: $(GAMELIB_SRCS) Makefile
-$(B)/rt/gamebuild.o: RTFLAGS += -DGAMELIB_ID='"$(GAMELIB_ID)"' -DGAMELIB_CFLAGS='"$(strip $(filter-out -Iruntime,$(GENFLAGS)))"' \
-                                -DGAMELIB_SHARED='"$(GAMELIB_SHARED)"'
+$(B)/rt/gamelib.o: $(B)/.gamelib-targets
+$(B)/rt/gamelib.o: RTFLAGS += -DGAMELIB_ID='"$(HOST_GAME_ID)"' -DGAMELIB_CFLAGS='"$(HOST_GAME_CFLAGS)"'
+ifeq ($(PLATFORM),windows)
+$(B)/rt/gamelib.o: RTFLAGS += -DGAMELIB_V2_ID='"$(GAMELIB_V2_ID)"' -DGAMELIB_V2_CFLAGS='"$(GAMELIB_V2_CFLAGS)"'
+endif
+$(B)/rt/gamebuild.o: Makefile
+$(B)/rt/gamebuild.o: RTFLAGS += -DGAMELIB_SHARED='"$(GAMELIB_SHARED)"'
 
 $(B)/rt/%.o: runtime/%.c $(RT_HDRS)
 	@mkdir -p $(dir $@)
@@ -267,6 +330,8 @@ $(B)/rt/platform/windows_rc.o: runtime/platform/windows.rc docs/icon/icon.ico ru
 	@mkdir -p $(dir $@)
 	$(WINDRES) -I docs/icon -I runtime/platform -O coff $< -o $@
 
+$(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ): $(B)/.host-target
+
 VERSION  := $(shell sed -n 's/^\#define FE3H_VERSION "\(.*\)"/\1/p' runtime/ui/launcher.mm)
 
 # macOS: build/LAS Recomp.app, runs on macOS $(APP_MIN)+: the game rebuilt for that in build/mac15 against build/deps
@@ -293,7 +358,7 @@ dmg: app
 # (RELEASE=1: the log goes to fe3hrecomp.log next to the exe, fatal errors show a message box). Its DLLs are looked up
 # with build/deps-win/bin first (the FFmpeg DLL names are the same as MSYS2's GPL ones). vulkan-1.dll is left
 # out: every Vulkan driver installs the loader in System32. Saves, seeds and game files go next to the exe at run time.
-# Needs: Windows 10+ x64, a Vulkan 1.3 driver, an AVX2 CPU (GENARCH x86-64-v3; checked at startup).
+# Needs: Windows 10+ x64, a Vulkan 1.3 driver and an x86-64-v2 CPU. Game code targets v3 where supported.
 DIST     := build/dist/FE3H Recomp
 WIN_B    := build/win-release
 deps-windows:
@@ -303,18 +368,21 @@ dist:
 	@[ -f build/gen-venv/.ok ] || { echo "make gen-helper first (the game code generator)"; exit 1; }
 	$(MAKE) build/helper/lasgen/.built  # (again when tools/*.py changed: a release never ships an older generator)
 	@[ -x build/zig/zig.exe ] || { echo "tools/fetch_zig.sh first (the compiler)"; exit 1; }
-	$(MAKE) B=$(WIN_B) DEPS=$(CURDIR)/build/deps-win RELEASE=1 DLSS=0 $(WIN_B)/fe3hrecomp.exe
+	$(MAKE) B=$(WIN_B) DEPS=$(CURDIR)/build/deps-win RELEASE=1 DLSS=0 HOSTTARGET=-march=x86-64-v2 $(WIN_B)/fe3hrecomp.exe
 	! nm $(WIN_B)/fe3hrecomp.exe | grep ' f_70' >/dev/null  # (no game code inside)
 	! nm $(WIN_B)/fe3hrecomp.exe | grep -i ' NVSDK_NGX' >/dev/null  # (no NVIDIA code inside: it is only ever in fe3h-dlss.dll)
 	objdump -p $(WIN_B)/fe3hrecomp.exe > $(WIN_B)/pe-imports.txt
 	! grep -iE 'DLL Name:.*libxess' $(WIN_B)/pe-imports.txt  # (XeSS must be optional at startup)
 	rm -rf build/dist && mkdir -p "$(DIST)/gamelib-src"
 	cp $(WIN_B)/fe3hrecomp.exe $(WIN_B)/fe3hrecomp.dll.a "$(DIST)/"
-	tools/zig_slim.sh $(strip $(filter-out -Iruntime,$(GENFLAGS)))  # (zig with its runtime built ahead of time)
+	tools/zig_slim.sh $(strip $(filter-out -Iruntime,$(WIN_GEN_V3)))
+	ZIG_SLIM_OUT=build/zig-slim-v2 tools/zig_slim.sh $(GAMELIB_V2_CFLAGS)
+	cp -R build/zig-slim-v2/lib build/zig-slim/
+	cp -R build/zig-slim-v2/rt build/zig-slim/rt-v2
 	cp -R build/helper/lasgen "$(DIST)/"
 	cp -R build/zig-slim "$(DIST)/zig"
 	cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gamelib_entry.c runtime/hle/hle_symbols.txt \
-	    "$(DIST)/gamelib-src/"
+	    $(GAMELIB_FMA_SRC) $(GAMELIB_FMA_LICENSE) "$(DIST)/gamelib-src/"
 	mkdir -p "$(DIST)/dlss-src" && cp runtime/dlss/fe3h_dlss.c runtime/dlss/fe3h_dlss.h runtime/dlss/msvc_shim.c \
 	    runtime/dlss/sys.h "$(DIST)/dlss-src/"  # (our bridge's source: Get NVIDIA DLSS builds it on the player's PC)
 	cp docs/icon/icon_1024.png "$(DIST)/icon.png"

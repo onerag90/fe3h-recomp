@@ -9,14 +9,12 @@
 #include <sys/stat.h>
 
 #include "gamelib.h"
+#include "gamelib_target.h"
 #include "paths.h"
 #include "platform.h"
 #include "rt.h"
 
-// From the Makefile: the flags the game code is compiled and linked with (as `make` builds it in a source checkout)
-#ifndef GAMELIB_CFLAGS
-#define GAMELIB_CFLAGS "-O1 -fno-strict-aliasing -fvisibility=hidden"
-#endif
+// From the Makefile: the flags the game code is linked with (as `make` builds it in a source checkout)
 #ifndef GAMELIB_SHARED
 #define GAMELIB_SHARED "-shared"
 #endif
@@ -125,11 +123,13 @@ static void args_free(Args *a) {
 
 // ------------------------------------------------------------------ the tools
 typedef struct {
+    const GameLibTarget *target;
     char gen[1100], gen_script[1100];  // generator: lasgen, or (source checkout) the venv's python + tools/gen.py
     char cc[1100];                     // compiler: zig (as `zig cc`), or LARECOMP_CC / clang
     bool zig;
     char inc[1100], entry[1100], hle[1100];  // headers the game code includes, tools/gamelib_entry.c, HLE names
 #ifdef _WIN32
+    char fma[1100];
     char implib[1100];  // the .exe's import library (the runtime functions the game code calls)
     char zig_rt[1100];  // the release's zig: its runtime built ahead of time (zig/rt, tools/zig_slim.sh), "" = none
 #endif
@@ -142,6 +142,7 @@ static bool file_exists(const char *p) {
 
 static bool find_tools(Tools *t) {
     memset(t, 0, sizeof *t);
+    t->target = gamelib_target();
     const char *e = getenv("LARECOMP_GEN");
     if (e && *e) snprintf(t->gen, sizeof t->gen, "%s", e);
     else if (!rt_resource("lasgen" SEP "lasgen" PLAT_EXE_SUFFIX, NULL, t->gen, sizeof t->gen) &&
@@ -159,17 +160,25 @@ static bool find_tools(Tools *t) {
         !rt_resource("gamelib-src" SEP "gamelib_entry.c", "tools/gamelib_entry.c", t->entry, sizeof t->entry) ||
         !rt_resource("gamelib-src" SEP "hle_symbols.txt", "runtime/hle/hle_symbols.txt", t->hle, sizeof t->hle))
         return false;
+#ifdef _WIN32
+    if (t->target->software_fma &&
+        !rt_resource("gamelib-src" SEP "gamelib_fma.c", "tools/gamelib_fma.c", t->fma, sizeof t->fma))
+        return false;
+#endif
     char *s = strrchr(t->inc, '/'), *b = strrchr(t->inc, '\\');
     if (b > s) s = b;
     if (s) *s = 0;
 #ifdef _WIN32
     if (!rt_resource("fe3hrecomp.dll.a", "build/fe3hrecomp.dll.a", t->implib, sizeof t->implib)) return false;
-    t->zig_rt[0] = 0;
-    if (t->zig && rt_resource("zig" SEP "rt" SEP "link.rsp", NULL, t->zig_rt, sizeof t->zig_rt)) {
-        char *s = strrchr(t->zig_rt, '/'), *b = strrchr(t->zig_rt, '\\');
-        if (b > s) s = b;
-        if (s) *s = 0;
-        else t->zig_rt[0] = 0;
+    if (t->zig) {
+        char rel[64];
+        snprintf(rel, sizeof rel, "zig" SEP "%s" SEP "link.rsp", t->target->zig_rt);
+        if (rt_resource(rel, NULL, t->zig_rt, sizeof t->zig_rt)) {
+            t->zig_rt[strlen(t->zig_rt) - strlen(SEP "link.rsp")] = 0;
+        } else if (rt_resource("zig" SEP "rt" SEP "link.rsp", NULL, t->zig_rt, sizeof t->zig_rt) ||
+                   rt_resource("zig" SEP "rt-v2" SEP "link.rsp", NULL, t->zig_rt, sizeof t->zig_rt)) {
+            return false;  // a slim installation needs the selected runtime, never the other target's
+        }
     }
 #endif
     return true;
@@ -269,9 +278,12 @@ static void log_tail(const char *path, char *out, size_t n) {  // the last line 
 }
 
 // ------------------------------------------------------------------ compiling
+typedef enum { UNIT_PERSISTENT, UNIT_GENERATED } UnitSource;
+
 typedef struct {
     char src[1100], obj[1100], log[1100];
     unsigned long long bytes;
+    UnitSource source;
 } Unit;
 
 typedef struct {
@@ -279,7 +291,7 @@ typedef struct {
     int n, cap;
 } Units;
 
-static void add_unit(Units *us, const char *src, const char *work, const char *stem) {
+static void add_unit(Units *us, const char *src, const char *work, const char *stem, UnitSource source) {
     if (us->n == us->cap) {
         us->cap = us->cap ? us->cap * 2 : 64;
         us->u = (Unit *)realloc(us->u, sizeof *us->u * us->cap);
@@ -288,22 +300,24 @@ static void add_unit(Units *us, const char *src, const char *work, const char *s
     snprintf(u->src, sizeof u->src, "%s", src);
     snprintf(u->obj, sizeof u->obj, "%s" SEP "%s.o", work, stem);
     snprintf(u->log, sizeof u->log, "%s" SEP "%s.log", work, stem);
+    u->source = source;
     struct stat st;
     u->bytes = stat(src, &st) == 0 ? (unsigned long long)st.st_size : 0;
 }
 
 // The flags the game code was built with (GAMELIB_CFLAGS, part of its id). zig cc reads -march=<cpu> with its own CPU
 // names (x86_64_v3) and takes "-<feature>" off the end, so x86-64-v3 would be CPU "x86": the same CPU as -mcpu there.
-static void add_cflags(Args *a, const Tools *t) {
+static void add_cflags(Args *a, const Tools *t, bool cpu_only) {
     char buf[1024];
-    snprintf(buf, sizeof buf, "%s", GAMELIB_CFLAGS);
+    snprintf(buf, sizeof buf, "%s", t->target->cflags);
     for (char *f = strtok(buf, " "); f; f = strtok(NULL, " ")) {
-        if (t->zig && !strncmp(f, "-march=", 7)) {
+        bool march = !strncmp(f, "-march=", 7);
+        if (t->zig && march) {
             char cpu[128];
             snprintf(cpu, sizeof cpu, "-mcpu=%s", f + 7);
             for (char *c = cpu + 6; *c; c++) if (*c == '-') *c = '_';
             add(a, cpu);
-        } else {
+        } else if (march || !cpu_only) {
             add(a, f);
         }
     }
@@ -312,11 +326,12 @@ static void add_cflags(Args *a, const Tools *t) {
 static PlatProc start_compile(const Tools *t, const Unit *u) {
     Args a = {0};
     compiler(&a, t);
-    add_cflags(&a, t);
-    char inc[1200];
+    add_cflags(&a, t, false);
+    char inc[1200], id[64];
     snprintf(inc, sizeof inc, "-I%s", t->inc);
     add(&a, inc);
-    add(&a, "-DGAMELIB_ID=\"" GAMELIB_ID "\"");
+    snprintf(id, sizeof id, "-DGAMELIB_ID=\"%s\"", t->target->id);
+    add(&a, id);
     add(&a, "-c");
     add(&a, u->src);
     add(&a, "-o");
@@ -337,19 +352,20 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         snprintf(why, why_size, "the game code builder is missing from this copy of " RT_APP_NAME);
         return false;
     }
-    char work[1100], lib[1100], tmp[1100];
-    snprintf(work, sizeof work, "%s" SEP ".gamebuild", game_dir);
-    snprintf(lib, sizeof lib, "%s" SEP "%s", game_dir, GAMELIB_NAME);
-    snprintf(tmp, sizeof tmp, "%s" SEP "%s.tmp", work, GAMELIB_NAME);
-    rt_remove_game_file(game_dir, ".gamebuild");
+    char work[1100], lib[1100], tmp[1100], id_name[64];
+    snprintf(work, sizeof work, "%s" SEP "%s", game_dir, t.target->work);
+    snprintf(lib, sizeof lib, "%s" SEP "%s", game_dir, t.target->name);
+    snprintf(tmp, sizeof tmp, "%s" SEP "%s.tmp", work, t.target->name);
+    snprintf(id_name, sizeof id_name, "%s.id", t.target->name);
+    rt_remove_game_file(game_dir, t.target->work);
     if (gamelib_tables()) {  // (this process runs the current one: Windows can't delete it, but can rename it - gone
         char old[1200];      // at the next start, gamelib.c; the new one is used from the next start)
         snprintf(old, sizeof old, "%s.old", lib);
         remove(old);
         rename(lib, old);
     }
-    rt_remove_game_file(game_dir, GAMELIB_NAME);
-    rt_remove_game_file(game_dir, GAMELIB_NAME ".id");
+    rt_remove_game_file(game_dir, t.target->name);
+    rt_remove_game_file(game_dir, id_name);
     mkdir(work, 0755);
     if (t.zig) {  // its caches in the work folder too (deleted below), not ~/.cache: hundreds of MB, used once
         char zc[1200];
@@ -409,7 +425,10 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
     unsigned long long done_bytes = 0;
     double shown = 0;
     {
-        add_unit(&units, t.entry, work, "gamelib_entry");
+        add_unit(&units, t.entry, work, "gamelib_entry", UNIT_PERSISTENT);
+#ifdef _WIN32
+        if (t.target->software_fma) add_unit(&units, t.fma, work, "gamelib_fma", UNIT_PERSISTENT);
+#endif
     }
     while (ok) {
         // generator progress, newly finished files
@@ -440,13 +459,13 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
                 char src[1100], stem[64];
                 snprintf(stem, sizeof stem, "%s_%03d", g->name, queued[i]);
                 snprintf(src, sizeof src, "%s" SEP "%s.c", g->out, stem);
-                add_unit(&units, src, work, stem);
+                add_unit(&units, src, work, stem, UNIT_GENERATED);
             }
             if (g->exit == 0 && !tables[i]) {
                 char src[1100], stem[64];
                 snprintf(stem, sizeof stem, "%s_table", g->name);
                 snprintf(src, sizeof src, "%s" SEP "%s.c", g->out, stem);
-                add_unit(&units, src, work, stem);
+                add_unit(&units, src, work, stem, UNIT_GENERATED);
                 tables[i] = true;
             }
             gen_frac += (g->exit == 0 ? 1.0 : g->n ? (double)g->ci / (double)g->n : 0) / NGEN;
@@ -475,7 +494,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
             done_bytes += u->bytes;
             double took = (double)(plat_now_ns() - run[k].t0) / 1e9;
             if (took > 60) LOG("[gamebuild] %s: %.0f s (%llu KB of C)\n", u->src, took, u->bytes / 1024);
-            if (run[k].unit > 0) remove(u->src);  // (generated C, done with: not kept. Unit 0 is the shipped entry file)
+            if (u->source == UNIT_GENERATED) remove(u->src);  // the compiler no longer needs the generated C
             run[k--] = run[--nrun];
         }
         if (!ok) break;
@@ -533,6 +552,9 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
 #endif
         {
             compiler(&a, &t);
+#ifdef _WIN32
+            add_cflags(&a, &t, true);  // pin the runtime used by a full Zig link, too
+#endif
             add_split(&a, GAMELIB_SHARED);
             add(&a, "-o");
             add(&a, tmp);
@@ -557,7 +579,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         char idp[1100];
         snprintf(idp, sizeof idp, "%s.id", lib);
         FILE *f = NULL;
-        if (rename(tmp, lib) != 0 || !(f = fopen(idp, "wb")) || fprintf(f, "%s\n", GAMELIB_ID) < 0) {
+        if (rename(tmp, lib) != 0 || !(f = fopen(idp, "wb")) || fprintf(f, "%s\n", t.target->id) < 0) {
             snprintf(why, why_size, "the game code couldn't be saved");
             ok = false;
         }
@@ -577,7 +599,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         if (out) fclose(out);
     }
     free(units.u);
-    rt_remove_game_file(game_dir, ".gamebuild");  // the C, the objects, the logs
+    rt_remove_game_file(game_dir, t.target->work);  // the C, the objects, the logs
     LOG("[gamebuild] %s in %.0fs\n", ok ? "done" : "failed", (double)(plat_now_ns() - t0) / 1e9);
     if (ok && o->progress) o->progress(1, "Finishing...");
     return ok;

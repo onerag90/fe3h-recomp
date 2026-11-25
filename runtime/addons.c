@@ -4,6 +4,7 @@
 // is downloaded into <data root>/cache/addon-<name>/ (deleted afterwards); only the finished files go next to the exe.
 // Downloads: Windows' own curl.exe (runtime/updater.c updater_curl_start).
 #include "addons.h"
+#include "gamelib_target.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -168,7 +169,9 @@ static void dir_of(char *p) {
 }
 static bool find_tools(Tools *t) {
     if (!rt_resource("zig" SEP "zig" PLAT_EXE_SUFFIX, NULL, t->zig, sizeof t->zig)) return false;
-    if (!rt_resource("zig" SEP "rt" SEP "link.rsp", NULL, t->rt, sizeof t->rt)) return false;
+    char rel[64];
+    snprintf(rel, sizeof rel, "zig" SEP "%s" SEP "link.rsp", gamelib_target()->zig_rt);
+    if (!rt_resource(rel, NULL, t->rt, sizeof t->rt)) return false;
     if (!rt_resource("dlss-src" SEP "fe3h_dlss.c", NULL, t->src, sizeof t->src)) return false;
     dir_of(t->rt);
     dir_of(t->src);

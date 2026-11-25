@@ -11,10 +11,14 @@
 # with NVIDIA's SDK in third_party/DLSS, fe3h-dlss.dll is also built the way Get NVIDIA DLSS builds it (not shipped).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-Z=build/zig O=build/zig-slim W=build/zig-slim-work OA=$PWD/build/zig-slim
+Z=build/zig
+O=${ZIG_SLIM_OUT:-build/zig-slim}
+W=$O-work OA=$PWD/$O
 [ -x $Z/zig.exe ] || { echo "tools/fetch_zig.sh first (the compiler)"; exit 1; }
 rm -rf $O $W
 mkdir -p $W/cache $O/lib/std $O/rt
+# Keep the library path in the same namespace as the checkout, including when it is on a mapped build drive.
+export ZIG_LIB_DIR="$(cygpath -w "$PWD/$Z/lib")"
 export ZIG_GLOBAL_CACHE_DIR="$(cygpath -w "$PWD/$W/cache")" ZIG_LOCAL_CACHE_DIR="$(cygpath -w "$PWD/$W/cache")"
 mkdir -p $W/tmp
 export TMPDIR="$(cygpath -w "$PWD/$W/tmp")" TMP="$(cygpath -w "$PWD/$W/tmp")" TEMP="$(cygpath -w "$PWD/$W/tmp")"  # (MSYS's /c/... TMPDIR: not for zig)
@@ -24,15 +28,22 @@ for f in "$@"; do
 done
 cpu=()  # (the CPU the runtime is built for: the game's, never this machine's - zig builds its libc and compiler_rt
 for f in "${flags[@]}"; do case $f in -mcpu=*) cpu+=("$f") ;; esac; done  # for the link's target CPU, native if none)
+fma_src=
+if [[ "${cpu[*]}" == "-mcpu=x86_64_v2" ]]; then fma_src=tools/gamelib_fma.c; fi
 
 # 1. the headers: what the generated C (cpu.h, simd.h) and tools/gamelib_entry.c include
 printf '#include "cpu.h"\n#include "simd.h"\n' > $W/probe.c
 $Z/zig.exe cc "${flags[@]}" -Iruntime -c $W/probe.c -o $W/probe.o -MD -MF $W/probe.d
 $Z/zig.exe cc "${flags[@]}" -Iruntime '-DGAMELIB_ID="0"' -c tools/gamelib_entry.c -o $W/entry.o -MD -MF $W/entry.d
+fma_deps=()
+if [[ -n "$fma_src" ]]; then
+    $Z/zig.exe cc "${flags[@]}" -c "$fma_src" -o $W/fma.o -MD -MF $W/fma.d
+    fma_deps+=("$W/fma.d")
+fi
 printf '#include "sys.h"\n' > $W/dlss.c  # (the bridge, compiled as runtime/addons.c does it)
 $Z/zig.exe cc -O2 -fno-sanitize=undefined -Iruntime/dlss -c $W/dlss.c -o $W/dlss.o -MD -MF $W/dlss.d
 n=0
-for h in $(cat $W/probe.d $W/entry.d $W/dlss.d | tr ' ' '\n' | tr -d '\r' | sed -n 's|^build/zig/lib/|lib/|p' | sort -u); do
+for h in $(cat $W/probe.d $W/entry.d $W/dlss.d "${fma_deps[@]}" | tr ' ' '\n' | tr -d '\r' | sed -nE 's|^(.*/)?build/zig/lib/|lib/|p' | sort -u); do
     mkdir -p "$O/$(dirname "$h")"
     cp "$Z/$h" "$O/$h"
     n=$((n + 1))
@@ -44,6 +55,9 @@ cp $Z/lib/std/std.zig $O/lib/std/
 # Pass -s on the Zig link that builds the runtime inputs, so they don't embed build-workspace debug paths.
 printf 'LIBRARY lasrecomp.exe\nEXPORTS\nprobe_host\n' > $W/host.def
 printf 'void probe_host(void);\n__declspec(dllexport) void probe(void) { probe_host(); }\n' > $W/dll.c
+if [[ -n "$fma_src" ]]; then
+    printf '__declspec(dllexport) double probe_fma(double x, double y, double z) { return __builtin_fma(x, y, z); }\n' >> $W/dll.c
+fi
 ZA=$PWD/$Z/zig.exe
 (cd $W && "$ZA" dlltool -d host.def -l host.a -m i386:x86-64 && "$ZA" cc "${flags[@]}" -c dll.c -o dll.o &&
     "$ZA" cc "${cpu[@]}" -s -shared -o probe.dll dll.o host.a -v 2> link.log) || { echo "tools/zig_slim.sh: probe link failed ($W/link.log)"; exit 1; }
@@ -68,11 +82,17 @@ echo "-NOIMPLIB" >> $O/rt/link.rsp
 
 # 3. check: the probe again with the slim copy and an empty cache
 rm -rf $W/cache2
+export ZIG_LIB_DIR="$(cygpath -w "$OA/lib")"
 export ZIG_GLOBAL_CACHE_DIR="$(cygpath -w "$PWD/$W/cache2")" ZIG_LOCAL_CACHE_DIR="$(cygpath -w "$PWD/$W/cache2")"
 $O/zig.exe cc "${flags[@]}" -Iruntime -c $W/probe.c -o $W/probe2.o
 $O/zig.exe cc "${flags[@]}" -Iruntime '-DGAMELIB_ID="0"' -c tools/gamelib_entry.c -o $W/entry2.o
+fma_objs=()
+if [[ -n "$fma_src" ]]; then
+    $O/zig.exe cc "${flags[@]}" -c "$fma_src" -o $W/fma2.o
+    fma_objs+=(fma2.o)
+fi
 (cd $W && "$OA/zig.exe" lld-link "@$(cygpath -w "$OA/rt/link.rsp")" "-LIBPATH:$(cygpath -w "$OA/rt")" \
-    -OUT:probe2.dll dll.o host.a) || { echo "tools/zig_slim.sh: the slim zig's link failed"; exit 1; }
+    -OUT:probe2.dll dll.o host.a "${fma_objs[@]}") || { echo "tools/zig_slim.sh: the slim zig's link failed"; exit 1; }
 # the DLSS bridge with the slim copy, as runtime/addons.c builds it (only where NVIDIA's SDK was fetched)
 $O/zig.exe cc -O2 -fno-sanitize=undefined -Iruntime/dlss -c runtime/dlss/msvc_shim.c -o $W/msvc_shim.o
 if [ -f third_party/DLSS/include/nvsdk_ngx.h ]; then

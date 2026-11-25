@@ -9,8 +9,10 @@
 #include <timeapi.h>
 #include <io.h>
 
+#include "../gamelib_target.h"
 #include "../paths.h"
 #include "../platform.h"
+#include "x86_v2.h"
 
 void rt_crash_explain(char *out, size_t n, const char *log_path);  // runtime/crash_explain.c
 
@@ -241,14 +243,30 @@ static void log_to_file_without_console(void) {
     _putenv("LASRECOMP_LOG_APPEND=1");
 }
 
-// The recompiled game code is built for x86-64-v3 (Makefile GENARCH: AVX2, FMA, BMI2): say so instead of crashing
-// with an illegal instruction on an older CPU.
-static void require_cpu(void) {
-    __builtin_cpu_init();
-    if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && __builtin_cpu_supports("bmi2")) return;
-    MessageBoxA(NULL, RT_APP_NAME " needs a CPU with AVX2 (Intel Haswell / 2013 or newer, AMD Excavator / Zen or newer).",
-                RT_APP_NAME, MB_ICONERROR | MB_OK);
+// This file is built for baseline x86-64. Check the host before the guest reservation and C++ constructors.
+__attribute__((constructor(100))) static void require_host_cpu(void) {
+    if (x86_v2_supported()) return;
+
+    // The regular log is opened in plat_init. Report the error using Win32 only this early.
+    static const char why[] = RT_APP_NAME " needs an x86-64-v2 CPU (including SSE4.2 and POPCNT).";
+    MessageBoxA(NULL, why, RT_APP_NAME, MB_ICONERROR | MB_OK);
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    if (err && err != INVALID_HANDLE_VALUE) {
+        DWORD written;
+        WriteFile(err, why, sizeof why - 1, &written, NULL);
+        WriteFile(err, "\r\n", 2, &written, NULL);
+    }
     ExitProcess(1);
+}
+
+static void select_game_cpu(void) {
+    const char *force = getenv("LARECOMP_FORCE_X86_64_V2");
+    bool forced = force && !strcmp(force, "1");
+    bool can_run_v3 = x86_v3_supported();
+    bool v2 = forced || !can_run_v3;
+    if (v2) gamelib_select_v2(can_run_v3);
+    fprintf(stderr, "[cpu] game code x86-64-v%d (%s)\n", v2 ? 2 : 3,
+            forced ? "LARECOMP_FORCE_X86_64_V2=1" : "automatic");
 }
 
 // Our fullscreen windows step aside for a dialog: a crashed game's window stays topmost with the focus, so the box
@@ -308,7 +326,7 @@ void plat_init(void) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
     log_to_file_without_console();
-    require_cpu();
+    select_game_cpu();
     _fmode = _O_BINARY;  // fopen/open default to binary (the runtime's "r"/"w" files are binary or LF text)
     _setmode(_fileno(stdout), _O_BINARY);
     _setmode(_fileno(stderr), _O_BINARY);

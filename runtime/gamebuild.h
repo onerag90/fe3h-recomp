@@ -1,6 +1,7 @@
 // Builds the game code library (runtime/gamelib.h) on the player's machine, from their own game files: the generator
 // (tools/gen.py; shipped frozen as lasgen/) turns exefs/main and exefs/sdk into C, the bundled compiler (zig/) builds
-// that into <game_dir>/fe3hgame.*. The C and the objects are deleted afterwards.
+// that into <game_dir>/fe3hgame.* (fe3hgame-v2.dll for x86-64-v2 on Windows, fe3hgame.dll for v3).
+// The C and the objects are deleted afterwards.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>

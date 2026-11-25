@@ -71,8 +71,12 @@ The start screen shows your own picture if you put one in the game files folder 
 
 ## Installing a release (Windows)
 
-Requirements: Windows 10 or 11 (64-bit), a CPU with AVX2 (most from 2015 on), a GPU with Vulkan 1.3 drivers, and
+Requirements: Windows 10 or 11 (64-bit), an x86-64-v2 or newer CPU, a GPU with Vulkan 1.3 drivers, and
 about 15 GB free for the game files and the build.
+
+The launcher builds and loads x86-64-v3 game code when the CPU and OS support it, and x86-64-v2 game code otherwise.
+Each target keeps its own game code cache. Developers can set `LARECOMP_FORCE_X86_64_V2=1` to test the v2 path.
+First-launch compatibility with CPUs that lack AVX is still being verified.
 
 1. Download `FE3H-Recomp-<version>-windows.zip` from [Releases](https://git.onerag90.de/recomps/fe3h-recomp/releases) (what changed in each: [CHANGELOG.md](CHANGELOG.md)) and unzip it anywhere you can write
    to (not Program Files). Everything it makes - saves, settings, caches, the game files - stays in that folder.
@@ -98,7 +102,7 @@ ready there from the start too.
 
 ## Building and running (Windows)
 
-Requirements: Windows 10+ x86-64, a CPU with AVX2 and a GPU with Vulkan 1.3.
+Requirements: Windows 10+ x86-64, an x86-64-v2 or newer CPU and a GPU with Vulkan 1.3.
 
 1. **One-time setup**, in PowerShell from the repo root:
    `powershell -ExecutionPolicy Bypass -File tools\setup_windows.ps1`
@@ -118,6 +122,8 @@ Requirements: Windows 10+ x86-64, a CPU with AVX2 and a GPU with Vulkan 1.3.
    make gen          # once: recompile the game code from extracted/exefs into generated/
    make -j$(nproc)   # every core: after make gen, hundreds of files compile
    ```
+   To build v2 game code from source, pass `GENARCH=-march=x86-64-v2` to the second command. On a v3 CPU,
+   set `LARECOMP_FORCE_X86_64_V2=1` when running that build to use the v2 library.
 5. **Run:** `./build/fe3hrecomp.exe extracted --play > run.log 2>&1`
    Add `--upscaler-overlay` to show a small window in the top-left corner with the output and render resolutions, the
    upscaler, its quality level, and what it ran on the last frame.

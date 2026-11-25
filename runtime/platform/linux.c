@@ -23,6 +23,9 @@
 
 #include "../paths.h"
 #include "../platform.h"
+#ifdef GAMELIB_X86_64_V2
+#include "x86_v2.h"
+#endif
 
 void rt_crash_explain(char *out, size_t n, const char *log_path);  // runtime/crash_explain.c
 
@@ -213,13 +216,17 @@ static void log_to_file_without_terminal(void) {
 }
 
 #if defined(__x86_64__)
-// The recompiled game code is built for x86-64-v3 (Makefile GENARCH: AVX2, FMA, BMI2): say so instead of crashing
-// with an illegal instruction on an older CPU.
+// Check the game's build target before entering code that can use its instructions.
 static void require_cpu(void) {
+#ifdef GAMELIB_X86_64_V2
+    if (x86_v2_supported()) return;
+    fprintf(stderr, "FATAL: " RT_APP_NAME " needs an x86-64-v2 CPU (including SSE4.2 and POPCNT).\n");
+#else
     __builtin_cpu_init();
     if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && __builtin_cpu_supports("bmi2")) return;
     fprintf(stderr, "FATAL: " RT_APP_NAME " needs a CPU with AVX2 (Intel Haswell / 2013 or newer, AMD Excavator / Zen or "
                     "newer).\n");
+#endif
     exit(1);
 }
 #else
