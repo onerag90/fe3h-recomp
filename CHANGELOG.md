@@ -2,6 +2,16 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Upscalers
+- **Intel XeSS** is now an upscaler option (Settings > Video). Like AMD FSR and NVIDIA DLSS, Intel's files aren't
+  included: choose XeSS and use **Get Intel XeSS** to download them, then restart the game. Tested on AMD and NVIDIA
+  GPUs; not yet on Intel Arc, so tell us how it runs there. (by MilqueAndToast)
+- **Sharp menus and text** now also works on the title screen with AMD FSR 3 and Intel XeSS (before, menus there
+  stayed at the lower render resolution until the game had shown its first 3D scene). With AMD FSR 4 the title
+  screen still does. (by MilqueAndToast)
+
 ## 0.2.8 (2026-11-23)
 
 ### Settings

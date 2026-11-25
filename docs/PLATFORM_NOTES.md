@@ -219,6 +219,33 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   `.gamelib-id`). Then SDE, then a pre-release for Barthomero (i5-2400). Waiting on their reply.
 - #9 (DLSS edge shimmer): theirs to investigate; traced to the game's low-resolution stencil. Nothing for us yet.
 
+## Session 09 (2026-11-25)
+- **PR #11 (non-AVX2), validated on the RX 9070 PC (Ryzen with AVX2) from a release folder:** installed over 0.2.8
+  without a rebuild (`[cpu] game code x86-64-v3 (automatic)`); `LARECOMP_FORCE_X86_64_V2=1` built
+  `extracted/.gamebuild-v2` -> `fe3hgame-v2.dll` in 353 s and played ~2.5 min with battle effects at 59.8-59.9 fps;
+  back to automatic: the old `fe3hgame.dll` loaded, no rebuild (both builds are kept). The v2 CPU cost can't show here
+  (60 fps cap). **Pre-release v0.2.9-test1** (tag on 5653d8b, the pr11 package renamed; it still reports 0.2.8) for
+  Barthomero (#2). Merge once it's confirmed on a CPU without AVX2.
+- **PR #18 (Intel XeSS) squash-merged (0b0104e)**, with 5b19a22 (vertical jitter handed over unflipped, as for FSR /
+  DLSS) and 87395a6 (Sharp menus and text before the first 3D scene for XeSS and FSR 3: `ui_seen_scene`, reset on
+  reboot via `ups_ui_new_guest_boot`; FSR 4 left out on purpose: AMD's DLL doesn't prove FSR 4 runs). Validated on the
+  RX 9070 (26.11.2, 1440p): Get Intel XeSS, every quality level incl. Native, switching XeSS <-> FSR 4 in play, a
+  battle, Quit to Start Screen + Play, title screen sharp from a cold start with XeSS and FSR 3; no shimmer difference
+  from FSR 4 by eye; Intel's DLL not loaded unless XeSS is chosen. Author's test: RTX 3070 (fresh release, download,
+  XeSS after restart). `libxess.dll` reports XeSS-SR 2.0.2 (SDK 3.0.2). Not tested: RX 6800 XT, Intel Arc. Asked the
+  author about the same cold-start handling for FSR 4 (its title screen stays soft, as in 0.2.8).
+- **Start screen, Game Files (launcher.mm), two bugs found, not fixed yet:**
+  - `find_game` takes the first folder holding `nx` in sorted order, so `mods/` comes before `romfs/` (Fodlan Reborn
+    has `romfs/mods/nx`): a folder with mods inside gets "Only the update's files". Fix: look for exefs/ + romfs/
+    directly in the picked folder first; never search inside mods/ or dlc/.
+  - Picking the program's own `extracted` folder is refused on purpose (setup deletes it first) but says "No game
+    files found in that folder". Fix: say it's FE3H Recomp's own copy and no folder is needed.
+  - Note for tests: to rebuild only the game code, don't pick a folder; Set up game files with none picked builds.
+- **Large compute shaders on AMD 26.11.2:** 72b9c85b00 / 72b9c90800 (3,971 instructions, just under the 4,000 limit)
+  took 75-76 s each to build fresh (commit +0.9-1.3 GB), and each was built a second time; the next session loaded
+  them from the cache in 0.0 s, but a "buffer-texture compute variant" then took over 10 s. Same scenes log
+  `[output-ui] legacy fallback: compute dispatch after output UI` (x12, x3), as seen once in the 0.2.8 test.
+
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
   #13 closed), `licenses` folder (#14, 0066, 0067), Opus decoder request dropped (0063), #16 (sRGB view usage), #17
