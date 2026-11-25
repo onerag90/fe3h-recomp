@@ -1454,6 +1454,13 @@ int ups_effective_upscaler(void) {
     return ups_temporal_selected() ? u : UPSCALE_FSR1;
 }
 
+#ifdef _WIN32
+// Pure title UI does not need a FidelityFX provider. The first scene still resolves it at the cut.
+static bool fsr4_cold_menu(void) {
+    return g_settings.upscaler == UPSCALE_FSR4 && !ui_seen_scene && !g.vp_ok && !fx.tried;
+}
+#endif
+
 static bool ui_provider_ready(void) {
 #ifdef _WIN32
     if (!ups_temporal_selected()) return false;
@@ -1468,6 +1475,7 @@ static bool ui_provider_ready(void) {
                xs.size.quality == xess_quality(g_settings.xess_quality) &&
                xs.size.optimal.x && xs.size.optimal.x <= g.out_w &&
                xs.size.optimal.y && xs.size.optimal.y <= g.out_h;
+    if (fsr4_cold_menu()) return true;
     // The shared AMD DLL does not establish whether FSR4 can run.
     return u == UPSCALE_FSR3 && ffx_cold_menu_ready();
 #else
@@ -1653,10 +1661,11 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
 
 // Called once per presented frame (exec.c post_process). Returns the frame: the game's own image at the same size
 // (DLAA / Native AA, the upscaler already ran at the cut), or the UI composited over the upscaled scene. Returns
-// VK_NULL_HANDLE for a frame with no 3D scene (menus, title): exec.c then takes its ordinary path. Ends the frame's
-// tracking (frame_end) and records what ran for the upscaler overlay.
-VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh) {
+// VK_NULL_HANDLE when no upscaled or promoted image is available. Reports when the returned view is already final
+// for post-processing and records what ran for the upscaler overlay.
+VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh, bool *skip_post) {
     VkImageView res = VK_NULL_HANDLE;
+    *skip_post = false;
 #ifdef _WIN32
     // Re-presenting a paused UI cannot qualify a new scene, with or without UI promotion.
     ups_scene_boundary_reset();
@@ -1666,6 +1675,7 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
         ui.retained_upscaler == g_settings.upscaler && ui.retained_quality == temporal_quality() &&
         ui.image.width == ow && ui.image.height == oh) {
         memcpy(g_dbg, ui.retained_line, sizeof g_dbg);
+        *skip_post = fsr4_cold_menu();
         return view_of(&ui.image, VK_IMAGE_ASPECT_COLOR_BIT);
     }
     ui.retained = false;
@@ -1708,9 +1718,11 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
     }
     // Pure game menus have no scene cut or temporal evaluate, but their draws still use the output attachment.
     if (output_ui) res = view_of(&ui.image, VK_IMAGE_ASPECT_COLOR_BIT);
+    *skip_post = output_ui && fsr4_cold_menu();
     {   // (upscaler overlay: what ran this frame)
         int u = g_settings.upscaler;
-        if (!ups_temporal_selected()) g_dbg[0] = 0;
+        if (*skip_post) snprintf(g_dbg, sizeof g_dbg, "native draws");
+        else if (!ups_temporal_selected()) g_dbg[0] = 0;
         else if (!ok && u == UPSCALE_XESS && xs.frame_failure)
             snprintf(g_dbg, sizeof g_dbg, "fallback: AMD FSR 1 (%s)", xs.frame_failure);
         else if (!ok) snprintf(g_dbg, sizeof g_dbg, "idle (no 3D scene this frame)");

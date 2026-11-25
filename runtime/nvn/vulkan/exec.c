@@ -5216,11 +5216,12 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, 
     extern void vk_frame_resume(void);
     if (ups_temporal_selected()) {  // FSR 3 / FSR 4 / DLSS (upscale.c); frames it can't take go the ways below
         vk_frame_suspend();
-        VkImageView t = ups_present(cb, b, ow, oh);
+        bool skip_post;
+        VkImageView t = ups_present(cb, b, ow, oh, &skip_post);
         // RCAS after it, as after FSR 1 (Video > Sharpening). Default leaves Native (DLAA / Native AA) alone, as it
         // leaves Match display (see below): Low / High sharpen there too
         bool native = b->width + 1 >= ow && b->height + 1 >= oh;
-        if (t && st >= 0 && (!native || g_settings.sharpness != SHARP_DEFAULT)) {
+        if (t && !skip_post && st >= 0 && (!native || g_settings.sharpness != SHARP_DEFAULT)) {
             TexBackend *r = post_image(4, ow, oh);
             float pr[8] = {exp2f(-st), 0, 0, 0, (float)ow, (float)oh};
             VkImageView ri_[3] = {t};
