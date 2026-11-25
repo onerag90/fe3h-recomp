@@ -23,6 +23,11 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - **Sharp menus and text** now also works on the title screen with AMD FSR 3 and Intel XeSS (before, menus there
   stayed at the lower render resolution until the game had shown its first 3D scene). With AMD FSR 4 the title
   screen still does. (by MilqueAndToast)
+- **Less shimmer on world overlays with temporal upscalers** (AMD FSR 3 / FSR 4, NVIDIA DLSS, Intel XeSS): effects
+  drawn onto the 3D scene, such as the rings at units' feet on battle maps, now go through the upscaler with the
+  scene and no longer shimmer at low internal resolutions. If you see overlays flicker or look wrong, the launch
+  option `LARECOMP_UPS_LATE_CUT=0` turns this off; please tell us in an issue. Tested on an AMD RX 9070 with FSR 4
+  and on NVIDIA with DLSS and FSR 3. (by MilqueAndToast)
 
 ### Fixes
 - **Game Files: "Only the update's files"** for a complete copy of the game when the chosen folder also held a `mods`
