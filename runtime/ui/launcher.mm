@@ -343,15 +343,16 @@ static void set_job(const std::string &s, bool failed = false, const std::string
     pthread_mutex_unlock(&g_lock);
 }
 
-// Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-10>, screenshots)
+// Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-11>, screenshots)
 enum { FAIL_NOT_FOUND = 1, FAIL_UNUSABLE, FAIL_COPY, FAIL_VERSION, FAIL_MISSING, FAIL_BUILD, FAIL_UPDATE_ONLY, FAIL_CFG,
-       FAIL_TOOLS, FAIL_FLAT };
+       FAIL_TOOLS, FAIL_FLAT, FAIL_OWN_COPY };
 static void set_failure(int k) {
     static const char *const head[] = {"", "No game files found in that folder", "Those files can't be used",
                                        "Setup didn't finish", "Not the right game", "Game files incomplete",
                                        "The game code didn't build", "Only the update's files",
                                        "The game code didn't build", "Files of FE3H Recomp are missing",
-                                       "The download was extracted without its folders"};
+                                       "The download was extracted without its folders",
+                                       "That's FE3H Recomp's own copy of the game files"};
     static const char *const hint[] = {
         "",
         "Choose the folder that holds the game files.",
@@ -368,8 +369,9 @@ static void set_failure(int k) {
         "Part of FE3H Recomp itself is missing (fe3hrecomp.log names the file). Extract the whole download again into "
         "a new, empty folder and run it from there. If your antivirus removed a file, restore it first.",
         "FE3H Recomp's files ended up in one folder. Extract the whole download again into a new, empty folder, "
-        "keeping its folders (7-Zip: \"Full pathnames\"; WinRAR: not \"Do not extract paths\"), and run it from there."};
-    if (k >= 1 && k <= 10) set_job(head[k], true, hint[k]);
+        "keeping its folders (7-Zip: \"Full pathnames\"; WinRAR: not \"Do not extract paths\"), and run it from there.",
+        "Choose the folder with your own extracted game files (exefs and romfs) instead."};
+    if (k >= 1 && k <= 11) set_job(head[k], true, hint[k]);
 }
 
 static bool is_dir(const std::string &p) {
@@ -381,6 +383,11 @@ static bool is_dir(const std::string &p) {
 // in the picked folder or a few levels below it (some folder layouts nest them).
 static void find_game(const std::string &dir, int depth, std::string &exefs, std::string &romfs, bool &unusable) {
     if (depth > 4 || (!exefs.empty() && !romfs.empty())) return;
+    if (exefs.empty() && romfs.empty() && file_exists(dir + "/exefs/main") && file_exists(dir + "/exefs/main.npdm") &&
+        is_dir(dir + "/romfs/" ROMFS_MARKER)) {  // (the usual layout: both side by side here)
+        exefs = dir + "/exefs", romfs = dir + "/romfs";
+        return;
+    }
     if (exefs.empty() && file_exists(dir + "/main") && file_exists(dir + "/main.npdm")) exefs = dir;
     if (romfs.empty() && is_dir(dir + "/" ROMFS_MARKER)) romfs = dir;
     DIR *d = opendir(dir.c_str());
@@ -392,7 +399,10 @@ static void find_game(const std::string &dir, int depth, std::string &exefs, std
         std::string ext = n.size() > 4 ? n.substr(n.size() - 4) : "";
         for (auto &ch : ext) ch = (char)tolower((unsigned char)ch);
         if (ext == ".xci" || ext == ".nsp" || ext == ".nca" || ext == ".nsz" || ext == ".xcz") unusable = true;
-        if (n != ROMFS_MARKER && is_dir(dir + "/" + n)) sub.push_back(dir + "/" + n);
+        std::string low = n;
+        for (auto &ch : low) ch = (char)tolower((unsigned char)ch);
+        // (mods and DLC hold romfs folders of their own, e.g. Fodlan Reborn's romfs/mods/nx: never the game's)
+        if (n != ROMFS_MARKER && low != "mods" && low != "dlc" && is_dir(dir + "/" + n)) sub.push_back(dir + "/" + n);
     }
     closedir(d);
     std::sort(sub.begin(), sub.end());
@@ -431,6 +441,15 @@ static void find_dlc(const std::string &dir, int depth, std::vector<std::string>
     closedir(d);
     std::sort(sub.begin(), sub.end());
     for (auto &s : sub) find_dlc(s, depth + 1, packs);
+}
+
+// Whether a found folder is inside the program's own copy (setting up again deletes that first)
+static bool inside_own_copy(const std::string &p) {
+    char a[4096], b[4096];
+    mkdir(g_root.c_str(), 0755);
+    if (!realpath(p.c_str(), a) || !realpath(g_root.c_str(), b)) return false;
+    size_t n = strlen(b);
+    return !strncmp(a, b, n) && (a[n] == '/' || a[n] == '\\' || !a[n]);
 }
 
 static bool build_id_ok(const std::string &main_path) {  // (the right game: main.npdm next to main)
@@ -494,17 +513,19 @@ static void *extract_thread(void *) {
     set_job("Looking for the game files...");
     find_game(src, 0, exefs, romfs, unusable);
     if (exefs.empty() || romfs.empty()) { set_failure(unusable ? FAIL_UNUSABLE : FAIL_NOT_FOUND); goto done; }
+    if (inside_own_copy(exefs)) {  // (picked our own copy: use it as it is, as with no folder chosen)
+        fprintf(stderr, "[launcher] the chosen folder is our own copy of the game files\n");
+        pthread_mutex_lock(&g_lock);
+        g_src.clear();
+        pthread_mutex_unlock(&g_lock);
+        if (!check_copied_files(g_root).empty()) { set_failure(FAIL_OWN_COPY); goto done; }
+        g_copy_skipped = true;
+        if (!build_game_code()) goto done;
+        goto check;
+    }
     if (!build_id_ok(exefs + "/main")) { set_failure(FAIL_VERSION); goto done; }
     if (count_files(romfs, ROMFS_MIN_FILES) < ROMFS_MIN_FILES) { set_failure(FAIL_UPDATE_ONLY); goto done; }
     {
-        // (the picked folder can't be our own copy: setting up again deletes that first)
-        char a[4096], b[4096];
-        mkdir(g_root.c_str(), 0755);
-        if (realpath(exefs.c_str(), a) && realpath(g_root.c_str(), b) && !strncmp(a, b, strlen(b)) &&
-            (a[strlen(b)] == '/' || a[strlen(b)] == '\\' || !a[strlen(b)])) {
-            set_failure(FAIL_NOT_FOUND);
-            goto done;
-        }
         rt_remove_game_files(g_root.c_str());  // (an earlier or interrupted setup's; removes the folder too)
         mkdir(g_root.c_str(), 0755);
         unsigned long long rbytes = romfs_dir_bytes(romfs.c_str());

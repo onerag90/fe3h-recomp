@@ -12,6 +12,12 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   stayed at the lower render resolution until the game had shown its first 3D scene). With AMD FSR 4 the title
   screen still does. (by MilqueAndToast)
 
+### Fixes
+- **Game Files: "Only the update's files"** for a complete copy of the game when the chosen folder also held a `mods`
+  folder (for example from an emulator): a mod's folder was taken for the game's own files.
+- **Game Files: choosing FE3H Recomp's own `extracted` folder** said "No game files found in that folder". It now
+  uses the game files already there (and builds the game code if needed), or says that it's FE3H Recomp's own copy.
+
 ## 0.2.8 (2026-11-23)
 
 ### Settings
