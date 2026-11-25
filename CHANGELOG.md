@@ -45,6 +45,10 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   stored there in two parts, which made the game hang right after Play. Setting up the game files now joins the parts
   by itself. If your game files were set up from such a dump before, the start screen now says so: set them up again
   from your dump. (Reported in issue #26.)
+- **Linux, Steam Game Mode: crackling sound** on some handhelds (reported on a OneXFly F1 Pro). In Game Mode the game
+  now plays sound through PulseAudio, which fixed it there, and falls back to the usual driver if that doesn't work.
+  Not yet tested on the Steam Deck: if the sound is worse there, add the launch option
+  `SDL_AUDIO_DRIVER=pipewire %command%` and tell us in an issue. (by MilqueAndToast; issue #15, tested by MakaiHanta)
 
 ## 0.2.8 (2026-11-23)
 
