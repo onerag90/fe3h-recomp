@@ -734,6 +734,8 @@ static struct {
     int kind;                 // UPSCALE_FSR3 / UPSCALE_FSR4 the context was made for
     uint32_t ow, oh, rw, rh, flags;
     bool fsr4_ok, fsr4_checked;
+    bool fsr4_absent;           // a complete provider enumeration found no 4.x version
+    int last_requested, last_result;  // the most recent scene attempt and its actual upscaler
     bool faulted;  // a call into the DLL raised an exception (ffx_run_guarded)
     char ver[32];
 } fx;
@@ -767,6 +769,7 @@ static void ffx_msg(uint32_t type, const wchar_t *m) { LOG("[fsr] %s: %ls\n", ty
 // Loads amd_fidelityfx_upscaler_vk.dll and its four entry points, once. false: FSR 3 / FSR 4 unavailable.
 static bool ffx_load(void) {
     if (fx.tried) return fx.ok;
+    fx.fsr4_absent = false;
     fx.tried = true;
     fx_gen = addons_generation(ADDON_FSR);
     fx.dll = load_next_to_exe("amd_fidelityfx_upscaler_vk.dll");
@@ -780,24 +783,33 @@ static bool ffx_load(void) {
     return fx.ok;
 }
 
-// the provider version id for FSR `major` (3 or 4), 0 when the DLL has none
+// the provider version id for FSR `major` (3 or 4), 0 when no usable match was found
 static uint64_t ffx_version(int major, char *name, size_t nn) {
+    if (major == 4) fx.fsr4_absent = false;
     VkDeviceContext dc = {g_vk.dev, g_vk.phys, vkGetDeviceProcAddr};
     uint64_t n = 0;
     struct ffxQueryDescGetVersions q = {.header = {.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS},
                                         .createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE, .device = &dc, .outputCount = &n};
     if (fx.query(NULL, &q.header) != FFX_API_RETURN_OK || !n) return 0;
-    uint64_t ids[16];
+    uint64_t ids[16] = {0};
     const char *names[16] = {0};
-    if (n > 16) n = 16;
+    uint64_t available = n, capacity = n > 16 ? 16 : n;
+    n = capacity;
     q.versionIds = ids;
     q.versionNames = names;
     if (fx.query(NULL, &q.header) != FFX_API_RETURN_OK) return 0;
+    bool complete = available == n && n <= capacity;
+    if (n > capacity) n = capacity;
     static bool logged;
     for (uint64_t i = 0; i < n && !logged; i++) LOG("[fsr] provider %s\n", names[i] ? names[i] : "?");
     logged = true;
-    for (uint64_t i = 0; i < n; i++)
-        if (names[i] && names[i][0] == '0' + major) { snprintf(name, nn, "%s", names[i]); return ids[i]; }
+    for (uint64_t i = 0; i < n; i++) {
+        const char *version = names[i];
+        if (version && version[0] == '0' + major) { snprintf(name, nn, "%s", version); return ids[i]; }
+        if (major == 4 && complete)
+            complete = ids[i] && version && version[0] >= '0' && version[0] <= '9' && version[1] == '.';
+    }
+    if (major == 4) fx.fsr4_absent = complete;
     return 0;
 }
 
@@ -1325,6 +1337,10 @@ const char *ups_overlay_line(void) {
         snprintf(fb, sizeof fb, "fallback: AMD FSR 1 (%s off)", u == UPSCALE_DLSS ? "DLSS" : "FSR 3 / 4");
         return fb;
     }
+#ifdef _WIN32
+    if (u == fx.last_requested && fx.last_result == UPSCALE_FSR1)
+        return "fallback: AMD FSR 1";
+#endif
     return g_dbg;
 }
 
@@ -1433,7 +1449,11 @@ const char *ups_status(int u) {
         if ((fx.tried && !fx.ok) || (!fx.tried && !present_next_to_exe("amd_fidelityfx_upscaler_vk.dll")))
             return "AMD FSR 3 / 4 need AMD's FidelityFX file, which can't be included with the game. Get AMD FSR (below) "
                    "downloads it from AMD and sets it up, once. Until then AMD FSR 1 is used.";
-        if (u == UPSCALE_FSR4 && fx.fsr4_checked && !fx.fsr4_ok) return "AMD FSR 4 needs a supported AMD Radeon GPU: FSR 3 is used instead.";
+        if (u == fx.last_requested && fx.last_result == UPSCALE_FSR1)
+            return "AMD FSR 3 / 4 couldn't upscale the scene. AMD FSR 1 is used instead.";
+        if (u == UPSCALE_FSR4 && u == fx.last_requested && fx.last_result == UPSCALE_FSR3)
+            return fx.fsr4_absent ? "AMD FSR 4 needs a supported AMD Radeon GPU: FSR 3 is used instead."
+                                  : "AMD FSR 4 couldn't upscale the scene. AMD FSR 3 is used instead.";
     }
     return "";
 #else
@@ -1442,11 +1462,15 @@ const char *ups_status(int u) {
 #endif
 }
 
-// What actually scales the image: the chosen upscaler, or AMD FSR 1 when it is a temporal one that isn't available
-// (no DLL, no NVIDIA driver, DLSS blocked after a crash, a fault inside a library). exec.c post_process uses this for
-// the FSR 1 path; the render size stays the chosen quality level's (output_scale.c), which FSR 1 then scales up.
+// What actually scales the image, including fallbacks. exec.c post_process uses this for the FSR 1 path;
+// the render size stays the chosen quality level's (output_scale.c).
 int ups_effective_upscaler(void) {
     int u = g_settings.upscaler;
+#ifdef _WIN32
+    // Keep the spatial fallback active while an add-on retry is waiting for its next scene cut.
+    if (u == fx.last_requested && (fx.ok || fx.last_result == UPSCALE_FSR1))
+        return fx.last_result;
+#endif
     if (!temporal(u)) return u;
 #ifdef _WIN32
     if (u == UPSCALE_XESS && xs.frame_failure) return UPSCALE_FSR1;
@@ -1575,6 +1599,7 @@ static bool ffx_run_guarded(VkCommandBuffer cb, int kind, TexBackend *color, Tex
         fx.tried = true;  // (so ups_temporal_selected() sees it even if the fault came before the DLL was loaded)
         fx.ok = false;
         fx.faulted = true;
+        fx.fsr4_absent = false;
         fx.ctx = NULL;  // (its state is unknown: not destroyed)
         return false;
     }
@@ -1611,13 +1636,20 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
     if (u == UPSCALE_DLSS) ok = ngx_run_guarded(cb, &imgs[IMG_SNAP], out, reset, dt);
     else if (u == UPSCALE_XESS) ok = xess_run(cb, &imgs[IMG_SNAP], out, reset);
     else {
-        int kind = u;
-        if (kind == UPSCALE_FSR4 && !(fx.fsr4_checked && !fx.fsr4_ok)) {
+        if (u == UPSCALE_FSR4 && !(fx.fsr4_checked && !fx.fsr4_ok)) {
             ok = ffx_run_guarded(cb, UPSCALE_FSR4, &imgs[IMG_SNAP], out, reset, dt);
-            if (!fx.fsr4_checked) { fx.fsr4_checked = true; fx.fsr4_ok = ok; if (!ok) LOG("[fsr] FSR 4 unavailable: FSR 3 instead\n"); }
-            if (!ok) kind = UPSCALE_FSR3;
+            // Cache the provider result only after loading the DLL, so installing the add-on can still enable FSR 4.
+            if (!fx.fsr4_checked && fx.ok) {
+                fx.fsr4_checked = true;
+                fx.fsr4_ok = ok;
+                if (!ok) LOG("[fsr] FSR 4 unavailable: trying FSR 3\n");
+            }
         }
-        if (kind == UPSCALE_FSR3) ok = ffx_run_guarded(cb, UPSCALE_FSR3, &imgs[IMG_SNAP], out, reset, dt);
+        // Retry FSR 3 on every scene frame while FSR 4 is unavailable.
+        if (u == UPSCALE_FSR3 || (!ok && fx.ok))
+            ok = ffx_run_guarded(cb, UPSCALE_FSR3, &imgs[IMG_SNAP], out, reset, dt);
+        fx.last_requested = u;
+        fx.last_result = ok ? fx.kind : UPSCALE_FSR1;
     }
     vk_full_barrier(cb);
     if (!ok) return false;
@@ -1637,6 +1669,7 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
     vk_full_barrier(cb);
     g.up_ow = ow;
     g.up_oh = oh;
+    if (u == UPSCALE_FSR4) u = fx.kind;  // log the FFX provider that dispatched
     static uint32_t lw, lh, low, loh;
     static int lu = -1;
     if (lw != c->width || lh != c->height || low != ow || loh != oh || lu != u)
@@ -1719,7 +1752,7 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
                      xs.version.patch, xs.active.qualitySetting == XESS_QUALITY_SETTING_AA ? " (AA)" : "", g.rw, g.rh, ow, oh);
         else snprintf(g_dbg, sizeof g_dbg, "%s %ux%u -> %ux%u",
                       u == UPSCALE_DLSS ? (ng.q == FE3H_DLSS_DLAA ? "DLSS (DLAA)" : "DLSS")
-                                        : u == UPSCALE_FSR4 && fx.fsr4_ok ? "FSR 4" : "FSR 3",
+                                        : fx.kind == UPSCALE_FSR4 ? "FSR 4" : "FSR 3",
                       g.rw, g.rh, ow, oh);
         if (output_ui) {
             size_t n = strlen(g_dbg);
