@@ -315,7 +315,23 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   commit (05917f5, 684 lines) reworks the shared output-UI path the temporal upscalers use. Needs an independent review
   and AMD + NVIDIA tests with each scaler (and temporal ones for regressions).
 - **0.2.9 released 2026-11-26:** XeSS (#18), older CPUs (#11), Integer Scaling (#24), #22, #23, #27, #28, Game Files
-  fixes (#25), Cyrillic (#25), split dumps (#26). Delete the v0.2.9-test1 pre-release.
+  fixes (#25), Cyrillic (#25), split dumps (#26). The v0.2.9-test1 pre-release and its tag are deleted. Release notes
+  in the 0.2.6-0.2.8 format (intro, Updating, a section per feature, Upscalers, Fixes, thanks, the slow-development
+  line, Known issues, Reporting a problem). Release steps: `make -j$(nproc)`, `make dist`, push, tag, release page;
+  `make deps-windows`, `tools/fetch_zig.sh` and `make gen-helper` are one-time setup, only rerun if `make dist` asks.
+- **README updated after the release (0082):** tested hardware (RTX 3050 Ti, CPUs without AVX2, handhelds), the
+  skipped large battle-effect shaders are on every GPU (not only NVIDIA / Deck), Frame rate, Integer Scaling, Sharp
+  menus and text, FAT32-split dumps, credits for MilqueAndToast and the Baloo 2 font.
+- **Open after 0.2.9:**
+  - #29 (Sharp menus for FSR 1 / Bilinear / Integer Scaling): independent review, then AMD + NVIDIA tests with each
+    scaler and the temporal upscalers for regressions.
+  - #27 on the Steam Deck in Game Mode: wait for reports (way back: `SDL_AUDIO_DRIVER=pipewire %command%`).
+  - #2: Barthomero to try Internal resolution 75% + FSR 1, AA off, Smooth portrait edges off on the GT 1030.
+  - Linux: an `extracted` folder next to the program is still taken as a developer setup (#25, and likely
+    MakaiHanta's rebuild in Game Mode): raise with the Linux contributor.
+  - Licences: #11 added `third_party/musl-fma`, but `third_party/notices/README.txt` doesn't list musl; check whether
+    it ships in the zip and list it before the next release.
+  - #15 and #25 to close with the release link; #20, #21 waiting on reporters.
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
