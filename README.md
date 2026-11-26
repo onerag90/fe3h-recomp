@@ -28,9 +28,11 @@ Link's Awakening*. This fork adds what *Three Houses* needs on top.
 
 ## Status
 
-Playable. Tested on Windows with an AMD Radeon RX 9070 and an RX 6800 XT: the opening chapters, battles (combat
-arts, gambits and their cut-ins), the monastery, cutscenes, the calendar, and the start of Cindered Shadows. It holds
-60 fps through the monastery and battles. Longer playthroughs are ongoing. Linux x86-64 builds and runs natively
+Playable. Tested on Windows with an AMD Radeon RX 9070 and an RX 6800 XT, and an NVIDIA GeForce RTX 3050 Ti laptop:
+the opening chapters, battles (combat arts, gambits and their cut-ins), the monastery, cutscenes, the calendar, and
+the start of Cindered Shadows. It holds 60 fps through the monastery and battles on those PCs; slower PCs can switch
+to 30 fps, as on the Switch. Players also run it on older CPUs without AVX2 (an Intel i5-2400), the Steam Deck and
+other handhelds. Longer playthroughs are ongoing. Linux x86-64 builds and runs natively
 (Vulkan, no Wine or Proton; community-maintained, no support promised); see [docs/linux.md](docs/linux.md) for the
 AppImage and building from source. macOS may
 build but hasn't been tried with this game.
@@ -52,6 +54,9 @@ Added for *Three Houses*:
   tab, including the ones that patch the game's code (see [Cheats](#cheats) below).
 - **Mods:** data mods (translations, overhauls) in a `mods` folder, switched on and ordered on the start screen (see
   [Mods](#mods) below). Code mods (exefs) can't apply.
+- **Upscalers:** AMD FSR 3 / FSR 4, NVIDIA DLSS and Intel XeSS, with menus, text and the HUD optionally drawn at your
+  display's resolution (Sharp menus and text), plus FSR 1 and Integer Scaling (see [Settings and logs](#settings-and-logs)).
+- **Text:** Cyrillic letters on the start screen and in the name entry (for translation mods), from a system font.
 
 The start screen and the in-game menu (F1) are FE3H's own: Video, Audio, Controls and Game settings in slate
 and gold. LAS's Link's Awakening features (its randomizer, cheats, cosmetics, warps) are still in the code,
@@ -64,8 +69,8 @@ The start screen shows your own picture if you put one in the game files folder 
 
 - The first time you see an area or a battle effect on a PC, its shaders are built while it plays: some pop-in or
   stutter, and once in a while an effect drawn incompletely (a cut-in as outlines). Only the first time.
-- On NVIDIA GPUs and the Steam Deck, the very large battle-effect shaders are skipped (their drivers take too long and
-  too much memory over them), so a battle effect can be missing a layer there.
+- The very largest battle-effect shaders (over 4,000 instructions) are skipped on every GPU (drivers take too long and
+  too much memory over them), so a battle effect can be missing a layer. `LARECOMP_VK_BIG_CS=1` builds them anyway.
 - Experience multiplier cheats can overflow the EXP bar on the results screen for some classes (archers); the game
   itself is fine.
 
@@ -74,16 +79,17 @@ The start screen shows your own picture if you put one in the game files folder 
 Requirements: Windows 10 or 11 (64-bit), an x86-64-v2 or newer CPU, a GPU with Vulkan 1.3 drivers, and
 about 15 GB free for the game files and the build.
 
-The launcher builds and loads x86-64-v3 game code when the CPU and OS support it, and x86-64-v2 game code otherwise.
-Each target keeps its own game code cache. Developers can set `LARECOMP_FORCE_X86_64_V2=1` to test the v2 path.
-First-launch compatibility with CPUs that lack AVX is still being verified.
+The launcher builds and loads x86-64-v3 game code when the CPU and OS support it, and x86-64-v2 game code otherwise
+(CPUs without AVX2, such as Intel Core 2nd / 3rd generation or AMD before Ryzen; tested on an i5-2400). Each target
+keeps its own game code cache. Developers can set `LARECOMP_FORCE_X86_64_V2=1` to test the v2 path.
 
 1. Download `FE3H-Recomp-<version>-windows.zip` from [Releases](https://git.onerag90.de/recomps/fe3h-recomp/releases) (what changed in each: [CHANGELOG.md](CHANGELOG.md)) and unzip it anywhere you can write
    to (not Program Files). Everything it makes - saves, settings, caches, the game files - stays in that folder.
 2. Run `fe3hrecomp.exe`. On the start screen, open **Settings > Game Files**, choose the folder holding your own
    extracted copy of the game (version 1.2.0, `exefs` and `romfs`), and click **Set up game files**.
 3. Wait. The setup copies the game files, then recompiles the game's code on your PC. That's a one-time job and takes
-   a while (about 6 minutes on a Ryzen 7 / 12 threads; longer with fewer cores).
+   a while (about 6 minutes on a Ryzen 7 / 12 threads; longer with fewer cores). A dump made to a FAT32 microSD card
+   (where the biggest file is split into a folder of parts `00`, `01`) is joined back together during the copy.
 4. Click **Play**.
 
 **Updating:** from 0.2.1 on, the start screen can check for new versions and install them for you (it asks once;
@@ -175,11 +181,16 @@ Translation mods replace one English text: the US one (Settings > Game > Languag
   keeps battles much smoother (the battle lighting's cost grows with the pixel count). 150% or 200% renders above
   your display and shrinks the image to it: the smoothest edges, if your GPU has room. **Sharpening** (Default, High,
   Low or Off) sets how crisp the final image is; Default doesn't sharpen at Match display.
+- **Frame rate:** 60 by default; **30 (as on the Switch)** gives a steady 30 on PCs that can't hold 60. The game plays
+  at the same speed either way.
+- **Integer Scaling** (under Upscaler) shows the picture at the largest whole-number zoom that fits the window, with
+  black borders, for even pixels (for example Internal resolution 50% at 1440p is shown at exactly 2x).
 - **Upscaler:** AMD FSR 3, AMD FSR 4 (Radeon GPUs whose driver offers it; FSR 3 where not), NVIDIA DLSS (GeForce RTX), and Intel XeSS (Windows) are
   temporal upscalers. While
   one of them is selected, **Upscaler quality** sets the render size instead of Internal resolution. Its Native level
   is anti-aliasing only: DLAA with DLSS, Native AA with FSR, and AA with XeSS. Anti-aliasing (SMAA) is greyed out, because they
-  anti-alias the image themselves. See [upscaling.md](upscaling.md).
+  anti-alias the image themselves. **Sharp menus and text** (experimental, off by default) draws the menus, text and
+  HUD at your display's resolution while they upscale. See [upscaling.md](upscaling.md).
 - **Getting FSR 3 / 4, DLSS and XeSS (Windows, once).** In **Settings > Video**, pick the upscaler. Select **Get AMD FSR**,
   **Get NVIDIA DLSS**, or **Get Intel XeSS**, then read and accept the vendor's licence. The game downloads
   the files from the vendor's own GitHub page, checks them, and puts them next to `fe3hrecomp.exe` (with a copy of
@@ -271,10 +282,14 @@ Nothing owned by Nintendo is ever committed: no game files, no extracted or gene
   are ports of its implementation (`third_party/ryujinx/LICENSE.txt`).
 - **[EB Garamond](https://github.com/georgd/EB-Garamond)** by Georg Duffner: the start screen's title (SIL Open Font License
   1.1, `third_party/fonts/EBGaramond/OFL.txt`).
+- **[Baloo 2](https://github.com/EkType/Baloo2)** by Ek Type: the start screen's and menus' text (SIL Open Font License
+  1.1, `third_party/fonts/Baloo2/OFL.txt`).
 - **[AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR)** (MIT) and
   **[SMAA](https://github.com/iryoku/smaa)** (MIT), as used by LAS.
 - **Temporal upscalers** by Jack (ImJacksLackOfBeetus): AMD FSR 3 / FSR 4 and NVIDIA DLSS, the crash guard and the
   upscaler overlay ([upscaling.md](upscaling.md)).
+- **MilqueAndToast:** Intel XeSS, Sharp menus and text, Integer Scaling, support for CPUs without AVX2, the
+  upscaler shimmer fixes, and many fixes besides.
 - **AMD FSR 3 and FSR 4:** the game uses AMD FidelityFX Super Resolution 3 and 4 through AMD's MIT-licensed FidelityFX
   API headers (`third_party/fidelityfx`); AMD's DLL is never bundled (each player, or builder, fetches it from AMD's
   GitHub under AMD's licence: Get AMD FSR). AMD, Radeon and FidelityFX are trademarks of Advanced Micro Devices, Inc.
