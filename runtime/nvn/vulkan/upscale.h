@@ -48,7 +48,7 @@ void ups_ui_touch(void);  // new guest rendering invalidates a cached re-present
 void ups_ui_access(NvnTexture *t, const char *reason);
 // exec.c post_process: the temporal upscale of the presented image b to ow x oh, or VK_NULL_HANDLE (not this frame:
 // the caller uses its own path). Called once per presented frame; ends the frame's tracking.
-VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh);
+VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh, bool *skip_post);
 // a temporal upscaler is chosen (Video tab) and its library loaded
 bool ups_temporal_selected(void);
 // an NVIDIA GPU without a usable fe3h-dlss.dll: the menu offers Get NVIDIA DLSS (runtime/addons.c)
