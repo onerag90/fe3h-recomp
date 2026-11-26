@@ -95,7 +95,7 @@ static void save_png(id<MTLTexture> tex, const char *path) {
 // it): beta_<n> until 1.0, then v<major>.<minor>.<patch>.
 #define LARECOMP_VERSION "beta_4"
 // This fork's own release version (the Makefile's release file names, the start screen's corner)
-#define FE3H_VERSION "0.2.8"
+#define FE3H_VERSION "0.2.9"
 
 // ------------------------------------------------------------------ UI size
 static ImFont *g_font_title, *g_font_menu, *g_font_small, *g_font_serif;

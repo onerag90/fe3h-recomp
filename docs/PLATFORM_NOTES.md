@@ -281,6 +281,42 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   forced output-UI / XeSS failures (one frame on the old cut after a failure); still to test on the RX 9070 (native
   FSR 4), then an independent review. #20: 5120x1440 shows 16:9 with bars; lustrousdragon offers to test.
 
+## Session 09, end (2026-11-26): 0.2.9
+- **#26 (FAT32-split dump), fixed by 0078, validated on the RX 9070:** NXDumpTool stores files over 4 GB as a folder
+  of parts (`DATA1.bin/00`, `01`, 4,294,901,760 bytes each). romfs_build.c joins a folder whose name has a dot and
+  whose files are exactly `00`, `01`, ... (no subfolders), checks the joined length, and logs `[romfs] joined a split
+  file`; romfs_check_clean flags a romfs that still has such a folder. Seen: 2 parts joined to 6,936,719,456 bytes,
+  no dirty warning, title screen and a save load. Reporter confirmed the cause and closed the issue.
+- **#2 (Barthomero, GT 1030 2 GB, i5-2400, 1366x768, v2 game code):** GPU-bound, not CPU-bound: monastery 30 fps with
+  `wait` 7-10 ms per 2 s; battle 21-25 fps with `wait` 1,000-1,250 ms per 2 s (`wait` = time in vkWaitSemaphores).
+  Suggested Internal resolution 75% + FSR 1, Anti-aliasing off, Smooth portrait edges off.
+- **PR #22 (world-overlay shimmer) merged (750d211)** after `fca4efe`: `LARECOMP_UPS_LATE_CUT=0` (logged once)
+  restores the old cut; the FSR 4 -> FSR 3 fallback now qualifies (requested upscaler stored); `LARECOMP_UPS_TRACE=1`
+  logs `[ups] late cut frame N active A kept K jittered J eligible_after E` and warns once per frame on a qualifying
+  draw after the cut. Validated on the RX 9070 (native FSR 4 Ultra Performance, 1440p): shimmer gone, no overlay
+  flicker with Sharp menus off and on; trace over the monastery, a cutscene and the Prologue: active on all but the
+  first frames after a load, 141,507 kept draws all jittered, 0 eligible after the cut, no warning; with the switch
+  off the log line shows and the shimmer is back. Independent review before the revision: no correctness problems.
+  NVIDIA: RTX 3050 Ti with FSR 4 chosen (FSR 3 running) kept the rings steady.
+- **PR #27 (#15, Linux Steam Game Mode crackling) merged (14bab41):** PulseAudio for the first stream when
+  `SteamGamepadUI=1` and `GAMESCOPE_WAYLAND_DISPLAY` is set and no `SDL_AUDIO_DRIVER` is given; falls back to SDL's
+  default if it fails; logs `[audio] SDL audio driver:`. Tested by MakaiHanta (OneXFly F1 Pro); Windows unchanged
+  (RX 9070). **Not tested on the Steam Deck**, which also matches both signals; way back:
+  `SDL_AUDIO_DRIVER=pipewire %command%`. MakaiHanta also saw the game code rebuilt in Game Mode after a Desktop Mode
+  build: probably a different start folder (the `extracted`-next-to-the-program developer setup), not this PR.
+- **PR #23 (FSR 3 when FSR 4 is unavailable) merged (72187cd)**, validated on the RTX 3050 Ti (621.01, 1080p): with
+  FSR 4 chosen the log shows `no FSR 4 provider in the DLL` / `FSR 4 unavailable: FSR 3 instead`, FSR 3 ran through
+  the opening, name entry and the Prologue, the Settings line shows; DLSS afterwards fine.
+- **PR #28 (FSR 4 title screen sharp from a cold start) merged**, validated on the RX 9070: with FSR 4 + Sharp menus on,
+  the cold title logs `[output-ui] menu: scene 1707x960, UI attachment 2560x1440` before any provider check and is
+  sharp; FSR 4 then runs natively in play; Sharp menus off: the title is soft at the render size as before. Author's
+  test: RTX 3070.
+- **PR #29 (Sharp menus for FSR 1 / Bilinear / Integer Scaling) held for after 0.2.9:** stacked on #28; its main
+  commit (05917f5, 684 lines) reworks the shared output-UI path the temporal upscalers use. Needs an independent review
+  and AMD + NVIDIA tests with each scaler (and temporal ones for regressions).
+- **0.2.9 released 2026-11-26:** XeSS (#18), older CPUs (#11), Integer Scaling (#24), #22, #23, #27, #28, Game Files
+  fixes (#25), Cyrillic (#25), split dumps (#26). Delete the v0.2.9-test1 pre-release.
+
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
   #13 closed), `licenses` folder (#14, 0066, 0067), Opus decoder request dropped (0063), #16 (sRGB view usage), #17

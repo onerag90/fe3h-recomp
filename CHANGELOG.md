@@ -2,7 +2,7 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.2.9 (2026-11-26)
 
 ### Compatibility
 - **Older CPUs:** FE3H Recomp now runs on CPUs without AVX2 (for example Intel Core 2nd / 3rd generation, such as the
@@ -20,14 +20,17 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - **Intel XeSS** is now an upscaler option (Settings > Video). Like AMD FSR and NVIDIA DLSS, Intel's files aren't
   included: choose XeSS and use **Get Intel XeSS** to download them, then restart the game. Tested on AMD and NVIDIA
   GPUs; not yet on Intel Arc, so tell us how it runs there. (by MilqueAndToast)
-- **Sharp menus and text** now also works on the title screen with AMD FSR 3 and Intel XeSS (before, menus there
-  stayed at the lower render resolution until the game had shown its first 3D scene). With AMD FSR 4 the title
-  screen still does. (by MilqueAndToast)
+- **Sharp menus and text** now also works on the title screen with AMD FSR 3, AMD FSR 4 and Intel XeSS (before,
+  menus there stayed at the lower render resolution until the game had shown its first 3D scene). (by
+  MilqueAndToast)
+- **AMD FSR 4 chosen on a GPU that can't run it** (for example NVIDIA): the game now keeps running AMD FSR 3, and
+  Settings again says "AMD FSR 4 needs a supported AMD Radeon GPU: FSR 3 is used instead." Before, FSR 3 ran for one
+  frame and then the picture was only stretched, without any upscaler. Tested on an RTX 3050 Ti. (by MilqueAndToast)
 - **Less shimmer on world overlays with temporal upscalers** (AMD FSR 3 / FSR 4, NVIDIA DLSS, Intel XeSS): effects
   drawn onto the 3D scene, such as the rings at units' feet on battle maps, now go through the upscaler with the
-  scene and no longer shimmer at low internal resolutions. If you see overlays flicker or look wrong, the launch
-  option `LARECOMP_UPS_LATE_CUT=0` turns this off; please tell us in an issue. Tested on an AMD RX 9070 with FSR 4
-  and on NVIDIA with DLSS and FSR 3. (by MilqueAndToast)
+  scene and no longer shimmer at low internal resolutions. If you see overlays flicker or look wrong, the
+  environment variable `LARECOMP_UPS_LATE_CUT=0` turns this off; please tell us in an issue. Tested on an AMD RX 9070
+  with FSR 4 and on NVIDIA with DLSS and FSR 3. (by MilqueAndToast)
 
 ### Fixes
 - **Game Files: "Only the update's files"** for a complete copy of the game when the chosen folder also held a `mods`
