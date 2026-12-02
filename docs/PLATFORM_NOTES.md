@@ -364,8 +364,23 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     after a quick check that the switch turns it off.
   - Test note: Intel's DLL loads only if XeSS is chosen at startup; switching to XeSS mid-session runs FSR 1
     (`fallback: AMD FSR 1 (6 chosen, ...)`), easy to mistake for a XeSS test.
-- **PR #31 (live output resolution, Windows): not reviewed yet.** Touches menu.mm / option_rows like #29: mind the
-  merge order.
+- **PR #31 (live output resolution, Windows): reviewed and tested on the RX 9070 (26.11.2, 1440p).** Settings > Video
+  Output resolution (Automatic or a display mode, then Apply); in a window it sizes the window, in fullscreen it is
+  exclusive fullscreen at that mode (refresh nearest the desktop's); rollback on failure; `output_resolution` in the ini.
+  Also: Windows startup goes through window_output_apply (same result with `auto`), the F1 menu is refitted by
+  fractions on every display change (all platforms; touches #5's move/resize code), choice-row arrows step only on
+  mouse release.
+  - Works: windowed sizes, Automatic, the size across Quit to Start Screen + Play, XeSS / FSR 4 and Sharp menus
+    following each change (one ~115 ms frame).
+  - **Exclusive fullscreen drops to the desktop every few seconds, at any size** (also 2560x1440; borderless is
+    fine): SDL minimizes exclusive-fullscreen windows on focus loss by default, and something on the desktop takes
+    focus briefly (not identified). Log signs: pairs of `vk acquire blocked` when a mode change is involved,
+    otherwise `wait` dropping to ~3 ms per 2 s while minimized. `SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS=0`: no drop-outs
+    (85 s at 1920x1080). Asked for `SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0")` on Windows.
+  - The native size in a window can't fit (title bar): 2560x1440 windowed became 2576x1449 / 2519x1417.
+  - Asked also: label in capitals, CHANGELOG + README in the players' section, a log line for each successful apply
+    with its reason. To test on the next revision: Alt+Tab in exclusive fullscreen with the hint, the F1 menu refit.
+  - Merge order agreed in the PRs: #32, then #31, then #29 rebased onto both.
 - **Issues:**
   - #20 ultrawide: MilqueAndToast's WIP branch `codex/issue20-widescreen-hud` (21:9, 32:9, 16:10; edge-anchored HUD
     at 1:1; Prologue to Chapter 2 tested). No PR yet.
