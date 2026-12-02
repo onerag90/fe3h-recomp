@@ -333,6 +333,51 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     it ships in the zip and list it before the next release.
   - #15 and #25 to close with the release link; #20, #21 waiting on reporters.
 
+## Session 10 (2026-12-02)
+- **Licences (0083):** licenses/README.txt now lists musl's software FMA (tools/gamelib_fma.c, from #11; musl MIT +
+  FreeBSD BSD 2-clause). Its licence text already shipped as gamelib-src/MUSL-FMA-LICENSE.txt; only the overview
+  lacked it. Closes the licence item in "Open after 0.2.9".
+- **PR #29 (Sharp menus for FSR 1 / Bilinear / Integer Scaling): reviewed (own pass + independent review), not
+  tested.** No blocking bug. Based on 886d2ee, not 0.2.9 (parts of it are already in 0.2.9): asked for a rebase.
+  Also asked for:
+  - `ups_ui_touch()` in `clear()`: a frame with clears and no draws re-presents the last promoted image (already so
+    in 0.2.9 for temporal upscalers; the PR extends it to the spatial modes);
+  - no colour sync back to the guest image when only the cut draw reached the attachment: a frame that falls back
+    after seeding goes EASU -> downscale -> bilinear, softer than Sharp menus off (battles log
+    `compute dispatch after output UI`);
+  - a log line with the guest colour format: the menu path samples the image's own view, gameplay the raw view, and
+    the temporal seed copies IMG_OUT raw where the old path used a converting blit;
+  - small: 16 post_pipeline slots (9 of 9 used), `ui_enlarges` strict vs `up`'s 1 px, guard `w_fit / pv[6]`, toggle
+    disabled off Windows.
+  Checked fine: Sharp menus off unchanged in steady state; no blit recorded inside swapchain rendering;
+  renderer_set_scale after vk_frame_end (a resolution change takes effect a frame later; removes a mid-present
+  reallocation risk). Behaviour changes to look at when testing: with temporal upscalers RCAS now sharpens the scene
+  only (not the UI), and title menus skip RCAS / SMAA for every upscaler. Waiting on the rebase.
+- **PR #32 (mip LOD bias for temporal upscalers + Anisotropic Filtering setting): validated.** Bias log2(render /
+  output) on jittered scene draws only (sampler variants cached, max 448 extra); Anisotropic Filtering Off / 2x-16x,
+  live, default Off; also adds the missing samplerAnisotropy feature check.
+  - RX 9070 (26.11.2, 1440p): FSR 4 and FSR 3 at Quality / Balanced / Performance, XeSS Quality; no new shimmer
+    (monastery courtyard, battle map), 59.8-59.9 fps, commit flat 7.1-8.1 GB.
+  - RTX 3050 Ti laptop (621.01, 1080p, make-dist test build): DLSS Quality, same; Anisotropic Filtering very visible
+    with FSR 1, subtle under DLSS (the bias already samples sharper mips).
+  - Asked for `LARECOMP_MIP_BIAS=0` (the bias is always on with temporal upscalers) and CHANGELOG entries; merge
+    after a quick check that the switch turns it off.
+  - Test note: Intel's DLL loads only if XeSS is chosen at startup; switching to XeSS mid-session runs FSR 1
+    (`fallback: AMD FSR 1 (6 chosen, ...)`), easy to mistake for a XeSS test.
+- **PR #31 (live output resolution, Windows): not reviewed yet.** Touches menu.mm / option_rows like #29: mind the
+  merge order.
+- **Issues:**
+  - #20 ultrawide: MilqueAndToast's WIP branch `codex/issue20-widescreen-hud` (21:9, 32:9, 16:10; edge-anchored HUD
+    at 1:1; Prologue to Chapter 2 tested). No PR yet.
+  - #21 draw distance: MilqueAndToast's pop-in fix in a PR on their own fork; new contributor kajerwhom plans a PR
+    against 0.2.9 (NPC retention, full NPC mesh detail, vegetation retention, model-detail distance; all off by
+    default). #20 and #21 change the game's rendering (camera, culling, LOD): check their PRs for anything derived
+    from game code.
+  - #30 HDR: a question; kajerwhom posted a long-term plan (lighting first). Nothing for us.
+- **Test builds for the laptop (no build environment):** `make dist` on the desktop from the PR branch, extract the
+  zip over the laptop's release folder (game files, game code and the DLSS bridge stay; same game-code ID, no
+  rebuild), back with the 0.2.9 zip.
+
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
   #13 closed), `licenses` folder (#14, 0066, 0067), Opus decoder request dropped (0063), #16 (sRGB view usage), #17
