@@ -7,6 +7,10 @@
 
 #ifdef _WIN32
 #define GAMELIB_V2_NAME "fe3hgame-v2.dll"
+#elif defined(GAMELIB_LINUX_X86_AUTO)
+#define GAMELIB_V2_NAME "fe3hgame-v2.so"
+#endif
+#ifdef GAMELIB_V2_NAME
 #define GAMELIB_V2_WORK ".gamebuild-v2"
 #endif
 
@@ -19,6 +23,6 @@ typedef struct {
 } GameLibTarget;
 
 const GameLibTarget *gamelib_target(void);
-#ifdef _WIN32
+#ifdef GAMELIB_V2_NAME
 void gamelib_select_v2(bool can_run_v3);  // once at startup, before any game code is built or loaded
 #endif

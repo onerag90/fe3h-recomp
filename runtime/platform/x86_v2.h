@@ -12,7 +12,13 @@ static bool x86_v2_supported(void) {
     return __get_cpuid(0x80000001, &eax, &ebx, &ecx, &edx) && (ecx & bit_LAHF_LM);
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(GAMELIB_LINUX_X86_AUTO)
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../gamelib_target.h"
+
 // Requires the v2 floor and OS support for saving XMM and YMM state.
 static bool x86_v3_supported(void) {
     unsigned eax, ebx, ecx, edx;
@@ -24,6 +30,16 @@ static bool x86_v3_supported(void) {
         return false;
     __asm__ volatile("xgetbv" : "=a"(eax), "=d"(edx) : "c"(0));  // legal only after checking OSXSAVE
     return (eax & 6u) == 6u;
+}
+
+static void select_game_cpu(void) {
+    const char *force = getenv("LARECOMP_FORCE_X86_64_V2");
+    bool forced = force && !strcmp(force, "1");
+    bool can_run_v3 = x86_v3_supported();
+    bool v2 = forced || !can_run_v3;
+    if (v2) gamelib_select_v2(can_run_v3);
+    fprintf(stderr, "[cpu] game code x86-64-v%d (%s)\n", v2 ? 2 : 3,
+            forced ? "LARECOMP_FORCE_X86_64_V2=1" : "automatic");
 }
 #endif
 

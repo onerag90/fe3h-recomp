@@ -14,17 +14,18 @@ bug reports need someone on Linux to reproduce them.
     ./FE3H-Recomp-<version>-linux-x86_64.AppImage
 
 Needs: a distribution with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36, Arch, ...), a Vulkan 1.3 driver
-(Mesa RADV / ANV / NVK / Turnip / Asahi Honeykrisp, or NVIDIA's) and, on x86-64, a CPU with AVX2 (2013 or newer).
+(Mesa RADV / ANV / NVK / Turnip / Asahi Honeykrisp, or NVIDIA's) and, on x86-64, an x86-64-v2 or newer CPU.
 The start screen asks for the folder holding your own copy of the game (version 1.2.0, `exefs/` and `romfs/`) and
 sets it up.
 
 **Set up game files** copies your files and then recompiles the game from them with the bundled generator and a native
 Linux Zig. That is a one-time job (about 15 minutes on a 12-thread machine, most of it compiling; longer with fewer
-cores) and produces `fe3hgame.so` next to the copied files. Your own files aren't changed. It needs about 2 GB free
-while it works, plus the space for the game files themselves (about 12 GB).
+cores). On x86-64 the app uses v3 game code (`fe3hgame.so`) when the CPU and OS support it and v2 code
+(`fe3hgame-v2.so`) otherwise. Both libraries can stay next to the copied files. Your own files aren't changed.
+Setup needs about 2 GB free while it works, plus the space for the game files themselves (about 12 GB).
 
 Everything the app writes lives in `~/.local/share/fe3hrecomp` (`$XDG_DATA_HOME/fe3hrecomp`): game files
-(`extracted/`), the built game code (`extracted/fe3hgame.so` and `fe3hgame.so.id`), saves, settings
+(`extracted/`), the built game code (`fe3hgame.so` or `fe3hgame-v2.so` with its `.id` file), saves, settings
 (`fe3hrecomp.ini`), shader caches and imported fonts. Started without a terminal, the log is
 `~/.local/share/fe3hrecomp/fe3hrecomp.log` (from a terminal it prints there instead). `LARECOMP_DATA_ROOT=<dir>` uses
 another folder.
@@ -50,6 +51,10 @@ Source builds from before the renderer pacing fix (see "Differences" below) can 
 PipeWire; `SDL_AUDIO_DEVICE_SAMPLE_FRAMES=256` works around it. AppImages include the fix and need nothing.
 
 ## Building from source
+
+The x86-64 source build targets v3 by default. You can build for a v2 CPU with `make GENARCH=-march=x86-64-v2`.
+The AppImage detects the target automatically. Set `LARECOMP_FORCE_X86_64_V2=1` when launching the AppImage
+to test its v2 game code on a v3 CPU.
 
 Ubuntu / Debian packages (other distributions: the same libraries under their names; SDL3 3.2 or newer):
 

@@ -23,7 +23,7 @@
 
 #include "../paths.h"
 #include "../platform.h"
-#ifdef GAMELIB_X86_64_V2
+#if defined(GAMELIB_X86_64_V2) || defined(GAMELIB_LINUX_X86_AUTO)
 #include "x86_v2.h"
 #endif
 
@@ -218,7 +218,7 @@ static void log_to_file_without_terminal(void) {
 #if defined(__x86_64__)
 // Check the game's build target before entering code that can use its instructions.
 static void require_cpu(void) {
-#ifdef GAMELIB_X86_64_V2
+#if defined(GAMELIB_X86_64_V2) || defined(GAMELIB_LINUX_X86_AUTO)
     if (x86_v2_supported()) return;
     fprintf(stderr, "FATAL: " RT_APP_NAME " needs an x86-64-v2 CPU (including SSE4.2 and POPCNT).\n");
 #else
@@ -236,6 +236,9 @@ static void require_cpu(void) {}
 void plat_init(void) {
     log_to_file_without_terminal();
     require_cpu();
+#ifdef GAMELIB_LINUX_X86_AUTO
+    select_game_cpu();
+#endif
 }
 
 // (inside an AppImage: the binary in its mount, which stays mounted while this process lives - re-exec included)

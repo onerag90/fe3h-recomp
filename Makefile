@@ -71,7 +71,12 @@ else ifeq ($(PLATFORM),linux)
 EXE      := $(B)/fe3hrecomp
 DEPINC   := $(if $(DEPS),-I$(DEPS)/include)
 ifeq ($(ARCH),x86_64)
-GENARCH  ?= -march=x86-64-v3  # as on Windows: AVX2 + FMA for the lifted FP/SIMD code (checked at startup)
+# Keep the two trailing spaces in the historical Linux v3 hash input.
+LINUX_GENARCH_V3 := -march=x86-64-v3  # the default target for the lifted FP/SIMD code
+GENARCH  ?= $(LINUX_GENARCH_V3)
+ifeq ($(LINUX_X86_AUTO),1)
+LINUX_AUTO_DEFINE := -DGAMELIB_LINUX_X86_AUTO
+endif
 endif
 GENFLAGS += $(GENARCH) -fPIC
 OSFLAGS  := -Wno-format  # (%llx for uint64_t, which is unsigned long here: the same size)
@@ -151,7 +156,7 @@ ifeq ($(PLATFORM),windows)
 GAMELIB_FMA_SRC := tools/gamelib_fma.c
 GAMELIB_FMA_LICENSE := third_party/musl-fma/MUSL-FMA-LICENSE.txt
 GAMELIB_V2_SRCS := $(GAMELIB_SRCS) $(GAMELIB_FMA_SRC)
-GAMELIB_V2_ID := $(call gamelib_id,$(GAMELIB_V2_SRCS),$(WIN_GEN_V2))
+GAMELIB_V2_FLAGS := $(WIN_GEN_V2)
 # Keep the two trailing spaces in the historical v3 hash input so existing game DLLs remain valid.
 empty :=
 space := $(empty) $(empty)
@@ -164,23 +169,34 @@ GAMELIB := $(B)/fe3hgame-v2.dll
 GAMELIB_DEV_SRCS := $(GAMELIB_V2_SRCS)
 GEN_OBJ += $(B)/obj/tools/gamelib_fma.o
 endif
+else ifneq ($(LINUX_AUTO_DEFINE),)
+HOSTTARGET := -march=x86-64
+HOST_GAME_FLAGS := $(GEN_BASE_FLAGS) $(LINUX_GENARCH_V3) -fPIC
+GAMELIB_V2_SRCS := $(GAMELIB_SRCS)
+GAMELIB_V2_FLAGS := $(GEN_BASE_FLAGS) -march=x86-64-v2 -fPIC
+ifeq ($(strip $(GENARCH)),-march=x86-64-v2)
+GAMELIB := $(B)/fe3hgame-v2.so
+endif
 else
 HOSTTARGET := $(filter -march=x86-64-v2,$(strip $(GENARCH)))
 endif
 GAMELIB_ID := $(call gamelib_id,$(GAMELIB_DEV_SRCS),$(GAMELIB_DEV_HASH_FLAGS))
 HOST_GAME_ID := $(call gamelib_id,$(GAMELIB_SRCS),$(HOST_GAME_FLAGS))
 HOST_GAME_CFLAGS := $(strip $(filter-out -Iruntime,$(HOST_GAME_FLAGS)))
-GAMELIB_V2_CFLAGS := $(strip $(filter-out -Iruntime,$(WIN_GEN_V2)))
+ifneq ($(GAMELIB_V2_FLAGS),)
+GAMELIB_V2_ID := $(call gamelib_id,$(GAMELIB_V2_SRCS),$(GAMELIB_V2_FLAGS))
+GAMELIB_V2_CFLAGS := $(strip $(filter-out -Iruntime,$(GAMELIB_V2_FLAGS)))
+endif
 
 RT_OBJ   := $(patsubst runtime/%.c,$(B)/rt/%.o,$(RT_SRC))
 RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(DEPINC) $(OSFLAGS) $(UPS_INC)
 CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn $(DEPINC)
 
-RTFLAGS  += $(HOSTTARGET)
+RTFLAGS  += $(HOSTTARGET) $(LINUX_AUTO_DEFINE)
 CXXFLAGS += $(HOSTTARGET)
 ifneq ($(strip $(HOSTTARGET)),)
 $(B)/rt/platform/$(PLATFORM).o $(B)/rt/main.o: RTFLAGS += -march=x86-64
-ifneq ($(PLATFORM),windows)
+ifeq ($(PLATFORM) $(strip $(HOSTTARGET)),linux -march=x86-64-v2)
 $(B)/rt/platform/$(PLATFORM).o: RTFLAGS += -DGAMELIB_X86_64_V2
 endif
 endif
@@ -200,7 +216,8 @@ $(B)/.gamelib-targets: force-build-config
 
 $(B)/.host-target: force-build-config
 	@mkdir -p $(dir $@)
-	@if [ ! -f $@ ] || [ "$$(cat $@)" != '$(strip $(HOSTTARGET))' ]; then echo '$(strip $(HOSTTARGET))' > $@; fi
+	@if [ ! -f $@ ] || [ "$$(cat $@)" != '$(strip $(HOSTTARGET) $(LINUX_AUTO_DEFINE))' ]; then \
+	    echo '$(strip $(HOSTTARGET) $(LINUX_AUTO_DEFINE))' > $@; fi
 
 $(B)/obj/%.o: $(GEN)/%.c runtime/cpu.h $(B)/.gamelib-id
 	@mkdir -p $(dir $@)
@@ -222,7 +239,7 @@ $(B)/rt/nvn/vulkan/upscale.o: $(wildcard third_party/xess/include/xess/*.h)
 $(B)/rt/nvn/vulkan/exec.o: RTFLAGS += -DTRANSLATOR_ID='"$(TRANSLATOR_ID)"'
 $(B)/rt/gamelib.o: $(B)/.gamelib-targets
 $(B)/rt/gamelib.o: RTFLAGS += -DGAMELIB_ID='"$(HOST_GAME_ID)"' -DGAMELIB_CFLAGS='"$(HOST_GAME_CFLAGS)"'
-ifeq ($(PLATFORM),windows)
+ifneq ($(GAMELIB_V2_ID),)
 $(B)/rt/gamelib.o: RTFLAGS += -DGAMELIB_V2_ID='"$(GAMELIB_V2_ID)"' -DGAMELIB_V2_CFLAGS='"$(GAMELIB_V2_CFLAGS)"'
 endif
 $(B)/rt/gamebuild.o: Makefile
