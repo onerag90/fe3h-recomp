@@ -45,3 +45,9 @@ bootloader, Unicorn) applies to this program; its source is our repository plus 
 - python-lz4 4.4.5: BSD 3-clause - lasgen/_internal/lz4-4.4.5.dist-info/licenses/LICENSE.
 
 The compiler (zig folder): Zig, MIT - ../zig/LICENSE. Source: https://github.com/ziglang/zig
+
+The game code build files (gamelib-src folder)
+Our source files for the game code, compiled on the player's PC. One of them comes from another project:
+- Software FMA from musl (gamelib_fma.c, used by the game code built for CPUs without AVX2): musl's MIT licence, with
+  code from FreeBSD (BSD 2-clause) - ../gamelib-src/MUSL-FMA-LICENSE.txt. Adapted from the musl sources bundled with
+  Zig 0.17.0. Source: https://musl.libc.org
