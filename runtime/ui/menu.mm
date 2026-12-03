@@ -961,16 +961,14 @@ static void tab_display(void) {
         {   // the output-resolution UI (upscale.c ups_ui_requested; LARECOMP_OUTPUT_UI overrides it for a session)
             char od[640];
             int on = snprintf(od, sizeof od,
-                              "Experimental. Draws the game's menus, text and HUD at your display's resolution instead "
-                              "of the lower size used by the selected temporal upscaler, so they stay sharp below "
-                              "native resolution. Uses a little more video memory. If something looks wrong with it on, turn it "
+                              "Experimental. Draws supported 2D menus and text at output resolution when the game "
+                              "image is enlarged. Supported in-game HUD is drawn at that resolution. "
+                              "Uses a little "
+                              "more video memory. If something looks wrong with it on, turn it "
                               "off and please tell us (with fe3hrecomp.log).");
             if (ups_ui_forced() >= 0) {
                 snprintf(od + on, sizeof od - (size_t)on, "\n\nSet to %s for this session by LARECOMP_OUTPUT_UI.",
                          ups_ui_forced() ? "on" : "off");
-                opt_disable_next();
-            } else if (!UPSCALE_TEMPORAL(g_settings.upscaler)) {
-                snprintf(od + on, sizeof od - (size_t)on, "\n\nOnly for temporal upscalers.");
                 opt_disable_next();
             }
             opt_toggle("Sharp menus and text", &g_settings.output_ui, false, od);
@@ -1405,7 +1403,8 @@ static void upscaler_overlay_draw(ImGuiIO &io, float scale, double tw, double th
     ImGui::SetWindowFontScale(0.6f);
     const char *why = NULL, *ran = NULL;
 #ifndef __APPLE__
-    if (UPSCALE_TEMPORAL(u)) { why = ups_status(u); ran = ups_overlay_line(); }
+    if (UPSCALE_TEMPORAL(u)) why = ups_status(u);
+    ran = ups_overlay_line();
 #endif
     float col = ImGui::CalcTextSize("Upscaler").x + ImGui::GetStyle().ItemSpacing.x * 3;  // (the values' column)
     auto row = [col](const char *k, const char *v) {

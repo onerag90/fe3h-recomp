@@ -816,7 +816,6 @@ static void backend_present_locked(NvnTexture *t) {
         float crop[4];  // uv origin and size
         widescreen_present_crop(total_frames, shape, crop, &vx, &vy, &vw, &vh);
         widescreen_set_factor((float)shape);
-        renderer_set_scale((float)sx, (float)sy);
         VkCommandBuffer cb = vk_cmd();
         float pv[8] = {renderer_origin_lower_left() ? 1.0f : 0.0f, 0, 0, 0, crop[0], crop[1], crop[2], crop[3]};
         memcpy(g_shot_crop, crop, sizeof crop);
@@ -840,6 +839,8 @@ static void backend_present_locked(NvnTexture *t) {
         char sp[64];
         if (win_shots > 1) snprintf(sp, sizeof sp, "build/window_%ld.png", k + 1);
         vk_frame_end(shot ? (win_shots > 1 ? sp : "build/window.png") : NULL);
+        // The completed frame and its UI transfers still use the existing guest backing.
+        renderer_set_scale((float)sx, (float)sy);
         ups_xess_retire_inactive();
         if (shot && k == win_shots - 1 && getenv("LARECOMP_EXIT_AFTER_SHOT")) { fflush(stderr); _exit(0); }
     } else {
@@ -1026,7 +1027,6 @@ void backend_reset(void) {
     extern void vk_exec_reset(void);
     vk_textures_reset();
     vk_exec_reset();
-    ups_ui_new_guest_boot();
     g_last_presented = NULL;
 }
 void backend_guest_memory_reset(void) {}  // (exec.c re-imports the heap on first use)

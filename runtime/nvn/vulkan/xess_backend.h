@@ -451,8 +451,7 @@ static void xess_retire(void) {
     }
     LOG("[xess] retired context and linear images after submission %llu\n", (unsigned long long)xess_last_use);
     xess_last_use = 0;
-    if (ui.ready_provider == UPSCALE_XESS) ui.ready_provider = 0;
-    if (ui.retained_upscaler == UPSCALE_XESS) ui.retained = false;
+    if (ui.result == UI_TEMPORAL && ui.selection == UPSCALE_XESS) ui.retained = false;
     if (g.last_upscaler == UPSCALE_XESS) {
         g.prev_ok = g.last_upscaled = g.vp_ok = g.armed = g.cut = g.up_ok = false;
         g.scene = g.depth = g.gdepth = NULL;

@@ -32,24 +32,32 @@ typedef struct {
 bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *ubos, int n, UpsDrawState state);
 void ups_jitter_px(float *x, float *y);
 float ups_mip_lod_bias(uint32_t rw, uint32_t rh);
-// Output-resolution attachments for post-cut temporal game UI / late overlays (opt in with LARECOMP_OUTPUT_UI=1).
+// Output-resolution attachments for pure 2D menus and supported post-cut UI / late overlays.
 // prepare(false) validates clears/pass changes; prepare(true) may start the path before a draw.
 void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain_views, bool draw);
 TexBackend *ups_ui_attachment(NvnTexture *t, NvnTexture *color, int ncolor);
 bool ups_ui_active(void);
+bool ups_ui_pending(void);  // track/sync a frame even if its mode changed while drawing
 bool ups_ui_enabled(void);
-void ups_ui_new_guest_boot(void);  // reopen the cold menu gate when the guest restarts
 bool ups_ui_requested(void);  // Settings > Video "Sharp menus and text", or LARECOMP_OUTPUT_UI (off with LARECOMP_UPS_SHIFT)
 int ups_ui_forced(void);  // LARECOMP_OUTPUT_UI=1 / =0 overrides the setting for the session: 1 / 0, else -1
 void ups_ui_unavailable(void);  // discard output-UI state when post_process skips the temporal path
 void ups_ui_reject(const char *reason);
 TexBackend *ups_ui_sample(NvnTexture *t);  // promoted image for sampling / feedback snapshots, otherwise NULL
 void ups_ui_touch(void);  // new guest rendering invalidates a cached re-present (e.g. the native text-entry dialog)
+void ups_ui_color_replaced(VkImage image);  // a full base-color overwrite discards a synchronized scene result
 // Copies / storage accesses use the legacy path; ordinary sampling and feedback snapshots support output images.
 void ups_ui_access(NvnTexture *t, const char *reason);
-// exec.c post_process: the temporal upscale of the presented image b to ow x oh, or VK_NULL_HANDLE (not this frame:
-// the caller uses its own path). Called once per presented frame; ends the frame's tracking.
-VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh, bool *skip_post);
+// Scene extent ow/oh uses the normal viewport. Pure 2D uses ui_ow/ui_oh, the full image extent
+// implied by the actual fitted viewport and crop, with its sampling policy for the color seed.
+// Native menus and prefiltered FSR1 skip later post effects.
+VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh,
+                        uint32_t ui_ow, uint32_t ui_oh, bool ui_nearest, bool *skip_post);
+// exec.c scanout helpers shared with pre-HUD scene seeding.
+VkImageView vk_raw_color_view(TexBackend *b);
+void vk_seed_gameplay_ui(VkCommandBuffer cb, TexBackend *b, TexBackend *dst, TexBackend *reconstructed,
+                         uint32_t ow, uint32_t oh, bool nearest, int spatial_mode);
+bool ups_tracks_draws(void);
 // a temporal upscaler is chosen (Video tab) and its library loaded
 bool ups_temporal_selected(void);
 // an NVIDIA GPU without a usable fe3h-dlss.dll: the menu offers Get NVIDIA DLSS (runtime/addons.c)
@@ -64,10 +72,10 @@ const char *ups_status(int upscaler);
 // What scales the image: the chosen upscaler, or UPSCALE_FSR1 when a temporal one is chosen but unavailable (missing DLL,
 // no NVIDIA driver, DLSS blocked after a crash, a fault inside a library): exec.c post_process uses this to fall back
 int ups_effective_upscaler(void);
-// upscaler overlay (--upscaler-overlay): what the last present did, e.g. "DLSS (DLAA) 3840x2160 -> 3840x2160"; "" when no
-// temporal upscaler is chosen
+// Upscaler overlay (--upscaler-overlay): active reconstruction, accepted output UI or fallback reason.
 const char *ups_overlay_line(void);
-void ups_scene_boundary_reset(void);  // discard the prior scene when temporal presentation is skipped or the guest restarts
+void ups_scene_boundary_reset(void);  // discard prior cut readiness when temporal presentation is skipped
+void ups_guest_reset(void);
 // device.c: extensions DLSS needs (NVIDIA only; none elsewhere). Returns the count written to out (max).
 int ups_instance_extensions(const char **out, int max);
 int ups_device_extensions(VkPhysicalDevice pd, const char **out, int max);

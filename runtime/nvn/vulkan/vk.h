@@ -104,7 +104,7 @@ typedef struct TexBackend {
 typedef struct UiDepthCopy UiDepthCopy;
 const UiDepthCopy *vk_ui_depth_plan(VkFormat format, VkImageAspectFlags aspect, VkFormatFeatureFlags features);
 bool vk_ui_depth_copy(const UiDepthCopy *plan, TexBackend *src, TexBackend *dst);
-void vk_ui_blit(TexBackend *src, TexBackend *dst);
+void vk_ui_blit(TexBackend *src, TexBackend *dst, VkFilter color_filter);
 
 TexBackend *vk_tex(NvnTexture *t, bool for_render);  // backend image (uploads CPU contents unless for_render)
 void vk_tex_unscale(NvnTexture *t);  // a render target compute shaders store to: unscaled (textures.c)
@@ -122,6 +122,7 @@ void vk_image_init_layout(VkCommandBuffer cb, VkImage img, VkImageAspectFlags as
 // Destruction once every submission that may use the object has completed.
 void vk_defer_image(VkImage img, VmaAllocation mem);
 void vk_defer_view(VkImageView v);
+void vk_defer_pipeline(VkPipeline p);
 void vk_views_forget(TexBackend *b);  // drop (deferred) the cached views of an image being replaced
 uint64_t vk_frame_counter(void);
 

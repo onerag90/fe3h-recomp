@@ -35,12 +35,6 @@ VkSampler vk_default_sampler(bool linear);
 
 static bool temporal(int u) { return u == UPSCALE_FSR3 || u == UPSCALE_FSR4 || u == UPSCALE_DLSS || u == UPSCALE_XESS; }
 static int temporal_quality(void) { return g_settings.upscaler == UPSCALE_XESS ? g_settings.xess_quality : g_settings.ups_quality; }
-static bool ui_provider_ready(void);
-static bool ui_seen_scene;
-
-void ups_ui_new_guest_boot(void) {
-    ui_seen_scene = false;
-}
 // ================================================================== per-frame tracking (camera, jitter, the cut)
 static struct {
     float vp[16];            // this frame's camera view-projection (unjittered, column-major), valid: vp_ok
@@ -70,12 +64,21 @@ static struct {
     bool late_cut;                // (trace) the revised boundary governed the cut
     unsigned kept, kept_jittered, eligible_after_cut;
     bool up_ok;                   // the upscaler ran at this frame's cut (to up_ow x up_oh)
+    int up_selection;             // selection at the actual dispatch
+    VkImage up_image;             // guest backing that supplied the scene
     uint32_t up_ow, up_oh, out_w, out_h;  // (out_: the last present's window size)
+    uint32_t ui_w, ui_h;          // full attachment extent implied by the last present's fitted viewport and crop
+    bool ui_nearest;
     int used_idx;                 // (trace) the jitter index the first jittered draw took (-1: none yet)
 } g;
 
 static bool ui_extent_supported(const TexBackend *c) {
     return c && g.out_w <= 3840 && g.out_h <= 2160 && c->width < g.out_w && c->height < g.out_h;
+}
+
+static bool ui_enlarges(const TexBackend *c, uint32_t w, uint32_t h) {
+    return c && w && h && w <= 3840 && h <= 2160 && c->width <= w + 1 && c->height <= h + 1 &&
+           (c->width + 1 < w || c->height + 1 < h);
 }
 
 static void ups_capture(void);
@@ -140,7 +143,6 @@ static int find_vp(const float *p, uint64_t nfloats) {
 //     draw by ups_jitter_px() in clip space (the way the sub-pixel jitter reaches the image; upscale.h).
 //  3. Detects the cut after tonemap, before the first draw that should use the already upscaled scene.
 bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *ubos, int n, UpsDrawState state) {
-    if (!ups_temporal_selected()) return false;
     // the camera: the G-buffer pass (3+ colour targets and a depth buffer), its first draw's cbuf 3. Battle maps have
     // the view-projection at its start; the monastery's exploration has a vec4 before it (byte 16).
     int vpo = -1;
@@ -148,7 +150,6 @@ bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *u
         for (int o = 0; o <= 4 && vpo < 0; o += 4)
             if (ubos[0].size >= (uint64_t)(o + 16) * 4 && is_perspective(ubos[0].p + o)) vpo = o;
     if (vpo >= 0) {
-        ui_seen_scene = true;
         ups_ui_access(NULL, "3D camera appeared after menu draws");
         memcpy(g.vp, ubos[0].p + vpo, sizeof g.vp);
         g.vp_ok = true;
@@ -164,17 +165,22 @@ bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *u
         g.fov = ly > 1e-6f ? 2.0f * atanf(1.0f / ly) : 1.0f;
     }
     if (!g.vp_ok) return false;
+    bool use_temporal = ups_temporal_selected();
+    if (!use_temporal && !ups_ui_requested()) return false;
     if (!g.gw && ncolor >= 3 && depth) { g.gw = depth->width; g.gh = depth->height; g.gdepth = depth; }  // (the scene's size, depth)
     bool cam = false;
-    for (int i = 0; i < n && !cam; i++)
-        if (ubos[i].p) cam = find_vp(ubos[i].p, (ubos[i].size < 1024 ? ubos[i].size : 1024) / 4) >= 0;
+    if (use_temporal)
+        for (int i = 0; i < n && !cam; i++)
+            if (ubos[i].p) cam = find_vp(ubos[i].p, (ubos[i].size < 1024 ? ubos[i].size : 1024) / 4) >= 0;
     NvnTexture *t = color0 ? color0 : depth;
-    // Before tonemap, jitter camera draws at the scene's size (G-buffer, lighting's transparents).
-    bool jit = cam && !g.armed && g.jitter_on && t && t->width == g.gw && t->height == g.gh;
+    // jittered: camera draws at the scene's size before the cut (G-buffer, lighting's transparents), not shadow maps,
+    // offscreen views or anything drawn into the presented image after the tonemap
+    bool jit = use_temporal && cam && !g.armed && g.jitter_on && t && t->width == g.gw && t->height == g.gh;
     if (ncolor >= 3 && depth) { g.n_gb++; g.n_gb_cam += jit; }
     if (!color0) return jit;
     bool scene = g.armed && color0 == g.scene;
-    bool delay_cut = scene && !g.cut && scene_boundary_ready(color0->backend);
+    bool delay_cut = scene && !g.cut && (use_temporal ? scene_boundary_ready(color0->backend)
+                                                    : ui_enlarges(color0->backend, g.ui_w, g.ui_h));
     bool trace = ups_trace_enabled();
     if (trace && scene && g.cut && g.late_cut && scene_draw_eligible(depth, state)) {
         if (g.eligible_after_cut++ == 0)
@@ -193,13 +199,14 @@ bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *u
         return jit;
     }
     if (scene && !g.cut) {
-        if (trace) g.late_cut = delay_cut;
+        if (trace && use_temporal) g.late_cut = delay_cut;
         if (delay_cut && scene_draw_eligible(depth, state)) {
-            bool jitter = cam && g.jitter_on;
-            if (trace) { g.kept++; g.kept_jittered += jitter; }
+            bool jitter = use_temporal && cam && g.jitter_on;
+            if (trace && use_temporal) { g.kept++; g.kept_jittered += jitter; }
             return jitter;
         }
-        ups_capture();
+        if (use_temporal) ups_capture();
+        else g.cut = true;
     }
     return false;
 }
@@ -302,24 +309,35 @@ static TexBackend *ups_scene_blit_source(VkFormat dst) {
 // Late 3D overlays remain in order with 2D draws and use a nearest-resampled copy of BOTH depth and stencil.
 // Restricted to single-sample, single-layer, base-level attachments; LARECOMP_OUTPUT_UI=1 opts in.
 #define UI_DEPTHS 4
+typedef enum { UI_MENU, UI_SPATIAL, UI_TEMPORAL } UiSceneResult;
 static struct {
     NvnTexture *color, *depth[UI_DEPTHS];
+    VkImage base_image, depth_base[UI_DEPTHS];
+    uint32_t base_w, base_h;
     bool depth_stale[UI_DEPTHS];
     const UiDepthCopy *depth_copy[UI_DEPTHS];
     TexBackend image, ds[UI_DEPTHS];
     bool active, blocked;
+    bool nearest_seed;
+    UiSceneResult result;
+    int selection, quality, antialias, sharpness, spatial_mode;
+    VkImage synced_scene;   // guest image written with this frame's composed scene
+    VkImage filtered_base;  // a drawless re-present can still use the composed guest image
     const char *reason;
     char depth_reason[96];
     unsigned nd, draws;
     bool dirty, retained;
-    VkImage retained_base;
-    int retained_upscaler, retained_quality;
-    int ready_provider;
-    char retained_line[128];
 } ui;
 
 bool ups_ui_active(void) { return ui.active; }
+bool ups_ui_pending(void) {
+    return ui.active || ui.retained || ui.synced_scene || (!ui.dirty && ui.filtered_base) || g.vp_ok || g.last_upscaled;
+}
 void ups_ui_touch(void) { ui.dirty = true; }
+void ups_ui_color_replaced(VkImage image) {
+    if (ui.synced_scene == image) ui.synced_scene = VK_NULL_HANDLE;
+    if (ui.filtered_base == image) ui.filtered_base = VK_NULL_HANDLE;
+}
 
 // Settings > Video "Sharp menus and text" (g_settings.output_ui, default off), read each time so the menu toggles it
 // live; LARECOMP_OUTPUT_UI=1 / =0 overrides it for the session (testers), LARECOMP_UPS_SHIFT turns it off.
@@ -338,7 +356,13 @@ bool ups_ui_requested(void) {
     return f >= 0 ? f != 0 : g_settings.output_ui;
 }
 
-bool ups_ui_enabled(void) { return ups_ui_requested() && ui_provider_ready(); }
+bool ups_ui_enabled(void) {
+#ifdef _WIN32
+    return ups_ui_requested() && (!g.vp_ok || (g.armed && g.cut));
+#else
+    return false;
+#endif
+}
 
 static const char *ui_image_restriction(const TexBackend *b) {
     if (!b || !b->image) return "missing image";
@@ -385,15 +409,29 @@ static bool ui_image(TexBackend *b, TexBackend *src, uint32_t w, uint32_t h) {
     return true;
 }
 
-// Keep guest-visible low-resolution contents coherent at present or before falling back. Never replace the
-// scene/G-buffer allocation: the next frame still supplies the temporal upscaler at the chosen low scene size.
+static bool ui_base_matches(const TexBackend *base) {
+    return base && base->image && base->image == ui.base_image && base->width == ui.base_w && base->height == ui.base_h;
+}
+
+static bool ui_depth_matches(unsigned slot, const TexBackend *depth) {
+    return depth && depth->image && depth->image == ui.depth_base[slot] &&
+           depth->width == ui.base_w && depth->height == ui.base_h;
+}
+
+// Keep the guest copies coherent without resolving or recreating a backing. A replacement may hold newer draws.
 static bool ui_sync(void) {
     if (!ui.active) return true;
+    TexBackend *base = ui.color->backend;
+    if (!ui_base_matches(base)) return false;
     vk_end_pass();
-    vk_ui_blit(&ui.image, vk_tex(ui.color, true));
+    vk_ui_blit(&ui.image, base, VK_FILTER_LINEAR);
+    if (ui.result != UI_MENU) ui.synced_scene = base->image;
     bool ok = true;
-    for (unsigned i = 0; i < ui.nd; i++)
-        if (!ui.depth_stale[i]) ok &= vk_ui_depth_copy(ui.depth_copy[i], &ui.ds[i], vk_tex(ui.depth[i], true));
+    for (unsigned i = 0; i < ui.nd; i++) {
+        if (ui.depth_stale[i]) continue;
+        TexBackend *depth = ui.depth[i]->backend;
+        ok &= ui_depth_matches(i, depth) && vk_ui_depth_copy(ui.depth_copy[i], &ui.ds[i], depth);
+    }
     return ok;
 }
 
@@ -472,7 +510,7 @@ void ups_ui_access(NvnTexture *t, const char *reason) {
 
 void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain_views, bool draw) {
     if (draw) ui.dirty = true;
-    if (!ups_ui_enabled()) { if (ui.active) ui_fallback("temporal provider unavailable"); return; }
+    if (!ups_ui_enabled()) { if (ui.active) ui_fallback("output UI unavailable"); return; }
     if (ui.blocked) return;
     if (!color || !renderer_texture_presented(color)) {
         // The game also clears/reuses this depth in depth-only or offscreen passes. Let those keep their own
@@ -480,7 +518,8 @@ void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain
         for (unsigned i = 0; ui.active && i < ui.nd; i++)
             if (depth == ui.depth[i] && !ui.depth_stale[i]) {
                 vk_end_pass();
-                if (!vk_ui_depth_copy(ui.depth_copy[i], &ui.ds[i], vk_tex(depth, true))) {
+                TexBackend *d = depth->backend;
+                if (!ui_depth_matches(i, d) || !vk_ui_depth_copy(ui.depth_copy[i], &ui.ds[i], d)) {
                     ui_depth_reject("depth VkFormat %d cannot sync for offscreen pass", ui.ds[i].format);
                     return;
                 }
@@ -489,20 +528,28 @@ void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain
             }
         return;
     }
-    if (!ui.active && (!draw || (g.vp_ok && !(g.cut && g.up_ok && g.scene == color)))) return;
+    bool gameplay = g.vp_ok;
+    if (!ui.active && (!draw || (gameplay && g.scene != color))) return;
     if (ncolor != 1 || !plain_views) { ui_fallback(ncolor != 1 ? "multiple color attachments" : "attachment view"); return; }
-    TexBackend *c = vk_tex(color, true);
-    uint32_t w = g.out_w, h = g.out_h;
-    if (!ui_extent_supported(c)) return;
     if (ui.active && color != ui.color) { ui_fallback("second presented target"); return; }
-    if (!ui.active) {
+    TexBackend *c = vk_tex(color, true);
+    if (ui.active && !ui_base_matches(c)) { ui_fallback("scene backing changed"); return; }
+    uint32_t w = g.ui_w, h = g.ui_h;
+    if (!ui_enlarges(c, w, h)) return;
+    bool reconstructed = gameplay && g.up_ok;
+    if (reconstructed && (c->image != g.up_image || !ui_extent_supported(c) || g.up_ow != w || g.up_oh != h ||
+                          g.up_selection != g_settings.upscaler)) return;
+    bool start = !ui.active;
+    if (start) {
         if (!ui_blittable(c) || c->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { ui_fallback("unsupported color image"); return; }
+        if (gameplay && c->format != VK_FORMAT_R8G8B8A8_UNORM && c->format != VK_FORMAT_B8G8R8A8_UNORM &&
+            c->format != VK_FORMAT_R8G8B8A8_SRGB && c->format != VK_FORMAT_B8G8R8A8_SRGB) {
+            ui_fallback("unsupported gameplay color format");
+            return;
+        }
         vk_end_pass();
         if (!ui_image(&ui.image, c, w, h)) { ui_fallback("color allocation"); return; }
-        vk_ui_blit(g.cut && g.up_ok ? ups_scene_blit_source(ui.image.format) : c, &ui.image);
-        ui.color = color; ui.nd = ui.draws = 0; ui.active = true;
-        extern uint32_t vk_view_gen;
-        vk_view_gen++;
+        ui.nd = ui.draws = 0;
     }
     if (depth) {
         unsigned i = 0;
@@ -519,27 +566,66 @@ void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain
                 ui_depth_reject("depth VkFormat %d cannot copy into UI attachment", d->format);
                 return;
             }
-            ui.depth[ui.nd] = depth; ui.depth_stale[ui.nd++] = false;
+            ui.depth[i] = depth;
+            ui.depth_base[i] = d->image;
+            ui.depth_stale[i] = false;
+            ui.nd++;
             extern uint32_t vk_view_gen;
             vk_view_gen++;
         }
-        else if (ui.depth_stale[i]) {
-            vk_end_pass();
-            if (!vk_ui_depth_copy(ui.depth_copy[i], vk_tex(depth, true), &ui.ds[i])) {
-                ui_depth_reject("depth VkFormat %d cannot reload UI attachment", ui.ds[i].format);
+        else {
+            TexBackend *d = depth->backend;
+            if (!ui_depth_matches(i, d)) {
+                ui_depth_reject("depth backing changed");
                 return;
             }
-            ui.depth_stale[i] = false;
-            extern uint32_t vk_view_gen; vk_view_gen++;
+            if (ui.depth_stale[i]) {
+                vk_end_pass();
+                if (!vk_ui_depth_copy(ui.depth_copy[i], d, &ui.ds[i])) {
+                    ui_depth_reject("depth VkFormat %d cannot reload UI attachment", ui.ds[i].format);
+                    return;
+                }
+                ui.depth_stale[i] = false;
+                extern uint32_t vk_view_gen; vk_view_gen++;
+            }
         }
+    }
+    if (start) {
+        ui.result = !gameplay ? UI_MENU : reconstructed ? UI_TEMPORAL : UI_SPATIAL;
+        ui.nearest_seed = g.ui_nearest;
+        ui.selection = g_settings.upscaler;
+        ui.quality = temporal_quality();
+        ui.antialias = g_settings.antialias;
+        ui.sharpness = g_settings.sharpness;
+        ui.spatial_mode = ui.result == UI_SPATIAL ? ups_effective_upscaler() : 0;
+        if (gameplay)
+            vk_seed_gameplay_ui(vk_cmd(), c, &ui.image, reconstructed ? &imgs[IMG_OUT] : NULL,
+                                g.out_w, g.out_h, ui.nearest_seed, ui.spatial_mode);
+        else
+            vk_ui_blit(c, &ui.image, ui.nearest_seed ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+        ui.color = color;
+        ui.base_image = c->image;
+        ui.base_w = c->width;
+        ui.base_h = c->height;
+        ui.active = true;
+        static bool format_logged[UI_TEMPORAL + 1];
+        if (!format_logged[ui.result]) {
+            const char *path = ui.result == UI_MENU ? "menu" : reconstructed ? "gameplay temporal" : "gameplay spatial";
+            LOG("[output-ui] %s promotion: guest VkFormat %d, present view %s\n",
+                path, c->format, gameplay ? "raw colour" : "guest colour");
+            format_logged[ui.result] = true;
+        }
+        extern uint32_t vk_view_gen;
+        vk_view_gen++;
     }
     if (draw) ui.draws++;
 }
 
 TexBackend *ups_ui_attachment(NvnTexture *t, NvnTexture *color, int ncolor) {
-    if (!ui.active || ncolor != 1 || color != ui.color || !t) return NULL;
+    if (!ui.active || ncolor != 1 || color != ui.color || !t || !ui_base_matches(ui.color->backend)) return NULL;
     if (t == ui.color) return &ui.image;
-    for (unsigned i = 0; i < ui.nd; i++) if (t == ui.depth[i]) return &ui.ds[i];
+    for (unsigned i = 0; i < ui.nd; i++)
+        if (t == ui.depth[i] && ui_depth_matches(i, t->backend)) return &ui.ds[i];
     return NULL;
 }
 
@@ -709,7 +795,6 @@ static void ups_capture(void) {
     g.rw = c->width;
     g.rh = c->height;
     g.up_ok = ups_run_at_cut(cb, c);
-    if (ups_ui_requested()) ui.ready_provider = g.up_ok ? u : 0;
 }
 
 // ================================================================== backends
@@ -764,21 +849,6 @@ static struct {
 
 // After the menu's Get AMD FSR put the DLL in (runtime/addons.c), a run that found none tries it again.
 static int fx_gen;
-// Cold FSR3 can use ordinary menu composition if its official local add-on
-// is present. Only the real scene evaluation proves it can run.
-static bool ffx_cold_menu_ready(void) {
-    static int checked_generation = -1;
-    static bool present;
-    int generation = addons_generation(ADDON_FSR);
-    if (checked_generation != generation) {
-        DWORD attributes;
-        present = next_to_exe_attributes("amd_fidelityfx_upscaler_vk.dll", &attributes) &&
-                  attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
-        checked_generation = generation;
-    }
-    return !fx.tried && present;
-}
-
 static void ffx_retry_check(void) {
     if (fx.tried && !fx.ok && !fx.faulted && !fx.dll && addons_generation(ADDON_FSR) != fx_gen) {
         LOG("[fsr] amd_fidelityfx_upscaler_vk.dll is there now: trying it\n");
@@ -1347,7 +1417,9 @@ void ups_xess_retire_inactive(void) {}
 static char g_dbg[128];  // the last present's upscale, for the upscaler overlay (ups_overlay_line)
 const char *ups_overlay_line(void) {
     int u = g_settings.upscaler;
-    if (temporal(u) && !ups_temporal_selected()) {  // (ups_present isn't called any more: say what runs instead)
+    if (ui.retained && ups_ui_requested() && (ui.result == UI_MENU || ui.selection == u)) return g_dbg;
+    if (!temporal(u)) return "";
+    if (!ups_temporal_selected()) {
         static char fb[128];
 #ifdef _WIN32
         if (u == UPSCALE_XESS) {
@@ -1500,33 +1572,12 @@ int ups_effective_upscaler(void) {
     return ups_temporal_selected() ? u : UPSCALE_FSR1;
 }
 
+bool ups_tracks_draws(void) {
 #ifdef _WIN32
-// Pure title UI does not need a FidelityFX provider. The first scene still resolves it at the cut.
-static bool fsr4_cold_menu(void) {
-    return g_settings.upscaler == UPSCALE_FSR4 && !ui_seen_scene && !g.vp_ok && !fx.tried;
-}
+    // Find the camera even for modes that do not jitter.
+    if (ups_ui_requested()) return true;
 #endif
-
-static bool ui_provider_ready(void) {
-#ifdef _WIN32
-    if (!ups_temporal_selected()) return false;
-    int u = g_settings.upscaler;
-    if (u == UPSCALE_DLSS) return true;
-    if (g.vp_ok) return g.cut && g.up_ok;
-    if (ui.ready_provider == u) return true;
-    if (ui_seen_scene) return false;
-    // XeSS must also have a valid cached input recommendation for this target.
-    if (u == UPSCALE_XESS)
-        return xs.size.output.x == g.out_w && xs.size.output.y == g.out_h &&
-               xs.size.quality == xess_quality(g_settings.xess_quality) &&
-               xs.size.optimal.x && xs.size.optimal.x <= g.out_w &&
-               xs.size.optimal.y && xs.size.optimal.y <= g.out_h;
-    if (fsr4_cold_menu()) return true;
-    // The shared AMD DLL does not establish whether FSR4 can run.
-    return u == UPSCALE_FSR3 && ffx_cold_menu_ready();
-#else
-    return false;
-#endif
+    return ups_temporal_selected();
 }
 
 // ================================================================== the present
@@ -1537,11 +1588,22 @@ static void ui_frame_end(void) {
     ui.reason = NULL;
 }
 
+void ups_guest_reset(void) {
+    ui_frame_end();
+    ui.retained = ui.dirty = false;
+    ui.filtered_base = ui.synced_scene = VK_NULL_HANDLE;
+    memset(&g, 0, sizeof g);
+    g.used_idx = -1;
+    g_dbg[0] = 0;
+    ups_scene_boundary_reset();
+}
+
 void ups_ui_unavailable(void) {
-    if (ui.active) ui_fallback("temporal provider unavailable");
+    if (ui.active) ui_fallback("output UI unavailable");
     ui_frame_end();
     ui.retained = false;
-    ui.ready_provider = 0;
+    ui.synced_scene = VK_NULL_HANDLE;
+    ui.filtered_base = VK_NULL_HANDLE;
     if (g_settings.upscaler == UPSCALE_XESS) g.prev_ok = g.last_upscaled = g.vp_ok = g.armed = g.cut = false;
 }
 
@@ -1554,6 +1616,7 @@ static void frame_end(bool upscaled, uint32_t ow, uint32_t oh) {
     g.last_upscaled = upscaled;
     g.last_upscaler = g_settings.upscaler;
     g.vp_ok = g.armed = g.cut = false;
+    ui.synced_scene = VK_NULL_HANDLE;
     g.n_gb = g.n_gb_cam = 0;
     g.used_idx = -1;
     if (g.nseq && ups_trace_enabled()) {
@@ -1685,6 +1748,8 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
     if (!ok) return false;
     scene_boundary.requested_provider = u;
     scene_boundary.quality = quality;
+    g.up_selection = u;
+    g.up_image = c->image;
     VkImageBlit bl = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .srcOffsets = {{0, 0, 0}, {(int32_t)ow, (int32_t)oh, 1}},
                       .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                       .dstOffsets = {{0, 0, 0}, {(int32_t)c->width, (int32_t)c->height, 1}}};
@@ -1704,7 +1769,7 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
     static int lu = -1;
     if (lw != c->width || lh != c->height || low != ow || loh != oh || lu != u)
         LOG("[upscale] %s %ux%u -> %ux%u\n", u == UPSCALE_XESS ? "xess" :
-            u == UPSCALE_DLSS ? "dlss" : u == UPSCALE_FSR4 && fx.fsr4_ok ? "fsr4" : "fsr3",
+            u == UPSCALE_DLSS ? "dlss" : u == UPSCALE_FSR4 ? "fsr4" : "fsr3",
             c->width, c->height, ow, oh);
     lw = c->width; lh = c->height; low = ow; loh = oh; lu = u;
     return true;
@@ -1714,69 +1779,92 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
 #endif
 }
 
-// Called once per presented frame (exec.c post_process). Returns the frame: the game's own image at the same size
-// (DLAA / Native AA, the upscaler already ran at the cut), or the UI composited over the upscaled scene. Returns
-// VK_NULL_HANDLE when no upscaled or promoted image is available. Reports when the returned view is already final
-// for post-processing and records what ran for the upscaler overlay.
-VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh, bool *skip_post) {
+#ifdef _WIN32
+static bool ui_matches_present(uint32_t w, uint32_t h, bool nearest) {
+    if (ui.image.width != w || ui.image.height != h || ui.nearest_seed != nearest) return false;
+    if (ui.result == UI_MENU) return true;
+    if (ui.selection != g_settings.upscaler || ui.sharpness != g_settings.sharpness) return false;
+    if (ui.result == UI_TEMPORAL) return ui.quality == temporal_quality() && ups_temporal_selected();
+    return ui.antialias == g_settings.antialias && ui.spatial_mode == ups_effective_upscaler();
+}
+
+static VkImageView ui_present_view(void) {
+    return ui.result == UI_MENU ? view_of(&ui.image, VK_IMAGE_ASPECT_COLOR_BIT) : vk_raw_color_view(&ui.image);
+}
+#endif
+
+// Returns a promoted attachment, the ordinary temporal result, or NULL for ordinary spatial scanout.
+// Ends frame tracking and records the actual result for the overlay.
+VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t oh,
+                        uint32_t ui_ow, uint32_t ui_oh, bool ui_nearest, bool *skip_post) {
     VkImageView res = VK_NULL_HANDLE;
     *skip_post = false;
 #ifdef _WIN32
-    // Re-presenting a paused UI cannot qualify a new scene, with or without UI promotion.
+    // A paused re-present cannot qualify the next temporal scene.
     ups_scene_boundary_reset();
-    // F1 / a paused game may re-present without executing any guest draws. Keep the last output attachment;
-    // using the guest copy would throw away its raster detail. Any new draw/clear/copy invalidates this reuse.
-    if (ui.retained && !ui.dirty && ups_ui_enabled() && b && b->image == ui.retained_base &&
-        ui.retained_upscaler == g_settings.upscaler && ui.retained_quality == temporal_quality() &&
-        ui.image.width == ow && ui.image.height == oh) {
-        memcpy(g_dbg, ui.retained_line, sizeof g_dbg);
-        *skip_post = fsr4_cold_menu();
-        return view_of(&ui.image, VK_IMAGE_ASPECT_COLOR_BIT);
+    // A paused game can re-present without new guest draws. The backing copy has lost raster detail.
+    bool fitted = ui_base_matches(b) && ui_enlarges(b, ui_ow, ui_oh);
+    if (ui.retained && !ui.dirty && ups_ui_requested() && fitted && ui_matches_present(ui_ow, ui_oh, ui_nearest)) {
+        g.out_w = ow; g.out_h = oh;
+        g.ui_w = ui_ow; g.ui_h = ui_oh;
+        g.ui_nearest = ui_nearest;
+        *skip_post = true;
+        return ui_present_view();
     }
     ui.retained = false;
-    if (!g.cut) xs.frame_failure = NULL;
-    bool output_ui = ui.active && ups_ui_enabled() && ui.color && ui.color->backend == b && ui.image.width == ow && ui.image.height == oh;
+    if (!g.cut && ui.dirty) xs.frame_failure = NULL;
+    bool same_phase = (ui.result == UI_MENU) == !g.vp_ok;
+    bool output_ui = ui.active && ups_ui_enabled() && fitted && ui.color->backend == b &&
+                     same_phase && ui_matches_present(ui_ow, ui_oh, ui_nearest);
     if (!ui_sync()) {
-        ui_legacy_state("depth shader transfer failed at present");
+        ui_legacy_state(ui_base_matches(ui.color->backend) ? "depth transfer failed at present" : "scene backing changed");
         output_ui = false;
     }
+    bool synced_scene = b && b->image == ui.synced_scene;
     bool ok = false;
-    if (ups_temporal_selected() && g.armed && b && !getenv("LARECOMP_UPS_SHIFT")) {
+    if (g.armed && b && ups_temporal_selected() && !getenv("LARECOMP_UPS_SHIFT")) {
         if (!g.cut) ups_capture();  // (no UI after the scene this frame: the whole image is the scene)
-        TexBackend *c = g.scene ? vk_tex(g.scene, true) : NULL;
-        if (g.cut && g.armed && g.up_ok && c == b && g.up_ow == ow && g.up_oh == oh && g.rw == b->width && g.rh == b->height) {
+        if (g.cut && g.armed && g.up_ok && g.scene && g.scene->backend == b && b->image == g.up_image &&
+            g.up_selection == g_settings.upscaler && g.up_ow == ow && g.up_oh == oh &&
+            g.rw == b->width && g.rh == b->height) {
             ok = true;
-            vk_full_barrier(cb);
-            static const VkComponentMapping id = {0};
-            VkImageView fin = vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, b->format, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
-            if (output_ui) res = view_of(&ui.image, VK_IMAGE_ASPECT_COLOR_BIT);
-            else if (b->width == ow && b->height == oh) res = fin;  // (DLAA / native AA: the game's image is the frame)
-            else {  // the UI (what changed since the cut) over the upscaled scene, scaled up plainly
-                TexBackend *mask = ups_image(IMG_MASK, b->width, b->height, VK_FORMAT_R8_UNORM);
-                VkImageView in[2] = {fin, view_of(&imgs[IMG_BG], VK_IMAGE_ASPECT_COLOR_BIT)};
-                float pc[24] = {0};
-                TexBackend *mo[1] = {mask};
-                ups_pass(cb, "ups_mask.frag", in, 2, mo, 1, pc, false);
-                TexBackend *comp = ups_image(IMG_COMP, ow, oh, VK_FORMAT_R8G8B8A8_UNORM);
-                VkImageView ci[3] = {view_of(&imgs[IMG_OUT], VK_IMAGE_ASPECT_COLOR_BIT), fin, view_of(mask, VK_IMAGE_ASPECT_COLOR_BIT)};
-                TexBackend *co[1] = {comp};
-                ups_pass(cb, "ups_comp.frag", ci, 3, co, 1, pc, true);
-                res = view_of(comp, VK_IMAGE_ASPECT_COLOR_BIT);
+            if (!output_ui && !synced_scene) {
+                vk_full_barrier(cb);
+                static const VkComponentMapping id = {0};
+                VkImageView fin = vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, b->format, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
+                if (b->width == ow && b->height == oh) res = fin;  // (DLAA / native AA: the game's image is the frame)
+                else {  // the UI (what changed since the cut) over the upscaled scene, scaled up plainly
+                    TexBackend *mask = ups_image(IMG_MASK, b->width, b->height, VK_FORMAT_R8_UNORM);
+                    VkImageView in[2] = {fin, view_of(&imgs[IMG_BG], VK_IMAGE_ASPECT_COLOR_BIT)};
+                    float pc[24] = {0};
+                    TexBackend *mo[1] = {mask};
+                    ups_pass(cb, "ups_mask.frag", in, 2, mo, 1, pc, false);
+                    TexBackend *comp = ups_image(IMG_COMP, ow, oh, VK_FORMAT_R8G8B8A8_UNORM);
+                    VkImageView ci[3] = {view_of(&imgs[IMG_OUT], VK_IMAGE_ASPECT_COLOR_BIT), fin, view_of(mask, VK_IMAGE_ASPECT_COLOR_BIT)};
+                    TexBackend *co[1] = {comp};
+                    ups_pass(cb, "ups_comp.frag", ci, 3, co, 1, pc, true);
+                    res = view_of(comp, VK_IMAGE_ASPECT_COLOR_BIT);
+                }
             }
         }
         if (g.cut && g.up_ok) { g.last_rw = g.rw; g.last_rh = g.rh; g.last_ow = g.up_ow; g.last_oh = g.up_oh; }
     }
     if (!ok && b) { g.last_rw = b->width; g.last_rh = b->height; }
-    if (output_ui && g.vp_ok && !ok) {
-        ui_fallback("temporal reconstruction unavailable");
-        output_ui = false; res = VK_NULL_HANDLE;
+    if (output_ui && ui.result == UI_TEMPORAL && !ok) {
+        ui_legacy_state("temporal reconstruction unavailable");
+        output_ui = false;
     }
-    // Pure game menus have no scene cut or temporal evaluate, but their draws still use the output attachment.
-    if (output_ui) res = view_of(&ui.image, VK_IMAGE_ASPECT_COLOR_BIT);
-    *skip_post = output_ui && fsr4_cold_menu();
+    if (output_ui) res = ui_present_view();
+    if (synced_scene) ui.filtered_base = b->image;
+    else if (ui.dirty) ui.filtered_base = VK_NULL_HANDLE;
+    *skip_post = output_ui || (!res && b && b->image == ui.filtered_base);
     {   // (upscaler overlay: what ran this frame)
         int u = g_settings.upscaler;
-        if (*skip_post) snprintf(g_dbg, sizeof g_dbg, "native draws");
+        if (output_ui && ui.result == UI_MENU)
+            snprintf(g_dbg, sizeof g_dbg, "native draws");
+        else if (output_ui && ui.result == UI_SPATIAL)
+            snprintf(g_dbg, sizeof g_dbg, "%s scene", ui.spatial_mode == UPSCALE_FSR1 ? "FSR 1"
+                : ui.nearest_seed ? "Integer Scaling" : "bilinear");
         else if (!ups_temporal_selected()) g_dbg[0] = 0;
         else if (!ok && u == UPSCALE_XESS && xs.frame_failure)
             snprintf(g_dbg, sizeof g_dbg, "fallback: AMD FSR 1 (%s)", xs.frame_failure);
@@ -1790,13 +1878,14 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
                       g.rw, g.rh, ow, oh);
         if (output_ui) {
             size_t n = strlen(g_dbg);
-            snprintf(g_dbg + n, sizeof g_dbg - n, "; UI %ux%u (%u draws)", ow, oh, ui.draws);
+            snprintf(g_dbg + n, sizeof g_dbg - n, "; UI %ux%u (%u draws)", ui_ow, ui_oh, ui.draws);
             static uint32_t lw, lh, lrw, lrh;
             static bool scene;
-            if (lw != ow || lh != oh || lrw != b->width || lrh != b->height || scene != ok)
+            bool scene_output = ui.result != UI_MENU;
+            if (lw != ui_ow || lh != ui_oh || lrw != b->width || lrh != b->height || scene != scene_output)
                 LOG("[output-ui] %s: scene %ux%u, UI attachment %ux%u, %u draws, %u depth/stencil copies\n",
-                    ok ? "post-cut" : "menu", b->width, b->height, ow, oh, ui.draws, ui.nd);
-            lw = ow; lh = oh; lrw = b->width; lrh = b->height; scene = ok;
+                    scene_output ? "post-cut" : "menu", b->width, b->height, ui_ow, ui_oh, ui.draws, ui.nd);
+            lw = ui_ow; lh = ui_oh; lrw = b->width; lrh = b->height; scene = scene_output;
         }
         else if (ui.blocked) {
             size_t n = strlen(g_dbg);
@@ -1805,20 +1894,18 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
     }
     g.out_w = ow;  // (the next cut upscales to this)
     g.out_h = oh;
+    g.ui_w = ui_ow; g.ui_h = ui_oh;
+    g.ui_nearest = ui_nearest;
     scene_boundary.ready = ok && b->width < ow && b->height < oh &&
                            scene_boundary.requested_provider == g_settings.upscaler &&
                            scene_boundary.quality == temporal_quality();
     ui.retained = output_ui;
-    ui.retained_base = b ? b->image : VK_NULL_HANDLE;
-    ui.retained_upscaler = g_settings.upscaler;
-    ui.retained_quality = temporal_quality();
-    memcpy(ui.retained_line, g_dbg, sizeof g_dbg);
     ui.dirty = false;
     if (!ok && ups_trace_enabled())
         LOG("[ups] not upscaled: armed %d cut %d vp %d b %ux%u\n", g.armed, g.cut, g.vp_ok, b ? b->width : 0, b ? b->height : 0);
     frame_end(ok, ow, oh);
 #else
-    (void)cb; (void)b; (void)ow; (void)oh;
+    (void)cb; (void)b; (void)ow; (void)oh; (void)ui_ow; (void)ui_oh; (void)ui_nearest; (void)skip_post;
 #endif
     return res;
 }

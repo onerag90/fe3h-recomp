@@ -149,7 +149,7 @@ const UiDepthCopy *vk_ui_depth_plan(VkFormat format, VkImageAspectFlags aspect, 
     return can_blit ? &blit_copy : NULL;
 }
 
-void vk_ui_blit(TexBackend *src, TexBackend *dst) {
+void vk_ui_blit(TexBackend *src, TexBackend *dst, VkFilter color_filter) {
     VkCommandBuffer cb = vk_cmd();
     vk_full_barrier(cb);
     // Packed depth/stencil blits specify each aspect separately and always use nearest filtering.
@@ -160,7 +160,7 @@ void vk_ui_blit(TexBackend *src, TexBackend *dst) {
                           .dstSubresource = {aspect, 0, 0, 1},
                           .dstOffsets = {{0, 0, 0}, {(int32_t)dst->width, (int32_t)dst->height, 1}}};
         vkCmdBlitImage(cb, src->image, VK_IMAGE_LAYOUT_GENERAL, dst->image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl,
-                       aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+                       aspect == VK_IMAGE_ASPECT_COLOR_BIT ? color_filter : VK_FILTER_NEAREST);
     }
     vk_full_barrier(cb);
 }
@@ -172,7 +172,7 @@ static VkImageView depth_copy_view(TexBackend *image, VkImageAspectFlags aspect)
 
 bool vk_ui_depth_copy(const UiDepthCopy *plan, TexBackend *src, TexBackend *dst) {
     if (!plan->fill) {
-        vk_ui_blit(src, dst);
+        vk_ui_blit(src, dst, VK_FILTER_NEAREST);
         return true;
     }
     bool stencil = (plan->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
