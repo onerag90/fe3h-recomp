@@ -424,7 +424,17 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   - Not tested: Steam Deck / Linux with #29's spatial modes.
 - **Test note:** `[vk] pipeline cache: saved ...` after `window closed` appears only when the cache grew during the
   session. A missing line doesn't mean an unclean exit (checked in device.c, `sz != pcache_saved`).
-- **Next:** the release (all of the above; version to decide), then #20 / #21 when their PRs come.
+- **Next session: start here. Shader compile stutter on first sight (new players stutter through their whole first
+  run; prewarm only covers what this PC has seen).** Look at how TOTK Recomp builds shaders at install (private
+  mirror `mirrors/totk-pc-recomp`, cloned read-only to `C:\fe3h\ref\totk-pc-recomp`; other recomps do the same, names
+  to collect). Questions: where its shaders come from at install time; full pipelines or only shader modules; how it
+  handles render state not known in advance (graphics pipeline library / shader objects?); time and size of the
+  step; its licence (check before borrowing anything). For FE3H, first find out whether its shaders can be found in
+  the game files ahead of time (format notes stay out of the repo). A pipeline list recorded from the game may count
+  as game-derived: decide before relying on one. Outcome wanted: the approach that fits and a first small, testable
+  step.
+- **Then:** the release (all of the above; version to decide; held at the user's request), and #20 / #21 when their
+  PRs come.
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
