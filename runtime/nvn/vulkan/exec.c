@@ -138,66 +138,6 @@ static int vk_counter_mode(void) {
     return counter_mode;
 }
 
-// ---- frame pacing: the game's own 30 fps mode when we can't hold 60
-// The game advances its world one fixed step per frame in its 60 fps mode, and two steps per frame in its 30 fps mode
-// (measured: Link walks twice as far per frame there) - so a 60-mode frame that takes 20 ms plays in slow motion, while
-// the 30 mode plays at full speed. The game picks its mode from these counters (GPU time per frame), as on the Switch;
-// but our frames can be slow for reasons its GPU time doesn't show (command translation, a slower CPU). So each
-// presented frame's busy time is measured (present to present, minus the time the presenting thread was blocked in
-// kernel waits and sleeps: idle - the game waits for vsync through its own threads); when
-// frames don't fit 60 (12 of the last 60 over 16.2 ms), the counters report a frame of at least PACE_SLOW_NS: the game
-// takes its 30 fps mode, at full speed. Back to the real times after 2 s with headroom (busy under 13 ms on average,
-// at most 2 of the last 60 frames over). The game itself also tries 60 again now and then.
-// LARECOMP_PACE=0: off.
-#define PACE_SLOW_NS 20000000ull
-extern __thread uint64_t g_blocked_ns;  // kernel.c: this thread's time blocked in waits / sleeps
-static bool pace_slow;
-static uint64_t stat_pace_over;
-
-void vk_pace_frame(void) {
-    static int on = -1;
-    if (on < 0) { const char *e = getenv("LARECOMP_PACE"); on = !e || atoi(e) != 0; }
-    static uint64_t last, last_wait;
-    static uint8_t over[60];
-    static int idx, nover, calm;
-    static double avg;  // busy ms, moving average (~20 frames)
-    uint64_t now = plat_now_ns(), w = g_blocked_ns;
-    uint64_t p = now - last, wt = w - last_wait;
-    bool first = !last;
-    last = now, last_wait = w;
-    if (first || p > 100000000ull) return;  // (loading, a hitch: not a pace)
-    double busy = (p > wt ? p - wt : 0) / 1e6;
-    avg = avg ? avg + (busy - avg) * 0.05 : busy;
-    static int log = -1;  // LARECOMP_LOG_PACE=1: each frame's period, vsync wait and busy time
-    if (log < 0) log = getenv("LARECOMP_LOG_PACE") != NULL;
-    if (log) LOG("[pace] period %.2f blocked %.2f busy %.2f ms\n", p / 1e6, wt / 1e6, busy);
-    int o = busy > 16.2;
-    stat_pace_over += o;
-    nover += o - over[idx];
-    over[idx] = (uint8_t)o;
-    idx = (idx + 1) % 60;
-    if (!on) return;  // (measured and counted all the same: LARECOMP_LOG_PACE, the stats)
-    if (!pace_slow && nover >= 12) {
-        pace_slow = true, calm = 0;
-        LOG("[pace] frames don't fit 60 fps (%d of the last 60 over 16.2 ms busy): the game's 30 fps mode\n", nover);
-    } else if (pace_slow) {
-        // headroom: busy well under a 60 fps frame on average, hardly a frame over (single spikes are normal play)
-        calm = avg < 13.0 && nover <= 2 ? calm + 1 : 0;
-        if (calm >= 120) {
-            pace_slow = false, nover = 0;
-            memset(over, 0, sizeof over);
-            LOG("[pace] 2 s with headroom: back to the game's own choice\n");
-        }
-    }
-}
-
-// a pair's end counter (the 16 bytes after its start) is at least PACE_SLOW_NS after it while pace_slow
-static uint64_t pace_end_counter(const uint64_t *start_entry, const uint64_t *entry, uint64_t value) {
-    if (!pace_slow || !start_entry || (const uint8_t *)entry - (const uint8_t *)start_entry != 16) return value;
-    uint64_t min = start_entry[1] + ns_to_gpu_ticks(PACE_SLOW_NS);
-    return value < min ? min : value;
-}
-
 static void cq_resolve(int i) {  // (cq_lock held) submission slot i is done: its counters get their GPU times
     CounterQ *q = &cq[i];
     if (!q->n) return;
@@ -212,7 +152,7 @@ static void cq_resolve(int i) {  // (cq_lock held) submission slot i is done: it
             uint64_t gpu = ns_to_gpu_ticks((uint64_t)((int64_t)((double)t[k] * per) + cq_offset));
             if (log) LOG("[counter] seq %llu #%u at %llx host %.3f gpu %.3f ms\n", (unsigned long long)q->seq, k,
                          (unsigned long long)(uintptr_t)q->out[k], q->out[k][1] * 625.0 / 384 / 1e6, gpu * 625.0 / 384 / 1e6);
-            q->out[k][1] = pace_end_counter(k ? q->out[k - 1] : NULL, q->out[k], gpu);
+            q->out[k][1] = gpu;
         }
         stat_counters_gpu += q->n;
     }
@@ -1031,9 +971,9 @@ const char *renderer_stats(void) {
             if (prof_end_line[l] > 20) { n = strlen(stats_text); snprintf(stats_text + n, sizeof stats_text - n, " %d:%u", l, prof_end_line[l]); }
         memset(prof_end_line, 0, sizeof prof_end_line);
         n = strlen(stats_text);
-        snprintf(stats_text + n, sizeof stats_text - n, " | views created %llu | counters gpu %llu | pace %s, %llu frames over", (unsigned long long)prof_views_created,
-                 (unsigned long long)stat_counters_gpu, pace_slow ? "30" : "60", (unsigned long long)stat_pace_over);
-        stat_counters_gpu = stat_pace_over = 0;
+        snprintf(stats_text + n, sizeof stats_text - n, " | views created %llu | counters gpu %llu", (unsigned long long)prof_views_created,
+                 (unsigned long long)stat_counters_gpu);
+        stat_counters_gpu = 0;
         {
             extern uint64_t prof_vc_hits, prof_vc_bypass, prof_vc_copied, prof_vc_queries, prof_vc_scan_pages, prof_vc_scan_ns;
             n = strlen(stats_text);
@@ -5624,8 +5564,8 @@ static void exec_list(uint64_t handle, int depth) {
             break;
         }
         case CMD_REPORT_COUNTER: {
-            // The game times its GPU work with these (two per frame) and drops to 30 fps when that looks slow: the
-            // host clock now, replaced by the GPU's time at this point once the submission is done (cq_resolve).
+            // The game times its GPU work with these (two per frame): the host clock now, replaced by the GPU's time at
+            // this point once the submission is done (cq_resolve).
             uint64_t *out = (uint64_t *)(uintptr_t)r->x[1];
             uint32_t type = (uint32_t)r->x[0];
             static uint32_t seen;
@@ -5637,9 +5577,6 @@ static void exec_list(uint64_t handle, int depth) {
             if (!out) break;
             out[0] = 0;
             out[1] = mode == 1 ? frame_ts : mode == 3 ? SDL_GetTicksNS() : ns_to_gpu_ticks(plat_now_ns());  // (3 legacy: ns, the old bug)
-            static uint64_t *prev_out;  // (frame pacing: the pair's start)
-            if (mode == 0 || mode == 2) out[1] = pace_end_counter(prev_out, out, out[1]);
-            prev_out = out;
             {   // (test) LARECOMP_TEST_COUNTER_DELAY_MS=<ms>: stall the host after a frame's first counter - a slow CPU
                 static double delay = -1;
                 static uint64_t delayed_frame = ~0ull;

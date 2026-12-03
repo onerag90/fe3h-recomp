@@ -851,8 +851,6 @@ static void backend_present_locked(NvnTexture *t) {
     frames++;
     total_frames++;
     g_frame_counter++;
-    extern void vk_pace_frame(void);
-    vk_pace_frame();  // (exec.c: the game's 30 fps mode when frames don't fit 60)
     extern void input_frame(uint64_t frame);
     input_frame(total_frames);
     static long slow_ms = -1;
