@@ -5,11 +5,17 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 ## Unreleased
 
 - **Sharper textures** at lower render resolutions with AMD FSR3/4, NVIDIA DLSS and Intel XeSS.
-  If fine patterns shimmer in motion, launch with `LARECOMP_MIP_BIAS=0`.
+  If fine patterns shimmer in motion, launch with `LARECOMP_MIP_BIAS=0`. (by MilqueAndToast)
 - Adjust **Anisotropic Filtering** in Settings > Video while you play to keep paths and floors clearer
-  at shallow viewing angles.
+  at shallow viewing angles. (by MilqueAndToast)
 - On Windows, choose an **Output resolution** in Settings > Video and select **Apply resolution**.
-  Choose **Automatic** for a resizable window or borderless fullscreen.
+  Choose **Automatic** for a resizable window or borderless fullscreen. In fullscreen with a chosen size, the
+  display keeps that resolution while you Alt+Tab. (by MilqueAndToast)
+- **Sharp menus and text** now also works with AMD FSR 1, None - Bilinear and Integer Scaling: menus, dialogue
+  and the HUD are drawn at your display's resolution whenever the game image is enlarged, and SMAA and Sharpening
+  apply only to the game image. (by MilqueAndToast)
+- The log no longer shows `[pace] ... the game's 30 fps mode` lines: that leftover from the base project did nothing
+  in FE3H and has been removed, with its `LARECOMP_PACE` and `LARECOMP_LOG_PACE` switches.
 
 ## 0.2.9 (2026-11-26)
 

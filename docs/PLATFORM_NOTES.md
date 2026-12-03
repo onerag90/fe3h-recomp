@@ -118,7 +118,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   Yuzu (settled 2024), even with no keys shipped. Undecided; not to be started before that's settled.
 - **Higher frame rates, up to uncapped.** The game paces itself at 30 / 60 fps; game logic and animation likely tied
   to that, so it needs finding what the game steps per frame (game-specific patches), not just lifting the cap. Start
-  from how runtime pacing ([pace] lines) and the game's own frame-rate switch interact.
+  from the game's own frame-rate switch (the runtime's inherited `[pace]` fallback was removed in session 10, 0087).
 - **Setting up from a .nsp / .xci** instead of extracted exefs/ + romfs/. Those are encrypted: it needs the player's
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
@@ -396,6 +396,36 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   zip over the laptop's release folder (game files, game code and the DLSS bridge stay; same game-code ID, no
   rebuild), back with the 0.2.9 zip.
 
+## Session 10, later (2026-12-03): #32, #31, #29 merged
+- **Merged on `fe3h`, in the agreed order:** #32 (`603a0ff`, after the `LARECOMP_MIP_BIAS=0` line was confirmed in
+  the log), 0087 (`0275988`), #31 (`217098c`), #29 (`2a870ad`). All by MilqueAndToast, squash-merged with a
+  Co-authored-by line. Not released yet: the CHANGELOG's Unreleased section has all four player-facing entries.
+- **Inherited 30 fps pacing fallback removed (0087):** `vk_pace_frame`, the stretched GPU timings, the pace part of the
+  stats line, `LARECOMP_PACE` and `LARECOMP_LOG_PACE`. The game now always gets the real GPU times (it doesn't use
+  them for its frame rate, session 08). RX 9070: no `[pace]` lines; 59.8-59.9 fps at normal settings; 150-300%
+  only as slow as the load (300% at 1440p: ~22 fps), back to 60 at once.
+- **Held: `[fp16snap]` zero hash (0088).** Computes the hash for every fragment shader (branchless ones never got
+  one). The generated GLSL doesn't change, but any translate.c change changes TRANSLATOR_ID, so every player's
+  cache/xlat is rebuilt once (stutter on the first run): ship it with the next translator change, like the held-back
+  Batch 1 item. The patch file stays in the project folder.
+- **#31 retested on `944211c`, then rebased (`f85ed6a`):** exclusive fullscreen at 1920x1080 without drop-outs
+  (~100 s; `SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS` = 0 on Windows); 2560x1440 no longer offered in a window;
+  `[display] Output applied (...)` per change; the F1 menu keeps its position after a change.
+  - Accepted side effect: in exclusive fullscreen the desktop stays at the game's mode while Alt+Tabbed. The Output
+    resolution description says so; Automatic avoids it.
+  - Tested on the RX 9070 only (the author: RTX 3070). Windows only; not tried with several monitors.
+- **#29 rebased onto #31 (`8952930`):** the same change set as the tested `46ace4e` (all 703 added / removed lines
+  identical). Tested together with #31 on the RX 9070: FSR 1 at 50% with Sharp menus, then exclusive 1920x1080 and
+  back to Automatic during a battle: the UI followed at once (scene 960x540, UI 1920x1080), text sharp, the unit
+  card visible throughout (#31's description had it vanish for a frame without #29).
+  - One-time: 65 draws skipped for ~1 s as the battle loaded (`[skip] program` / `pipeline`; a short stutter).
+    Likely the first build of pipelines only #29 makes (battle UI at output size with FSR 1). Should not come back;
+    look again if it does.
+  - Not tested: Steam Deck / Linux with #29's spatial modes.
+- **Test note:** `[vk] pipeline cache: saved ...` after `window closed` appears only when the cache grew during the
+  session. A missing line doesn't mean an unclean exit (checked in device.c, `sz != pcache_saved`).
+- **Next:** the release (all of the above; version to decide), then #20 / #21 when their PRs come.
+
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
   #13 closed), `licenses` folder (#14, 0066, 0067), Opus decoder request dropped (0063), #16 (sRGB view usage), #17
@@ -585,7 +615,8 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   - Startup crash on an RTX 5070 Ti: base romfs had 3,794 files (clean: 3,696). Asked for a clean re-extract.
   - Russian translation report (2026-11-11): the mod loaded fine in the player's log; told to use English (UK).
     Consider making the Mods tab's Language row harder to miss.
-- **Small cleanups:** the `[fp16snap]` line can print hash 0000000000000000 (scf_hash not set yet for that shader).
+- **Small cleanups:** the `[fp16snap]` line can print hash 0000000000000000 (scf_hash not set yet for that shader;
+  fix held as 0088 until the next translator change, see session 10, later).
   (LAS's unused update check was replaced by the updater in 0.2.1.)
 - **Ideas, not started:**
   - Non-AVX2 fallback (player request): the game code builds with `GENARCH=-march=x86-64-v3`; the lifted code is
