@@ -131,6 +131,7 @@ Requirements: Windows 10+ x86-64, an x86-64-v2 or newer CPU and a GPU with Vulka
    To build v2 game code from source, pass `GENARCH=-march=x86-64-v2` to the second command. On a v3 CPU,
    set `LARECOMP_FORCE_X86_64_V2=1` when running that build to use the v2 library.
 5. **Run:** `./build/fe3hrecomp.exe extracted --play > run.log 2>&1`
+
    Add `--upscaler-overlay` to show a small window in the top-left corner with the output and render resolutions, the
    upscaler, its quality level, and what it ran on the last frame.
 
@@ -176,6 +177,9 @@ Translation mods replace one English text: the US one (Settings > Game > Languag
 
 ### Settings and logs
 
+- On Windows, pick **Settings > Video > Output resolution** and select **Apply resolution**.
+  Windowed choices fit the screen's usable area including the window borders. Fullscreen choices use display modes.
+  **Automatic** uses a resizable window or borderless fullscreen. **Internal resolution** controls how the game renders.
 - **F1** (or Minus + Plus on a controller) opens the settings overlay. Internal resolution starts at 1x (1080p). On a
   fast GPU, "Match display" or higher gives a sharper image; on a laptop, a Steam Deck or an older GPU, 75% or Dynamic
   keeps battles much smoother (the battle lighting's cost grows with the pixel count). 150% or 200% renders above

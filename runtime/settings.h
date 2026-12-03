@@ -112,6 +112,12 @@ extern const char *const g_heart_colours[N_HEART_COLOURS];
 
 extern Settings g_settings;
 
+typedef struct { int width, height; } OutputSize;
+enum { OUTPUT_MAX_DIMENSION = 16384 };
+OutputSize settings_output_size(void);  // {0, 0}: Automatic
+void settings_set_output_size(OutputSize size);
+bool settings_fullscreen(void);
+void settings_set_fullscreen(bool fullscreen);
 void settings_load(void);
 void settings_save(void);
 // The language code to serve the game ("es", "en-US", ...): the setting, or the host locale for LANG_AUTO

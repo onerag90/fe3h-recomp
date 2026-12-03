@@ -8,6 +8,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   If fine patterns shimmer in motion, launch with `LARECOMP_MIP_BIAS=0`.
 - Adjust **Anisotropic Filtering** in Settings > Video while you play to keep paths and floors clearer
   at shallow viewing angles.
+- On Windows, choose an **Output resolution** in Settings > Video and select **Apply resolution**.
+  Choose **Automatic** for a resizable window or borderless fullscreen.
 
 ## 0.2.9 (2026-11-26)
 

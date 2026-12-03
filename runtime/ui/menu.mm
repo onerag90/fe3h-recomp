@@ -10,11 +10,13 @@
 #include <math.h>
 #include <pthread.h>
 #include <atomic>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "imgui.h"
 #include "option_rows.h"
+#include "window_output.h"
 #include "imgui_internal.h"  // (NavCursorVisible)
 #include "osk.h"
 #include "theme.h"
@@ -61,7 +63,11 @@ float ui_body_px(float h);  // launcher.mm: its body text size
 // ------------------------------------------------------------------ state shared with the main thread
 static std::atomic<bool> g_open{false};
 static std::atomic<bool> g_text_busy{false};  // a text field / the on-screen keyboard has the keys (render thread: ui_text_busy)
+#ifdef _WIN32
+static std::atomic<unsigned> g_menu_close_epoch{0};
+#else
 static std::atomic<bool> g_want_fullscreen_apply{false};
+#endif
 
 struct QEvent {
     enum { KEY, ANALOG, MOUSE_POS, MOUSE_BUTTON, WHEEL, TEXT } kind;
@@ -91,6 +97,9 @@ extern "C" void menu_test_open(void) {
 void menu_tabs_focus(bool first_tab);
 static void set_open(bool open) {
     if (open == g_open.load()) return;
+#ifdef _WIN32
+    if (!open) ++g_menu_close_epoch;
+#endif
     g_open.store(open);
     input_reset();  // nothing held while the menu had focus leaks into the game
     bind_capture_cancel();
@@ -207,9 +216,13 @@ bool menu_handle_event(const SDL_Event *e) {
         if (!e->key.repeat && (e->key.scancode == SDL_SCANCODE_F11 ||
                                (e->key.scancode == SDL_SCANCODE_RETURN && (e->key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI))) ||
                                (e->key.scancode == SDL_SCANCODE_F && (e->key.mod & SDL_KMOD_GUI) && (e->key.mod & SDL_KMOD_CTRL)))) {
-            g_settings.fullscreen = !g_settings.fullscreen;
+#ifdef _WIN32
+            window_output_request_fullscreen(!window_output_snapshot().fullscreen);
+#else
+            settings_set_fullscreen(!settings_fullscreen());
             g_want_fullscreen_apply.store(true);
             settings_save();
+#endif
             return true;
         }
         /* fallthrough */
@@ -313,6 +326,17 @@ bool menu_handle_event(const SDL_Event *e) {
     }
 }
 
+void menu_window_event(const SDL_Event *e) {
+#ifdef _WIN32
+    if ((e->type >= SDL_EVENT_DISPLAY_FIRST && e->type <= SDL_EVENT_DISPLAY_LAST) ||
+        e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED ||
+        e->type == SDL_EVENT_WINDOW_SHOWN)
+        window_output_display_changed();
+#else
+    (void)e;
+#endif
+}
+
 void menu_apply_window_requests(void *win) {
     SDL_Window *w = (SDL_Window *)win;
     g_pixel_density = SDL_GetWindowPixelDensity(w);
@@ -323,11 +347,15 @@ void menu_apply_window_requests(void *win) {
         else SDL_StopTextInput(w);
         text_input = want_text;
     }
+#ifdef _WIN32
+    window_output_apply(w);
+#else
     static bool first = true;
     if (first || g_want_fullscreen_apply.exchange(false)) {
         first = false;
-        SDL_SetWindowFullscreen(w, g_settings.fullscreen);
+        SDL_SetWindowFullscreen(w, settings_fullscreen());
     }
+#endif
 }
 
 // ------------------------------------------------------------------ render thread
@@ -342,7 +370,8 @@ static int g_focus_frames;
 // close/reopen within a session. Every move/resize is clamped by clamp_menu_in_view below; fully re-clamped when the
 // display size changes. Only the header band moves it (NoMove stays).
 static ImVec2 g_menu_pos, g_menu_size;
-static bool g_menu_placed = false;
+static ImVec2 g_menu_relative_pos, g_menu_relative_size;
+static bool g_menu_moved = false;
 // The header band's measured height (window top edge down through the title row), in screen px: clamp_menu_in_view's
 // upper bound keeps this whole band visible when dragging downward. Measured each frame where the band is drawn.
 static float g_menu_band_h = 0.f;
@@ -718,18 +747,84 @@ static void addon_rows(float scale) {
 }
 #endif
 
+#ifdef _WIN32
+static void output_resolution_row(const WindowOutput &output, ImVec2 output_size) {
+    static std::optional<OutputSize> pending;
+    static ImGuiContext *last_context;
+    static int last_frame = -1;
+    static unsigned last_close_epoch;
+    ImGuiContext *context = ImGui::GetCurrentContext();
+    int frame = ImGui::GetFrameCount();
+    unsigned close_epoch = g_menu_close_epoch.load();
+    // A skipped frame means another tab or page was shown. The epoch also covers closing F1 between draws.
+    if (context != last_context || frame != last_frame + 1 || close_epoch != last_close_epoch) pending.reset();
+    last_context = context;
+    last_frame = frame;
+    last_close_epoch = close_epoch;
+
+    std::vector<std::string> labels{"Automatic"};
+    int applied = 0, staged = pending && !pending->width ? 0 : -1;
+    for (const OutputSize &size : output.sizes) {
+        int index = (int)labels.size();
+        if (size.width == output.selected.width && size.height == output.selected.height) applied = index;
+        if (pending && size.width == pending->width && size.height == pending->height) staged = index;
+        labels.push_back(std::to_string(size.width) + " x " + std::to_string(size.height));
+    }
+    if (staged < 0 || staged == applied) pending.reset();
+    int selected = pending ? staged : applied;
+    std::vector<const char *> names;
+    for (const auto &label : labels) names.push_back(label.c_str());
+    char detail[440];
+    const char *status = output.status == OutputStatus::Unavailable ? "\n\nThe requested size is unavailable on this display." :
+                         output.status == OutputStatus::Rejected ? "\n\nCould not apply the selected mode." : "";
+    snprintf(detail, sizeof detail,
+             "Choose a size, then select Apply resolution. Automatic uses a resizable window or borderless fullscreen."
+             " Windowed sizes must fit the usable screen area with the window borders."
+             " With a chosen fullscreen size, Alt+Tab keeps the display at that resolution."
+             " Automatic keeps the desktop resolution."
+             "\n\nCurrent output: %.0f x %.0f.%s", output_size.x, output_size.y, status);
+    static std::string last_detail;
+    if (last_detail != detail) {
+        opt_refresh_description(last_detail.c_str(), detail);
+        last_detail = detail;
+    }
+    if (names.size() == 1) opt_disable_next();
+    if (opt_choice("Output resolution", &selected, names.data(), (int)names.size(), 0, detail, false, true)) {
+        if (selected == applied) pending.reset();
+        else pending = selected ? output.sizes[selected - 1] : OutputSize{};
+    }
+    if (!pending) opt_disable_next();
+    if (opt_action("Apply resolution", "", detail) && pending) {
+        window_output_request_size(*pending);
+        pending.reset();
+    }
+}
+#endif
+
 static void tab_display(void) {
     float scale = ImGui::GetFontSize() / 34;
     const ImGuiIO &io = ImGui::GetIO();
     const ImVec2 output_size(io.DisplaySize.x * io.DisplayFramebufferScale.x,
                             io.DisplaySize.y * io.DisplayFramebufferScale.y);
     opt_begin("##video", scale);
-    opt_section("Display");  // (no aspect ratio choice: FE3H keeps its 16:9 framing, settings.c)
-    bool fs = g_settings.fullscreen;
+    opt_section("Display");
+#ifdef _WIN32
+    WindowOutput output = window_output_snapshot();
+    bool fs = output.fullscreen;
+#else
+    bool fs = settings_fullscreen();
+#endif
     if (opt_toggle("Fullscreen", &fs, false, "Fills the screen. Also: F11, Alt+Enter or Cmd+Ctrl+F.")) {
-        g_settings.fullscreen = fs;
+#ifdef _WIN32
+        window_output_request_fullscreen(fs);
+#else
+        settings_set_fullscreen(fs);
         g_want_fullscreen_apply.store(true);
+#endif
     }
+#ifdef _WIN32
+    output_resolution_row(output, output_size);
+#endif
     opt_toggle("Show FPS", &g_settings.show_fps, false, "Shows the frame rate in the top right corner.");
     {   // (nvn/objects.c present_interval_wait; LARECOMP_PRESENT_INTERVAL overrides it for a session)
         static const char *const fr[] = {"30 (as on the Switch)", "60"};
@@ -1430,24 +1525,24 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         // dim the game behind the menu (off: the game stays fully visible)
         if (g_settings.bg_dim)
             ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 110));
-        float w = fminf(io.DisplaySize.x * 0.9f, 1500 * scale), h = io.DisplaySize.y - 2 * 18 * scale;  // (all the height: a slim margin)
-        if (!g_menu_placed) {  // first open of a session: today's defaults (centered, that size)
-            g_menu_size = ImVec2(w, h);
-            g_menu_pos = ImVec2((io.DisplaySize.x - w) * 0.5f, (io.DisplaySize.y - h) * 0.5f);
-            g_menu_placed = true;
-        }
-        // Movement is clamped to the on-screen invariant after every drag/resize (clamp_menu_in_view): title bar fully
-        // visible, >=30% of the width in view — the window can be parked partly off one side but never lost. The size
-        // still fits the display; the position is re-clamped fully when the display size itself changes, so a resolution
-        // change / fullscreen toggle can't strand it off-screen (the position persists across close/reopen).
-        if (g_menu_size.x > io.DisplaySize.x) g_menu_size.x = io.DisplaySize.x;
-        if (g_menu_size.y > io.DisplaySize.y) g_menu_size.y = io.DisplaySize.y;
+        const float min_w = fminf(900.f * scale, io.DisplaySize.x), min_h = fminf(520.f * scale, io.DisplaySize.y);
         static ImVec2 last_disp;
-        if (last_disp.x <= 0.f || fabsf(last_disp.x - io.DisplaySize.x) > 1.f || fabsf(last_disp.y - io.DisplaySize.y) > 1.f) {
+        bool display_changed = last_disp.x != io.DisplaySize.x || last_disp.y != io.DisplaySize.y;
+        if (display_changed) {
+            float w = fminf(io.DisplaySize.x * 0.9f, 1500 * scale), h = io.DisplaySize.y - 2 * 18 * scale;
+            if (g_menu_relative_size.x > 0) {
+                w = ImClamp(g_menu_relative_size.x * io.DisplaySize.x, min_w, io.DisplaySize.x);
+                h = ImClamp(g_menu_relative_size.y * io.DisplaySize.y, min_h, io.DisplaySize.y);
+            }
+            g_menu_size = ImVec2(w, h);
+            g_menu_pos = g_menu_moved
+                ? ImVec2(g_menu_relative_pos.x * io.DisplaySize.x, g_menu_relative_pos.y * io.DisplaySize.y)
+                : ImVec2((io.DisplaySize.x - w) * 0.5f, (io.DisplaySize.y - h) * 0.5f);
+            // Fit the whole panel after a drawable change. Preserve the saved fractions for the next refit.
             g_menu_pos.x = ImClamp(g_menu_pos.x, 0.f, io.DisplaySize.x - g_menu_size.x);
             g_menu_pos.y = ImClamp(g_menu_pos.y, 0.f, io.DisplaySize.y - g_menu_size.y);
+            last_disp = io.DisplaySize;
         }
-        last_disp = io.DisplaySize;
         ImGui::SetNextWindowPos(g_menu_pos, ImGuiCond_Always);
         ImGui::SetNextWindowSize(g_menu_size, ImGuiCond_Always);
         ImGui::Begin("##menu", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
@@ -1507,12 +1602,14 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             }
             static ImVec2 grab_off;  // cursor - window pos at press (no jump on drag start)
             static bool dragging = false;
-            if (!ImGui::IsMouseDown(0)) dragging = false;
+            if (display_changed || !ImGui::IsMouseDown(0)) dragging = false;
             else if (!dragging && ImGui::IsMouseClicked(0) && in_band) { dragging = true, grab_off = ImVec2(mouse.x - g_menu_pos.x, mouse.y - g_menu_pos.y); }
             if (dragging && ImGui::IsMouseDragging(0)) {
                 g_menu_pos.x = mouse.x - grab_off.x;  // on-screen invariant via the shared clamp below: title bar stays
                 g_menu_pos.y = mouse.y - grab_off.y;  // visible, >=30% of the width in view (never lost off-screen)
                 g_menu_pos = clamp_menu_in_view(g_menu_pos, g_menu_size);
+                g_menu_relative_pos = ImVec2(g_menu_pos.x / io.DisplaySize.x, g_menu_pos.y / io.DisplaySize.y);
+                g_menu_moved = true;
             }
         }
 
@@ -1558,8 +1655,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             else if (in_zone(ImVec2(br.x - z, tl.y))) corner = 1;
             else if (in_zone(ImVec2(tl.x, br.y - z))) corner = 2;
             else if (in_zone(ImVec2(br.x - z, br.y - z))) corner = 3;
-            float min_w = 900.f * scale, min_h = 520.f * scale;  // tab bar unclipped + a usable two-pane body
-            if (!ImGui::IsMouseDown(0)) g_resize_corner = -1;
+            if (display_changed || !ImGui::IsMouseDown(0)) g_resize_corner = -1;
             else if (g_resize_corner < 0 && ImGui::IsMouseClicked(0) && corner >= 0) {
                 // Capture the CURRENT geometry as-is — a plain click must not move or resize anything. The fixed
                 // corner is the window's real opposite corner, so on the first drag frame sz = fixed - p equals the
@@ -1576,7 +1672,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
                 float fx = g_resize_fixed.x, fy = g_resize_fixed.y;
                 // Pre-clamp p against the minimum size relative to the fixed corner: the size clamp below caps SIZE
                 // only, so at min size an unclamped p would keep driving g_menu_pos and slide the whole window with the cursor.
-                float mw = fminf(min_w, io.DisplaySize.x), mh = fminf(min_h, io.DisplaySize.y);  // display-capped mins (an inverted range would mean the minimum exceeds the display)
+                float mw = min_w, mh = min_h;
                 if (g_resize_corner == 0) { p.x = ImMin(p.x, fx - mw); p.y = ImMin(p.y, fy - mh); }        // TL; BR fixed
                 else if (g_resize_corner == 1) { p.x = ImMax(p.x, fx + mw); p.y = ImMin(p.y, fy - mh); }    // TR; BL fixed
                 else if (g_resize_corner == 2) { p.x = ImMin(p.x, fx - mw); p.y = ImMax(p.y, fy + mh); }    // BL; TR fixed
@@ -1606,6 +1702,9 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
                 g_menu_size.y = ImClamp(g_menu_size.y, mh, io.DisplaySize.y);
                 // Shared on-screen invariant — both interaction paths provably satisfy it through one code path.
                 g_menu_pos = clamp_menu_in_view(g_menu_pos, g_menu_size);
+                g_menu_relative_pos = ImVec2(g_menu_pos.x / io.DisplaySize.x, g_menu_pos.y / io.DisplaySize.y);
+                g_menu_relative_size = ImVec2(g_menu_size.x / io.DisplaySize.x, g_menu_size.y / io.DisplaySize.y);
+                g_menu_moved = true;
             }
             if (corner >= 0)
                 ImGui::SetMouseCursor(corner == 0 || corner == 3 ? ImGuiMouseCursor_ResizeNWSE : ImGuiMouseCursor_ResizeNESW);

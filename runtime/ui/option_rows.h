@@ -12,7 +12,9 @@ void opt_begin(const char *id, float scale);
 void opt_section(const char *title);
 bool opt_toggle(const char *label, bool *v, bool def, const char *desc);
 // wrap: past the last value back to the first (and the other way); false: stops at the ends
-bool opt_choice(const char *label, int *v, const char *const *names, int n, int def, const char *desc, bool wrap = true);
+// fit: keep the label and choices legible in a narrow pane by placing them on separate lines when needed
+bool opt_choice(const char *label, int *v, const char *const *names, int n, int def, const char *desc,
+                bool wrap = true, bool fit = false);
 // steps of `step` between lo and hi; fmt formats the value (e.g. "%gx")
 bool opt_slider(const char *label, float *v, float lo, float hi, float step, float def, const char *fmt, const char *desc);
 // whole numbers lo..hi in steps of `step` (holding left / right speeds up); fmt formats it (e.g. "%d rupees"), lo_name
@@ -36,6 +38,8 @@ bool opt_text_editing(const char *label);
 void opt_disable_next(void);
 // rows after this sit one step in (+1) or back out (-1): options that belong to the row above
 void opt_indent(int step);
+// Refresh the remembered description when a live value in it changes outside the hovered or focused row.
+void opt_refresh_description(const char *previous, const char *updated);
 void opt_end(void);
 // the next page's first row takes the controller's cursor (Down on the tab bar: ImGui's own pick across the nested
 // panes was unreliable - some tabs went to a row further down, some nowhere). Cleared by the next opt_begin / call.

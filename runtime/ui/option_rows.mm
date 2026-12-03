@@ -49,11 +49,18 @@ void opt_section(const char *title) {
 // One row: draws it, handles A / click and left / right while selected. Returns 2 (A / click), -1 / +1 (left / right) or 0.
 // arrows: ◀ value ▶ (a choice of several, or a stepper): left / right step it, and the arrows click too
 static int row(const char *label, const std::string &value, bool changed, const char *desc, bool upper = true,
-               bool arrows = false) {
+               bool arrows = false, float choice_width = 0) {
     ImGui::PushID(label);
     if (g_indent) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + g_indent * 28 * g_scale);  // (an option of the row above)
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float w = ImGui::GetContentRegionAvail().x, h = ImGui::GetFontSize() * 1.9f;
+    float w = ImGui::GetContentRegionAvail().x, fs = ImGui::GetFontSize();
+    float pad = 16 * g_scale, aw = fs * 0.42f, gap = fs * 0.55f;
+    std::string t = label;
+    if (upper)
+        for (char &c : t) c = (char)toupper((unsigned char)c);
+    bool stacked = choice_width > 0 &&
+                   2 * pad + ImGui::CalcTextSize(t.c_str()).x + gap + 2 * (aw + gap) + choice_width > w;
+    float h = fs * (stacked ? 3.1f : 1.9f);
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));  // (the row's own border shows the selection)
     bool clicked = ImGui::InvisibleButton("##row", ImVec2(w, h), ImGuiButtonFlags_EnableNav);
     ImGui::PopStyleColor();
@@ -87,26 +94,26 @@ static int row(const char *label, const std::string &value, bool changed, const 
     if (g_desc_first.empty() && desc) g_desc_first = desc;
 
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    float r = 9 * g_scale, pad = 16 * g_scale, fs = ImGui::GetFontSize();
+    float r = 9 * g_scale;
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov || foc ? IM_COL32(255, 255, 255, 22) : IM_COL32(0, 0, 0, 40), r);
     dl->AddRect(p, ImVec2(p.x + w, p.y + h), hov || foc ? (off ? THEME_GOLD_SOFT_U32 : kGold)
                                                         : IM_COL32(255, 255, 255, off ? 18 : 38), r, 0,
                 hov || foc ? 2.0f : 1.0f);
-    std::string t = label;
-    if (upper)
-        for (char &c : t) c = (char)toupper((unsigned char)c);
-    float ty = p.y + (h - fs) * 0.5f;
+    float ty = p.y + fs * 0.45f;
     ImU32 label_col = off ? IM_COL32(110, 110, 102, 255) : THEME_TEXT_U32;  // (greyed out: clearly dim)
     dl->AddText(ImVec2(p.x + pad, ty), label_col, t.c_str());
+    if (stacked) ty += fs * 1.2f;
     float right = p.x + w - pad;  // (the value's right edge)
     if (arrows && !value.empty()) {  // ◀ value ▶, drawn (the fonts have no arrow glyphs); a click on one steps
-        float aw = fs * 0.42f, gap = fs * 0.55f, cy = ty + fs * 0.52f;
+        float cy = ty + fs * 0.52f;
         float rx = right - aw, lx = rx - gap - ImGui::CalcTextSize(value.c_str()).x - gap - aw;
         ImU32 ac = off ? IM_COL32(110, 110, 100, 255) : hov || foc ? kGold : IM_COL32(170, 170, 160, 255);
         dl->AddTriangleFilled(ImVec2(lx, cy), ImVec2(lx + aw, cy - aw * 0.75f), ImVec2(lx + aw, cy + aw * 0.75f), ac);
         dl->AddTriangleFilled(ImVec2(rx + aw, cy), ImVec2(rx, cy - aw * 0.75f), ImVec2(rx, cy + aw * 0.75f), ac);
-        if (clicked && !off) {
-            float mx = ImGui::GetIO().MousePos.x, hit = gap;
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        if (clicked && !off && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
+            (!stacked || (mouse.y >= ty && mouse.y <= ty + fs))) {
+            float mx = mouse.x, hit = gap;
             if (mx >= lx - hit && mx <= lx + aw + hit) step = -1;
             else if (mx >= rx - hit && mx <= rx + aw + hit) step = 1;
         }
@@ -127,9 +134,13 @@ bool opt_toggle(const char *label, bool *v, bool def, const char *desc) {
     return true;
 }
 
-bool opt_choice(const char *label, int *v, const char *const *names, int n, int def, const char *desc, bool wrap) {
+bool opt_choice(const char *label, int *v, const char *const *names, int n, int def, const char *desc, bool wrap,
+                bool fit) {
     int cur = *v >= 0 && *v < n ? *v : 0;
-    int step = row(label, names[cur], cur != def, desc, true, true);
+    float choice_width = 0;
+    if (fit)
+        for (int i = 0; i < n; ++i) choice_width = ImMax(choice_width, ImGui::CalcTextSize(names[i]).x);
+    int step = row(label, names[cur], cur != def, desc, true, true, choice_width);
     if (!step) return false;
     int nv = cur + (step == 2 ? 1 : step);
     nv = wrap ? (nv + n) % n : nv < 0 ? 0 : nv >= n ? n - 1 : nv;
@@ -202,6 +213,10 @@ bool opt_text(const char *label, char *buf, size_t cap, const char *hint, const 
     if (done || ui_input_text_cancelled() || (focus == 0 && !ImGui::IsItemActive() && !osk_is_open())) editing = 0;
     ImGui::PopID();
     return done;
+}
+
+void opt_refresh_description(const char *previous, const char *updated) {
+    if (!g_desc_shown.empty() && g_desc_shown == previous) g_desc_shown = updated;
 }
 
 void opt_end(void) {

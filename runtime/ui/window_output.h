@@ -1,0 +1,28 @@
+#pragma once
+
+#ifdef _WIN32
+#include <SDL3/SDL_video.h>
+#include <vector>
+
+extern "C" {
+#include "../settings.h"
+}
+
+enum class OutputStatus { Ready, Unavailable, Rejected };
+
+struct WindowOutput {
+    std::vector<OutputSize> sizes;
+    OutputSize selected{};
+    OutputStatus status = OutputStatus::Ready;
+    bool fullscreen = false;
+};
+
+// The main thread owns display enumeration and all SDL window calls.
+void window_output_apply(SDL_Window *window);
+void window_output_display_changed();
+
+// The overlay uses a snapshot and queues requests without calling SDL video APIs.
+WindowOutput window_output_snapshot();
+void window_output_request_size(OutputSize size);
+void window_output_request_fullscreen(bool fullscreen);
+#endif

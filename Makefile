@@ -492,3 +492,13 @@ test-mods:
 	$(CC_HOST) -std=gnu11 -O1 -Wall -Wextra -Wno-format-truncation -D_FILE_OFFSET_BITS=64 -Iruntime -o build/test_mods \
 		tools/test_mods.c runtime/mods.c runtime/romfs_build.c runtime/sha256.c
 	build/test_mods
+
+ifeq ($(PLATFORM),windows)
+# Output modes (runtime/ui/window_output.mm) with deterministic SDL display/window fixtures.
+.PHONY: test-window-output
+test-window-output:
+	@mkdir -p $(B)
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -Iruntime $(DEPINC) -x c++ \
+		tools/test_window_output.cpp runtime/ui/window_output.mm -o $(B)/test_window_output.exe
+	env -u LARECOMP_WINDOW -u LARECOMP_HIDDEN $(B)/test_window_output.exe
+endif

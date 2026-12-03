@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 
 #include "hle.h"
 #include "input_bind.h"
@@ -133,6 +134,35 @@ static const char *quality_name(int q, const char *native) {
     return quality_names[q >= 0 && q < UPQ_N ? q : UPQ_QUALITY];
 }
 
+static uint32_t output_size_key;
+static pthread_mutex_t settings_write_lock = PTHREAD_MUTEX_INITIALIZER;
+
+OutputSize settings_output_size(void) {
+    uint32_t key = __atomic_load_n(&output_size_key, __ATOMIC_RELAXED);
+    return (OutputSize){(int)(key >> 16), (int)(key & 0xffff)};
+}
+
+void settings_set_output_size(OutputSize size) {
+    uint32_t key = size.width > 0 && size.height > 0 && size.width <= OUTPUT_MAX_DIMENSION &&
+                   size.height <= OUTPUT_MAX_DIMENSION ? (uint32_t)size.width << 16 | (uint32_t)size.height : 0;
+    __atomic_store_n(&output_size_key, key, __ATOMIC_RELAXED);
+}
+
+bool settings_fullscreen(void) { return __atomic_load_n(&g_settings.fullscreen, __ATOMIC_RELAXED); }
+void settings_set_fullscreen(bool fullscreen) {
+    __atomic_store_n(&g_settings.fullscreen, fullscreen, __ATOMIC_RELAXED);
+}
+
+static OutputSize read_output_size(const char *value) {
+    char *x, *end;
+    long width = strtol(value, &x, 10);
+    if (x == value || *x != 'x') return (OutputSize){0};
+    long height = strtol(x + 1, &end, 10);
+    if (*end || width <= 0 || height <= 0 || width > OUTPUT_MAX_DIMENSION || height > OUTPUT_MAX_DIMENSION)
+        return (OutputSize){0};
+    return (OutputSize){(int)width, (int)height};
+}
+
 void settings_load(void) {
     static bool loaded;
     if (loaded) return;
@@ -156,7 +186,8 @@ void settings_load(void) {
             continue;
         }
         if (!strcmp(key, "aspect")) g_settings.aspect = !strcmp(val, "original") ? ASPECT_ORIGINAL : ASPECT_UNLOCKED;
-        else if (!strcmp(key, "fullscreen")) g_settings.fullscreen = atoi(val) != 0;
+        else if (!strcmp(key, "fullscreen")) settings_set_fullscreen(atoi(val) != 0);
+        else if (!strcmp(key, "output_resolution")) settings_set_output_size(read_output_size(val));
         else if (!strcmp(key, "volume")) g_settings.volume = (float)atof(val);
         else if (!strcmp(key, "reverb")) g_settings.reverb = atoi(val) != 0;
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
@@ -249,11 +280,19 @@ void settings_load(void) {
 
 // Upscalers: writes the same two keys.
 void settings_save(void) {
+    pthread_mutex_lock(&settings_write_lock);
     FILE *f = fopen(SETTINGS_FILE, "w");
-    if (!f) { LOG("[settings] cannot write %s\n", SETTINGS_FILE); return; }
+    if (!f) {
+        pthread_mutex_unlock(&settings_write_lock);
+        LOG("[settings] cannot write %s\n", SETTINGS_FILE);
+        return;
+    }
     fprintf(f, "# " RT_APP_NAME " settings (edited from the in-game menu: F1, Esc, or Minus+Plus on a controller)\n");
     fprintf(f, "aspect = %s\n", g_settings.aspect == ASPECT_ORIGINAL ? "original" : "unlocked");
-    fprintf(f, "fullscreen = %d\n", g_settings.fullscreen);
+    fprintf(f, "fullscreen = %d\n", settings_fullscreen());
+    OutputSize size = settings_output_size();
+    if (size.width) fprintf(f, "output_resolution = %dx%d\n", size.width, size.height);
+    else fputs("output_resolution = auto\n", f);
     fprintf(f, "volume = %.2f\n", g_settings.volume);
     fprintf(f, "reverb = %d\n", g_settings.reverb);
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);
@@ -319,4 +358,5 @@ void settings_save(void) {
     cheatvm_settings_save(f);
     fprintf(f, "rando_seed = %s\n", g_settings.rando_seed);
     fclose(f);
+    pthread_mutex_unlock(&settings_write_lock);
 }
