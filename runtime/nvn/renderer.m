@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <SDL3/SDL_timer.h>
 
+#include "../settings.h"
 #include "maxwell/shader.h"
 #include "nvn.h"
 #include "renderer.h"
@@ -956,8 +957,12 @@ static Prog *get_program(NvnProgram *p, ShaderKey *vkey, ShaderKey *fkey) {
     return pr;
 }
 
-static id<MTLSamplerState> sampler_for(NvnSamplerDesc *d) {
-    if (d->backend) return (__bridge id<MTLSamplerState>)d->backend;
+static bool sampler_af_eligible(const NvnSamplerDesc *d) {
+    uint32_t mf = d->min_filter;
+    return (mf == 3 || mf == 5) && d->mag_filter == 1 && !d->compare_mode && d->lod_max > d->lod_min;
+}
+
+static id<MTLSamplerState> sampler_create(const NvnSamplerDesc *d, int af_override) {
     MTLSamplerDescriptor *sd = [MTLSamplerDescriptor new];
     sd.magFilter = d->mag_filter == 1 ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
     uint32_t mf = d->min_filter;
@@ -977,9 +982,11 @@ static id<MTLSamplerState> sampler_for(NvnSamplerDesc *d) {
     sd.sAddressMode = modes[0]; sd.tAddressMode = modes[1]; sd.rAddressMode = modes[2];
     sd.lodMinClamp = d->lod_min;
     sd.lodMaxClamp = d->lod_max > 1000 ? FLT_MAX : d->lod_max;
-    if (d->max_aniso > 1) sd.maxAnisotropy = (NSUInteger)fminf(d->max_aniso, 16);
+    float aniso = d->max_aniso;
+    if (af_override > 1 && sampler_af_eligible(d) && (float)af_override > aniso) aniso = (float)af_override;
+    if (aniso > 1.0f) sd.maxAnisotropy = (NSUInteger)fminf(aniso, 16.0f);
     if (d->lod_bias != 0 && getenv("LARECOMP_LOG_BIAS"))
-        LOG("[sampler] lod bias %g (min filter %u, aniso %g)\n", d->lod_bias, mf, d->max_aniso);
+        LOG("[sampler] lod bias %g (min filter %u, aniso %g)\n", d->lod_bias, mf, aniso);
     static float lodmin = -1;  // LARECOMP_LOD_MIN=<n>: skip the n sharpest mips everywhere (aliasing experiments)
     if (lodmin < 0) lodmin = getenv("LARECOMP_LOD_MIN") ? (float)atof(getenv("LARECOMP_LOD_MIN")) : 0;
     if (lodmin > 0 && mf > 1) sd.lodMinClamp = fmaxf(sd.lodMinClamp, lodmin);
@@ -987,13 +994,82 @@ static id<MTLSamplerState> sampler_for(NvnSamplerDesc *d) {
     if (stest < 0) stest = getenv("LARECOMP_SAMPLER_TEST") != NULL;
     if (stest && mf > 1) { sd.lodMinClamp = 0; sd.lodMaxClamp = FLT_MAX; sd.maxAnisotropy = 16; }
     if (getenv("LARECOMP_LOG_SAMPLERS"))
-        LOG("[sampler] min %u mag %u lod %g..%g aniso %g wrap %u %u\n", mf, d->mag_filter, d->lod_min, d->lod_max, d->max_aniso,
-            d->wrap[0], d->wrap[1]);
+        LOG("[sampler] min %u mag %u lod %g..%g aniso %g->%g wrap %u %u\n", mf, d->mag_filter, d->lod_min, d->lod_max, d->max_aniso,
+            aniso > 1.0f ? fminf(aniso, 16.0f) : 1.0f, d->wrap[0], d->wrap[1]);
     if (d->compare_mode) sd.compareFunction = getenv("LARECOMP_NO_SHADOW") ? MTLCompareFunctionAlways : compare_fn((uint8_t)d->compare_func);
     sd.supportArgumentBuffers = NO;
-    id<MTLSamplerState> s = [dev newSamplerStateWithDescriptor:sd];
-    d->backend = (void *)CFBridgingRetain(s);
-    return s;
+    return [dev newSamplerStateWithDescriptor:sd];
+}
+
+typedef struct {
+    uint32_t min_filter, mag_filter, wrap[3], compare_mode, compare_func, reduction;
+    uint32_t lod_min_bits, lod_max_bits, lod_bias_bits, max_aniso_bits;
+    uint32_t af_override;
+} MtlSamplerCacheKey;
+
+static uint32_t mtl_fbits(float f) {
+    uint32_t u;
+    if (f == 0.0f) f = 0.0f;
+    memcpy(&u, &f, 4);
+    return u;
+}
+
+static MtlSamplerCacheKey mtl_sampler_key(const NvnSamplerDesc *d, uint32_t af_override) {
+    MtlSamplerCacheKey k;
+    memset(&k, 0, sizeof k);
+    k.min_filter = d->min_filter;
+    k.mag_filter = d->mag_filter;
+    k.wrap[0] = d->wrap[0]; k.wrap[1] = d->wrap[1]; k.wrap[2] = d->wrap[2];
+    k.compare_mode = d->compare_mode;
+    k.compare_func = d->compare_func;
+    k.reduction = d->reduction;
+    k.lod_min_bits = mtl_fbits(d->lod_min);
+    k.lod_max_bits = mtl_fbits(d->lod_max);
+    k.lod_bias_bits = mtl_fbits(d->lod_bias);
+    k.max_aniso_bits = mtl_fbits(d->max_aniso);
+    k.af_override = af_override;
+    return k;
+}
+
+static uint32_t mtl_sampler_key_hash(const MtlSamplerCacheKey *k) {
+    const uint32_t *w = (const uint32_t *)k;
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < sizeof(*k) / 4; i++) { h ^= w[i]; h *= 16777619u; }
+    return h;
+}
+
+#define MTL_SAMPLER_VAR_CAP 256
+static struct { bool used; MtlSamplerCacheKey key; void *smp; } g_mtl_sampler_vars[MTL_SAMPLER_VAR_CAP];
+static uint32_t g_mtl_sampler_var_count;
+
+static id<MTLSamplerState> sampler_for(NvnSamplerDesc *d, bool allow_af_override) {
+    int af = (allow_af_override && g_settings.anisotropy > 1 && sampler_af_eligible(d) &&
+              (float)g_settings.anisotropy > d->max_aniso)
+                 ? g_settings.anisotropy
+                 : 0;
+    if (af == 0) {
+        if (d->backend) return (__bridge id<MTLSamplerState>)d->backend;
+        id<MTLSamplerState> s = sampler_create(d, 0);
+        d->backend = (void *)CFBridgingRetain(s);
+        return s;
+    }
+    MtlSamplerCacheKey k = mtl_sampler_key(d, (uint32_t)af);
+    uint32_t idx = mtl_sampler_key_hash(&k) & (MTL_SAMPLER_VAR_CAP - 1);
+    for (uint32_t step = 0; step < MTL_SAMPLER_VAR_CAP; step++) {
+        uint32_t slot = (idx + step) & (MTL_SAMPLER_VAR_CAP - 1);
+        if (!g_mtl_sampler_vars[slot].used) {
+            if (g_mtl_sampler_var_count >= MTL_SAMPLER_VAR_CAP - 32) return sampler_for(d, false);
+            id<MTLSamplerState> s = sampler_create(d, af);
+            g_mtl_sampler_vars[slot].used = true;
+            g_mtl_sampler_vars[slot].key = k;
+            g_mtl_sampler_vars[slot].smp = (void *)CFBridgingRetain(s);
+            g_mtl_sampler_var_count++;
+            return s;
+        }
+        if (memcmp(&g_mtl_sampler_vars[slot].key, &k, sizeof k) == 0)
+            return (__bridge id<MTLSamplerState>)g_mtl_sampler_vars[slot].smp;
+    }
+    return sampler_for(d, false);
 }
 
 static id<MTLSamplerState> default_sampler(void) {
@@ -1181,12 +1257,16 @@ static void bind_textures(int stage, ShaderInfo *si) {
         uint64_t h = (slot >= 0 && slot < 32) ? st.tex[stage][slot] : 0;
         id<MTLTexture> tex = nil;
         id<MTLSamplerState> smp = nil;
+        bool mipmapped_tex = false;
         uint32_t tic = h & 0xFFFFF, tsc = (uint32_t)(h >> 20) & 0xFFF;
         tex_sc[stage][i][0] = tex_sc[stage][i][1] = 1;
         if (i < 64) tex_wh[stage][i][0] = tex_wh[stage][i][1] = 0;
         if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
             NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
-            if (e->tex) tex = sampled_texture(e->tex, &e->view, e->has_view, st_->type);
+            if (e->tex) {
+                tex = sampled_texture(e->tex, &e->view, e->has_view, st_->type);
+                mipmapped_tex = e->tex->levels > 1;
+            }
             if (e->tex && stage == 1) {
                 extern int renderer_texpatch_of(NvnTexture *t);
                 extern int texpatch_bottle_kind(int id);
@@ -1255,7 +1335,8 @@ static void bind_textures(int stage, ShaderInfo *si) {
                     e->tex->height, e->tex->format, e->tex->addr, total, nz, renderer_is_gpu_owned(e->tex));
             }
         }
-        if (h && st.spool && tsc < (uint32_t)st.spool->count) smp = sampler_for(&((NvnSamplerDesc *)st.spool->entries)[tsc]);
+        if (h && st.spool && tsc < (uint32_t)st.spool->count)
+            smp = sampler_for(&((NvnSamplerDesc *)st.spool->entries)[tsc], mipmapped_tex && stage == 1);
         if (!tex) tex = dummy_texture(st_->type);
         if (!smp) smp = default_sampler();
         if (g_debug_frame && tex.textureType == MTLTextureType2D && stage == 1) {
@@ -1433,7 +1514,8 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
                     tex = fc;
                 }
         }
-        if (h && st.spool && tsc < (uint32_t)st.spool->count) smp = sampler_for(&((NvnSamplerDesc *)st.spool->entries)[tsc]);
+        if (h && st.spool && tsc < (uint32_t)st.spool->count)
+            smp = sampler_for(&((NvnSamplerDesc *)st.spool->entries)[tsc], false);
         [ce setTexture:tex ? tex : dummy_texture(st_->type) atIndex:i];
         [ce setSamplerState:smp ? smp : default_sampler() atIndex:i];
     }

@@ -184,6 +184,10 @@ void settings_load(void) {
         else if (!strcmp(key, "sharpness"))
             g_settings.sharpness = !strcmp(val, "off") ? SHARP_OFF : !strcmp(val, "low") ? SHARP_LOW : !strcmp(val, "high") ? SHARP_HIGH : SHARP_DEFAULT;
         else if (!strcmp(key, "antialias")) g_settings.antialias = !strcmp(val, "off") ? AA_OFF : AA_SMAA;  // ("fxaa": SMAA now)
+        else if (!strcmp(key, "anisotropic_filtering")) {
+            int n = atoi(val);
+            g_settings.anisotropy = (n == 2 || n == 4 || n == 8 || n == 16) ? n : 0;
+        }
         else if (!strcmp(key, "shader_wait")) g_settings.shader_wait = !strcmp(val, "off") ? SHADER_WAIT_OFF :
                                                                     !strcmp(val, "full") ? SHADER_WAIT_FULL : SHADER_WAIT_BALANCED;
         else if (!strcmp(key, "inv_keys")) g_settings.inv_keys = atoi(val) != 0;
@@ -267,6 +271,10 @@ void settings_save(void) {
         fprintf(f, "sharpness = %s\n", sn[g_settings.sharpness >= 0 && g_settings.sharpness <= 3 ? g_settings.sharpness : SHARP_DEFAULT]);
     }
     fprintf(f, "antialias = %s\n", g_settings.antialias == AA_SMAA ? "smaa" : "off");
+    if (g_settings.anisotropy == 2 || g_settings.anisotropy == 4 || g_settings.anisotropy == 8 || g_settings.anisotropy == 16)
+        fprintf(f, "anisotropic_filtering = %dx\n", g_settings.anisotropy);
+    else
+        fprintf(f, "anisotropic_filtering = off\n");
     static const char *const waits[] = {"off", "balanced", "full"};
     fprintf(f, "shader_wait = %s\n", waits[g_settings.shader_wait % 3]);
     if (g_settings.res_mode == RES_DYNAMIC) fprintf(f, "resolution = dynamic\n");

@@ -35,6 +35,7 @@ typedef struct {
     VkSemaphore timeline;      // value = last completed submission number
     VkCommandPool pool;        // render thread only
     bool custom_border, divisor, host_import;
+    bool sampler_anisotropy;  // physical device supports samplerAnisotropy
     bool shader_stencil_export;  // enabled VK_EXT_shader_stencil_export for output UI depth copies
     bool radv;       // Mesa's AMD driver (driver ID; Proton passes it through, and its device name may lack "RADV")
     bool gmem_lazy;  // the guest heap imported in chunks as the game uses them (exec.c gc_*; device.c gmem_lazy_wanted)
@@ -115,6 +116,7 @@ VkImageView vk_image_view(TexBackend *b, VkImageViewType type, VkFormat fmt, uin
                           uint32_t nly, VkComponentMapping sw, VkImageAspectFlags aspect);
 VkImageView vk_dummy_view(int textype);
 VkSampler vk_sampler(NvnSamplerDesc *d);
+VkSampler vk_sampler_for(NvnSamplerDesc *d, float extra_bias, bool allow_af_override);
 VkSampler vk_default_sampler(bool linear);
 void vk_image_init_layout(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect);
 // Destruction once every submission that may use the object has completed.

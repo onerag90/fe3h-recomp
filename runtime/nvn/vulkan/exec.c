@@ -3454,7 +3454,7 @@ static VkImageView image_view(int stage, const ShaderTexture *st_) {
 }
 
 static uint8_t tex_rep[2][64];  // per stage (vertex, fragment), texture slot: its sampler repeats and filters (ecl)
-static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo *out, float sc[2], uint32_t wh[2]) {
+static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo *out, float sc[2], uint32_t wh[2], float mip_bias) {
     ShaderTexture *st_ = &si->tex[i];
     int slot = ((int)st_->handle_offset - 0x20) / 8;  // 64-bit handles from offset 0x20
     uint64_t h = (slot >= 0 && slot < 32) ? st.tex[stage][slot] : 0;
@@ -3463,10 +3463,12 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
     uint32_t tic = h & 0xFFFFF, tsc = (uint32_t)(h >> 20) & 0xFFF;
     sc[0] = sc[1] = 1;
     wh[0] = wh[1] = 0;
+    bool mipmapped_tex = false;
     if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
         NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
         NvnTexture *tex = e->tex;  // (once: another guest thread may empty the slot meanwhile, objects.c)
         if (tex) {
+            mipmapped_tex = tex->levels > 1;
             // Per-frame memo: ~2400 lookups per overworld frame recomputed the view (format / range math, cache
             // probe). The first lookup of a frame still runs vk_view (upload check); a view that may have been
             // destroyed (eviction, image re-created) bumps vk_view_gen. LARECOMP_VK_NO_TEX_MEMO=1 disables.
@@ -3500,7 +3502,7 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
     bool rep = false;  // (a repeating, linearly filtered sampler: the edge clamp, binding 18 .w)
     if (h && st.spool && tsc < (uint32_t)st.spool->count) {
         NvnSamplerDesc *d = &((NvnSamplerDesc *)st.spool->entries)[tsc];
-        smp = vk_sampler(d);
+        smp = vk_sampler_for(d, mipmapped_tex ? mip_bias : 0.0f, mipmapped_tex && stage == 1);
         for (int k = 0; k < 2; k++) rep |= d->wrap[k] == 1 || d->wrap[k] == 6 || d->wrap[k] > 7;  // (the repeat modes)
         rep = rep && d->mag_filter == 1;
     }
@@ -3535,7 +3537,7 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
             int ti = (int)b->binding - 32;
             float sc[2]; uint32_t wh[2];
             if (ti < si->ntex && pre_ii && ti < 64) { ii[n] = pre_ii[ti]; sc[0] = tex_sc[sg][ti][0]; sc[1] = tex_sc[sg][ti][1]; wh[0] = tex_wh[sg][ti][0]; wh[1] = tex_wh[sg][ti][1]; }
-            else if (ti < si->ntex) texture_info(stage, si, ti, &ii[n], sc, wh);
+            else if (ti < si->ntex) texture_info(stage, si, ti, &ii[n], sc, wh, 0.0f);
             else { ii[n] = (VkDescriptorImageInfo){vk_default_sampler(true), vk_dummy_view(TEXTYPE_2D), VK_IMAGE_LAYOUT_GENERAL}; sc[0] = sc[1] = 1; wh[0] = wh[1] = 0; }
             if (ti < 64) {
                 tex_sc[sg][ti][0] = sc[0]; tex_sc[sg][ti][1] = sc[1];
@@ -4108,6 +4110,7 @@ static void draw_(CmdRec *r, bool indexed) {
     snap_reason = "draw-colorwrite";
     for (int i = 0; i < st.rt.ncolor; i++)
         if (st.rt.color[i] && ((st.channel_mask >> (i * 4)) & 0xF)) snapshots_invalidate(st.rt.color[i]);
+    bool ups_jit = false;
     ups_jx = ups_jy = 0;
     if (ups_temporal_selected()) {  // (temporal upscalers: the camera, the scene / UI cut, the jitter; upscale.h)
         UpsUbo u[18];
@@ -4119,8 +4122,10 @@ static void draw_(CmdRec *r, bool indexed) {
             .stencil_test = st.ds[3] != 0,
             .stencil_compare = st.stencil_vmask[0] & 0xFF,
         };
-        if (ups_draw(st.rt.ncolor ? st.rt.color[0] : NULL, st.rt.ncolor, st.rt.depth, u, 18, state))
+        if (ups_draw(st.rt.ncolor ? st.rt.color[0] : NULL, st.rt.ncolor, st.rt.depth, u, 18, state)) {
+            ups_jit = true;
             ups_jitter_px(&ups_jx, &ups_jy);
+        }
     }
     ui_prepare(true);
     begin_pass();
@@ -4372,10 +4377,11 @@ static void draw_(CmdRec *r, bool indexed) {
     VkDescriptorSet vset = stage_set(pr, pr->set_layout[0], 0, 0, pr->vi, NULL, NULL, 0, 0, 0, NULL);
     PROF_ADD(prof_sets);
     VkDescriptorImageInfo fii[64];
+    float mip_bias = ups_jit ? ups_mip_lod_bias(pass_w, pass_h) : 0.0f;
     uint64_t prof_tx_ = prof ? SDL_GetTicksNS() : 0;
     for (int i = 0; i < pr->fi->ntex && i < 64; i++) {
         float sc[2]; uint32_t wh[2];
-        texture_info(1, pr->fi, i, &fii[i], sc, wh);
+        texture_info(1, pr->fi, i, &fii[i], sc, wh, mip_bias);
         tex_sc[1][i][0] = sc[0]; tex_sc[1][i][1] = sc[1]; tex_wh[1][i][0] = wh[0]; tex_wh[1][i][1] = wh[1];
     }
     if (prof) prof_tex += SDL_GetTicksNS() - prof_tx_;

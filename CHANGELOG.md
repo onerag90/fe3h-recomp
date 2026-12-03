@@ -2,6 +2,13 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+- **Sharper textures** at lower render resolutions with AMD FSR3/4, NVIDIA DLSS and Intel XeSS.
+  If fine patterns shimmer in motion, launch with `LARECOMP_MIP_BIAS=0`.
+- Adjust **Anisotropic Filtering** in Settings > Video while you play to keep paths and floors clearer
+  at shallow viewing angles.
+
 ## 0.2.9 (2026-11-26)
 
 ### Compatibility

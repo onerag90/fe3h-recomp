@@ -31,6 +31,7 @@ typedef struct {
 // this draw by ups_jitter_px (render pixels, +y down; exec.c turns it into the clip-space offset)
 bool ups_draw(NvnTexture *color0, int ncolor, NvnTexture *depth, const UpsUbo *ubos, int n, UpsDrawState state);
 void ups_jitter_px(float *x, float *y);
+float ups_mip_lod_bias(uint32_t rw, uint32_t rh);
 // Output-resolution attachments for post-cut temporal game UI / late overlays (opt in with LARECOMP_OUTPUT_UI=1).
 // prepare(false) validates clears/pass changes; prepare(true) may start the path before a draw.
 void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain_views, bool draw);

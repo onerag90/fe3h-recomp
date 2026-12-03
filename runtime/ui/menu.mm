@@ -905,6 +905,16 @@ static void tab_display(void) {
         }
         opt_choice("Anti-aliasing", &g_settings.antialias, aa, 2, AA_OFF, ad);
     }
+    {
+        static const char *af[] = {"Off", "2x", "4x", "8x", "16x"};
+        static const int afv[] = {0, 2, 4, 8, 16};
+        int ai = 0;
+        for (int i = 0; i < 5; i++) if (afv[i] == g_settings.anisotropy) ai = i;
+        if (opt_choice("Anisotropic filtering", &ai, af, 5, 0,
+                       "Keeps mipmapped textures sharp when viewed at shallow angles (ground, floors, distant surfaces). "
+                       "Off: the game's own setting. 2x - 16x: higher sampling quality, applied immediately."))
+            g_settings.anisotropy = afv[ai];
+    }
     opt_toggle("Smooth portrait edges", &g_settings.smooth_portraits, false,
                "The diamond-shaped unit portraits on the battle map: a smooth edge instead of the small steps the "
                "game's own mask leaves along the diagonals (also on the Switch). Off: as the original.");

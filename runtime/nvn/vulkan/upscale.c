@@ -210,6 +210,28 @@ void ups_jitter_px(float *x, float *y) {
     *x = g.jx; *y = g.jy;
 }
 
+// Negative texture mip LOD bias for sub-native temporal upscaling, scoped to jittered 3D scene draws.
+float ups_mip_lod_bias(uint32_t rw, uint32_t rh) {
+    if (!g.jitter_on || !ups_temporal_selected()) return 0.0f;
+    static int bias_enabled = -1;
+    if (bias_enabled < 0) {
+        const char *setting = getenv("LARECOMP_MIP_BIAS");
+        bias_enabled = !setting || strcmp(setting, "0") != 0;
+        if (!bias_enabled) LOG("[upscale] extra temporal mip LOD bias disabled by LARECOMP_MIP_BIAS=0\n");
+    }
+    if (!bias_enabled) return 0.0f;
+    float scale = 1.0f;
+    if (g.out_w && g.out_h && rw && rh) {
+        float sx = (float)rw / (float)g.out_w;
+        float sy = (float)rh / (float)g.out_h;
+        scale = sx < sy ? sx : sy;
+    } else {
+        scale = (float)ups_quality_scale_for(g_settings.upscaler, temporal_quality());
+    }
+    if (!(scale > 0.0f) || scale >= 0.995f) return 0.0f;
+    return log2f(scale);
+}
+
 // Halton(2, 3) sample i (1-based), centred: (-0.5, 0.5)
 static float halton(uint32_t i, uint32_t b) {
     float f = 1, r = 0;

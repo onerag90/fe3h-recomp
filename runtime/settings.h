@@ -59,6 +59,7 @@ typedef struct {
     int ups_quality;     // UPQ_*: FSR 3 / 4, DLSS: the render size (in place of res_mode while one of them is chosen)
     int xess_quality;    // UPQ_*: Intel XeSS keeps its own quality choice
     int antialias;       // AA_*: anti-aliasing of the game image before it is scaled to the window
+    int anisotropy;      // 0 = Off (game's own), or 2 / 4 / 8 / 16x anisotropic filtering override on mipmapped color textures
     int sharpness;       // SHARP_*: sharpening of the final image (Vulkan; macOS: MetalFX's own)
     int shader_wait;     // SHADER_WAIT_*: draws wait for shaders still building (no pop-in) or are skipped
     float volume;        // master volume, 1 = 100%
