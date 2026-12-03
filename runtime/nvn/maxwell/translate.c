@@ -2993,7 +2993,7 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
             free(diff);
         }
     }
-    if (maxwell_nan_scrub && c->glsl && stage == STAGE_FRAGMENT && !info->scf_hash)  // (its hash, for the list)
+    if (c->glsl && stage == STAGE_FRAGMENT && !info->scf_hash)  // (its hash: the NaN list, the [fp16snap] line)
         info->scf_hash = scf_hash_of(blob, max_size, stage);
     if (maxwell_scf && c->glsl && any_branch && !dbg) {  // structured control flow (scf.h)
         info->scf_hash = scf_hash_of(blob, max_size, stage);
