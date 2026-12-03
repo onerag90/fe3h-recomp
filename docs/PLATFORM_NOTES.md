@@ -337,22 +337,25 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Licences (0083):** licenses/README.txt now lists musl's software FMA (tools/gamelib_fma.c, from #11; musl MIT +
   FreeBSD BSD 2-clause). Its licence text already shipped as gamelib-src/MUSL-FMA-LICENSE.txt; only the overview
   lacked it. Closes the licence item in "Open after 0.2.9".
-- **PR #29 (Sharp menus for FSR 1 / Bilinear / Integer Scaling): reviewed (own pass + independent review), not
-  tested.** No blocking bug. Based on 886d2ee, not 0.2.9 (parts of it are already in 0.2.9): asked for a rebase.
-  Also asked for:
-  - `ups_ui_touch()` in `clear()`: a frame with clears and no draws re-presents the last promoted image (already so
-    in 0.2.9 for temporal upscalers; the PR extends it to the spatial modes);
-  - no colour sync back to the guest image when only the cut draw reached the attachment: a frame that falls back
-    after seeding goes EASU -> downscale -> bilinear, softer than Sharp menus off (battles log
-    `compute dispatch after output UI`);
-  - a log line with the guest colour format: the menu path samples the image's own view, gameplay the raw view, and
-    the temporal seed copies IMG_OUT raw where the old path used a converting blit;
-  - small: 16 post_pipeline slots (9 of 9 used), `ui_enlarges` strict vs `up`'s 1 px, guard `w_fit / pv[6]`, toggle
-    disabled off Windows.
-  Checked fine: Sharp menus off unchanged in steady state; no blit recorded inside swapchain rendering;
-  renderer_set_scale after vk_frame_end (a resolution change takes effect a frame later; removes a mid-present
-  reallocation risk). Behaviour changes to look at when testing: with temporal upscalers RCAS now sharpens the scene
-  only (not the UI), and title menus skip RCAS / SMAA for every upscaler. Waiting on the rebase.
+- **PR #29 (Sharp menus for FSR 1 / Bilinear / Integer Scaling): reviewed and validated on AMD and NVIDIA
+  (2026-12-03, `46ace4e`, rebased onto `1634e91`).** At the cut the scene is seeded into the output-size attachment
+  through SMAA / FSR 1 EASU / RCAS (or nearest for Integer Scaling), then UI draws at output size; cold-start menu
+  gating simplified (no 3D camera this frame = pure menu, any upscaler). Review follow-ups done: 16 post_pipeline
+  slots with an overflow log, 1 px tolerance in `ui_enlarges`, guarded fitted-crop divisions, a log line per
+  promotion kind with the guest format. Kept on purpose: the colour copy back on a fallback after seeding (the cut
+  draw and clears can write the attachment without counting as draws).
+  - **Correction:** our review point "clears don't mark the frame dirty" was wrong: CMD_CLEAR_COLOR / CLEAR_TEXTURE /
+    CLEAR_DEPTH_STENCIL already call `ups_ui_touch()` (also in 0.2.9); only the internal `clear()` doesn't.
+  - RX 9070 (26.11.2, 1440p): FSR 1, Bilinear, Integer Scaling at 50% with Sharp menus: text and HUD sharp; SMAA
+    and Sharpening change the scene's edges only; a battle with spell effects without soft frames or `legacy
+    fallback`; FSR 4 / FSR 3 unchanged. Every promotion (menu, spatial, temporal) logged guest VkFormat 37
+    (R8G8B8A8_UNORM), so the own-view / raw-view difference can't change colours.
+  - RTX 3050 Ti (621.01, 1080p, D24_UNORM_S8_UINT: blit depth path): DLSS Quality and FSR 1 at 50%, title,
+    monastery, battle: text sharp. 12 x `legacy fallback: 3D camera appeared after menu draws` around a battle
+    transition under DLSS (same check as 0.2.9; nothing visible).
+  - Test note: Sharp menus only engages when the image is enlarged; at Internal resolution 100% or above nothing is
+    promoted, and SMAA / sharpening differences are hard to see on a supersampled image.
+  - Merge after #32 and #31 (may need a small rebase).
 - **PR #32 (mip LOD bias for temporal upscalers + Anisotropic Filtering setting): validated.** Bias log2(render /
   output) on jittered scene draws only (sampler variants cached, max 448 extra); Anisotropic Filtering Off / 2x-16x,
   live, default Off; also adds the missing samplerAnisotropy feature check.
