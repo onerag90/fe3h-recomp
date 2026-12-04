@@ -2877,6 +2877,8 @@ static size_t prep_seen_cap = 1 << 18, prep_seen_n;
 static int prep_full;  // (pairs left out: the table three-quarters full)
 static int prep_nfiles, prep_nvs, prep_nfs, prep_nother, prep_ndup, prep_npairs, prep_lone;
 static _Atomic int prep_left, prep_ok, prep_fail, prep_buf;
+static _Atomic int prep_cs_ok, prep_cs_big, prep_cs_fail;  // (compute shaders, beside build_compute)
+static int prep_ncs;
 static _Atomic uint64_t prep_job_ns;
 typedef struct { Prog *p; } PrepJob;
 void vk_pipeline_cache_save(void);  // (device.c)
@@ -2892,11 +2894,25 @@ static bool prep_seen_add(uint64_t h) {  // false: already there
     return true;
 }
 
-static int prep_shader(const uint8_t *code, size_t avail) {  // index into prep_sh (de-duplicated), -1: not a shader
-    size_t max = avail < PREP_MAX ? avail : PREP_MAX;
+// A shader's control section (objects.c set_shaders reads it): u32 0x98761234 first, the constant offset and size
+// at 0x700 / 0x6FC, the compute workgroup size at 0x748; in the game's files the code follows right after it
+#define PREP_CTRL 0x850
+static bool prep_ctrl_ok(const uint8_t *ctrl) {
+    if (*(const uint32_t *)ctrl != 0x98761234u) return false;
+    uint32_t size = *(const uint32_t *)(ctrl + 0x6FC), off = *(const uint32_t *)(ctrl + 0x700);
+    return off % 4 == 0 && off <= PREP_MAX && size < (1u << 20);
+}
+static void prep_cs(const uint8_t *code, size_t max, const uint32_t local[3]);  // (compute: below, beside build_compute)
+
+// cmax: the control section's constant offset (the code's end as play reads it, objects.c set_shaders), 0 if none
+static int prep_shader(const uint8_t *code, size_t avail, size_t cmax) {  // index into prep_sh (de-duplicated), -1: not a shader
+    size_t max = cmax ? cmax : PREP_MAX;
+    if (max > avail) max = avail;
+    // (bytes kept: at least 0x230, the translator's hash of a graphics shader reads 0x200 from 0x30 whatever max is)
+    size_t copy = max < 0x230 ? 0x230 : max;
     uint32_t sph0 = *(const uint32_t *)(code + 0x30);
     int stage = ((sph0 >> 10) & 0xF) == 1 ? STAGE_VERTEX : ((sph0 >> 10) & 0xF) == 5 ? STAGE_FRAGMENT : -1;
-    size_t n = stage < 0 || max < 0x200 ? 0 : maxwell_input_size(code, max, stage);  // (the translator reads 0x200 at least)
+    size_t n = stage < 0 || max < 0x88 || copy > avail ? 0 : maxwell_input_size(code, max, stage);
     if (!n) { prep_nother++; return -1; }
     uint64_t h = 0xcbf29ce484222325ull ^ (uint64_t)stage;
     for (size_t i = 0; i < n; i++) { h ^= code[i]; h *= 0x100000001B3ull; }
@@ -2910,8 +2926,8 @@ static int prep_shader(const uint8_t *code, size_t avail) {  // index into prep_
         prep_sh = realloc(prep_sh, prep_capsh * sizeof *prep_sh);
     }
     PrepShader *s = &prep_sh[prep_nsh];
-    s->code = malloc(max);
-    memcpy(s->code, code, max);
+    s->code = malloc(copy);
+    memcpy(s->code, code, copy);
     s->max = max;
     s->h = h;
     if (stage == STAGE_VERTEX) prep_nvs++; else prep_nfs++;
@@ -2995,24 +3011,28 @@ static void prep_file(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return;
     prep_nfiles++;
-    enum { CHUNK = 64 << 20, KEEP = PREP_MAX + 0x40 };  // (a marker near a chunk's end: read on with the next)
+    enum { CHUNK = 64 << 20, KEEP = PREP_MAX + PREP_CTRL + 0x40 };  // (a marker near a chunk's end: read on with the next)
     uint8_t *buf = malloc(CHUNK + KEEP);
     size_t have = 0;
     int vrun[PREP_VRUN], nv = 0;
     bool frun = false;
+    size_t start = 0;  // (after the first chunk: PREP_CTRL bytes kept before it, a control section right before a code header)
     for (bool eof = false; !eof;) {
         size_t got = fread(buf + have, 1, CHUNK + KEEP - have, f);
         eof = got < CHUNK + KEEP - have;
         have += got;
         size_t lim = eof ? have : have - KEEP;  // (markers starting before lim are looked at now)
-        for (size_t p = 0; p + 0x34 <= have && p < lim; p++) {
+        for (size_t p = start; p + 0x34 <= have && p < lim; p++) {
             const uint8_t *q = memchr(buf + p, 0x78, lim - p);  // (u32 0x12345678, little-endian)
             if (!q) break;
             p = (size_t)(q - buf);
             if (p + 0x34 > have || *(const uint32_t *)q != 0x12345678u) continue;
             uint32_t sph0 = *(const uint32_t *)(q + 0x30);
             if (!((sph0 & 0x1F) == 1 || (sph0 & 0x1F) == 2) || ((sph0 >> 5) & 0x1F) != 3) continue;
-            int i = prep_shader(q, have - p);
+            // (the control section right before the code, as the game's files keep them: play's exact code length)
+            size_t cmax = 0;
+            if (p >= PREP_CTRL && prep_ctrl_ok(q - PREP_CTRL)) cmax = *(const uint32_t *)(q - PREP_CTRL + 0x700);
+            int i = prep_shader(q, have - p, cmax);
             if (i < 0) continue;
             if (((sph0 >> 10) & 0xF) == 1) {  // vertex: starts a new run after fragment shaders
                 if (frun) { nv = 0; frun = false; }
@@ -3028,7 +3048,22 @@ static void prep_file(const char *path) {
             }
             p += 0x33;  // (past this header)
         }
-        if (!eof) { memmove(buf, buf + lim, have - lim); have -= lim; }
+        // compute shaders: no code header, found by their control section (the code right after it)
+        for (size_t p = start; p + PREP_CTRL + 8 <= have && p < lim; p++) {
+            const uint8_t *q = memchr(buf + p, 0x34, lim - p);  // (u32 0x98761234, little-endian)
+            if (!q) break;
+            p = (size_t)(q - buf);
+            if (p + PREP_CTRL + 8 > have || !prep_ctrl_ok(q)) continue;
+            const uint8_t *code = q + PREP_CTRL;
+            if (*(const uint32_t *)code == 0x12345678u) continue;  // (graphics: above)
+            uint32_t cmax = *(const uint32_t *)(q + 0x700), local[3];
+            for (int k = 0; k < 3; k++) { local[k] = *(const uint32_t *)(q + 0x748 + 4 * k); if (!local[k]) local[k] = 1; }
+            size_t avail = have - p - PREP_CTRL, max = cmax ? cmax : PREP_MAX;
+            if (max > avail) max = avail;
+            prep_cs(code, max, local);
+            p += PREP_CTRL - 1;
+        }
+        if (!eof) { memmove(buf, buf + lim - PREP_CTRL, have - lim + PREP_CTRL); have -= lim - PREP_CTRL; start = PREP_CTRL; }
     }
     free(buf);
     fclose(f);
@@ -3068,8 +3103,8 @@ void vk_prepare_shaders(const char *root) {
     }
     uint64_t t_scan = SDL_GetTicksNS();
     LOG("[prepare] %d files read in %.1f s: %d vertex and %d fragment shaders (%d repeats, %d other stages or not "
-        "translatable), %d fragment shaders with no vertex shader before them; %d programs to build%s\n",
-        prep_nfiles, (t_scan - t0) / 1e9, prep_nvs, prep_nfs, prep_ndup, prep_nother, prep_lone, prep_npairs,
+        "translatable), %d fragment shaders with no vertex shader before them; %d programs and %d compute shaders to build%s\n",
+        prep_nfiles, (t_scan - t0) / 1e9, prep_nvs, prep_nfs, prep_ndup, prep_nother, prep_lone, prep_npairs, prep_ncs,
         prep_full ? " (some left out: too many)" : "");
     uint64_t next = t_scan + 5000000000ull;
     while (atomic_load(&prep_left) > 0) {
@@ -3090,6 +3125,8 @@ void vk_prepare_shaders(const char *root) {
         (SDL_GetTicksNS() - t0) / 1e9, (SDL_GetTicksNS() - t_scan) / 1e9, atomic_load(&prep_job_ns) / 1e9,
         atomic_load(&prep_ok), atomic_load(&prep_buf), atomic_load(&prep_fail), (unsigned long long)atomic_load(&xlat_misses),
         (unsigned long long)atomic_load(&xlat_hits), libs, (unsigned long long)atomic_load(&bt_lib_reused));
+    LOG("[prepare] compute shaders: %d built (with their buffer-texture variants), %d very large ones skipped as in play, "
+        "%d not translated or not built\n", atomic_load(&prep_cs_ok), atomic_load(&prep_cs_big), atomic_load(&prep_cs_fail));
     vk_pipeline_cache_save();
 }
 
@@ -4635,6 +4672,70 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
     }
     else run_job(build_compute, cp);
     return cp;
+}
+
+// (--prepare-shaders) a compute shader found in the game files: translated as compute_program does (default key, and
+// the variant with its 1D texture slots as buffer textures) and built as build_compute does, which records it for the
+// prewarm too. The very large ones stay skipped, as in play.
+typedef struct { uint8_t *code; size_t max; uint32_t local[3]; } PrepCs;
+
+static int64_t prep_cs_build(PrepCs *j, uint32_t bufmask) {  // the 1D texture slots, -1 not built
+    maxwell_gmem_base = HEAP_BASE;  // (as compute_program: part of the hash)
+    maxwell_gmem_size = HEAP_MAX;
+    ShaderKey k = {0};
+    k.glsl = 1;
+    key_set_buf_mask(&k, bufmask);
+    CsProg *cp = calloc(1, sizeof *cp);
+    cp->si = translate_cached(j->code, j->max, STAGE_COMPUTE, &k, &cp->p.xh[0]);
+    cp->p.vi = cp->si;
+    cp->p.code[0] = (uint64_t)(uintptr_t)j->code;
+    memcpy(cp->local, j->local, sizeof cp->local);
+    int64_t m = -1;
+    if (!cp->si->msl) atomic_fetch_add(&prep_cs_fail, 1);
+    else if (cp->si->num_insts > 4000) atomic_fetch_add(&prep_cs_big, 1);
+    else {
+        build_compute(cp);
+        if (atomic_load(&cp->p.state) == 1) {
+            atomic_fetch_add(&prep_cs_ok, 1);
+            m = 0;
+            for (int i = 0; i < cp->si->ntex && i < 32; i++)
+                if (cp->si->tex[i].type == TEXTYPE_1D && !cp->si->tex[i].is_image) m |= 1u << i;
+            vkDestroyPipeline(g_vk.dev, cp->pipe, NULL);  // (kept in the pipeline cache and the driver's)
+            vkDestroyPipelineLayout(g_vk.dev, cp->p.layout, NULL);
+        } else atomic_fetch_add(&prep_cs_fail, 1);
+    }
+    maxwell_free(cp->si);
+    free(cp);
+    return m;
+}
+
+static void prep_cs_job(void *arg) {
+    PrepCs *j = arg;
+    uint64_t t0 = SDL_GetTicksNS();
+    in_prewarm = true;
+    int64_t m = prep_cs_build(j, 0);
+    if (m > 0) prep_cs_build(j, (uint32_t)m);
+    in_prewarm = false;
+    free(j->code);
+    free(j);
+    atomic_fetch_add(&prep_job_ns, SDL_GetTicksNS() - t0);
+    atomic_fetch_sub(&prep_left, 1);
+}
+
+static void prep_cs(const uint8_t *code, size_t max, const uint32_t local[3]) {
+    size_t n = max >= 8 ? maxwell_input_size(code, max, STAGE_COMPUTE) : 0;
+    if (!n) return;
+    uint64_t h = 0xcbf29ce484222325ull ^ STAGE_COMPUTE ^ ((uint64_t)local[0] << 8 | (uint64_t)local[1] << 24 | (uint64_t)local[2] << 40);
+    for (size_t i = 0; i < n; i++) { h ^= code[i]; h *= 0x100000001B3ull; }
+    if (!prep_seen_add(h)) return;
+    PrepCs *j = malloc(sizeof *j);
+    j->code = malloc(max);
+    memcpy(j->code, code, max);
+    j->max = max;
+    memcpy(j->local, local, sizeof j->local);
+    prep_ncs++;
+    atomic_fetch_add(&prep_left, 1);
+    run_job_at(prep_cs_job, j, true);
 }
 
 static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {

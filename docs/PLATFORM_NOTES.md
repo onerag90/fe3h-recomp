@@ -525,6 +525,16 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   va<i>[c]. Generated GLSL checked with glslang. To check: precompile time and slow-build times back down.
 - **Decided:** the precompile may rely on "a shader's control section sits right before its code" in the game files
   (FE3H-specific; marker-only search stays the fallback), for compute shaders and play's exact code length (0098).
+- **0097 run (RX 9070, cold):** precompile 130 s (143 s with 0096); in play the slow builds were back to 0.26-0.47 s,
+  libraries 6.0 s (0096: 7.5 s), waited 2.5 s (3.3), translations 98 new / 431 cached, compute 19.2 s. The biggest
+  remaining burst (entering a battle: ~5,000 draws skipped in 2 s) came from small fragment shaders not in the data
+  files the precompile reads (guess: the DLC's zlib-compressed data or the program itself).
+- **0098: control sections in the precompile.** A shader's control section (u32 0x98761234, 0x850 bytes) found right
+  before its code gives graphics shaders play's exact code length (the constant offset), and finds compute shaders
+  (no code header): translated as compute_program does (default key and the all-1D-buffer-texture variant), the
+  ones over 4,000 instructions skipped as in play, built with build_compute (which records them for the prewarm).
+  Independent review: fixed a control section lost at a 64 MB chunk boundary and short shaders (constant offset below
+  0x200) being dropped. Not run yet.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.
