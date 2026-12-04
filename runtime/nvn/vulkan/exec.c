@@ -2883,10 +2883,6 @@ static void warm_start(void) {
 // (mode 1, upper left) and depth mode (never set: 0, [-1,1]). A key the game uses that differs from these is a
 // shader still built in play; the cold run's "translated N (M cached)" shows how many.
 // Not covered: compute shaders (no header marker; the large ones stay skipped as in play) and compressed files.
-// Two modes: with pipeline libraries (LARECOMP_VK_GPL=1) each shader's library; without them (LARECOMP_PREPARE=1,
-// 0113, test) each program as one full pipeline with a guessed state (prep_guess_key), since a full pipeline bakes in
-// state the files don't hold. Play looks its pipelines up by their real state, so only the driver's own reuse of a
-// compile across states can make the guess pay: LARECOMP_PREP_PROBE=1 measures that (prep_plain_pipes).
 #define PREP_MAX 0x10000  // (code read per shader: play's own limit when the control section gives none)
 #define PREP_VRUN 4       // (vertex shaders a fragment shader is paired with, at most)
 typedef struct { uint8_t *code; size_t max; uint64_t h; } PrepShader;
@@ -2959,94 +2955,6 @@ static int prep_shader(const uint8_t *code, size_t avail, size_t cmax) {  // ind
     return prep_nsh++;
 }
 
-// ---- plain mode (pipeline libraries off, LARECOMP_PREPARE=1; 0113, test)
-// A guessed state for a program's full pipeline (variant 0), as play would key it (get_pipe / draw_): every vertex
-// input the shader reads as 4 x 32 bits (float, or uint with raw inputs) interleaved in stream 0; every render target
-// the fragment shader writes as RGBA8 with its written channels, no blending; the depth-stencil format play uses for
-// the game's depth24-stencil8 (D32S8 on AMD, D24S8 on NVIDIA); single-sampled triangles, filled.
-// Variants 1 and 2 (the probe only): the same with other vertex formats and layout (2 x 16 bits, packed: different
-// formats, offsets and stride), or with RGBA16F render targets.
-static bool prep_plain(void) {
-    static int on = -1;
-    if (on < 0) on = getenv("LARECOMP_PREPARE") && atoi(getenv("LARECOMP_PREPARE")) > 0;
-    return on && !g_vk.gpl;
-}
-static bool prep_probe_on(void) {
-    static int on = -1;
-    if (on < 0) on = getenv("LARECOMP_PREP_PROBE") && atoi(getenv("LARECOMP_PREP_PROBE")) > 0;
-    return on;
-}
-static void prep_guess_key(Prog *p, int variant, PipeKey *k) {
-    memset(k, 0, sizeof *k);
-    k->prog = p;
-    k->samples = 1;
-    k->topo_class = 2;
-    k->poly_fill = 1;
-    uint32_t n = 0;
-    for (int i = 0; i < 32; i++) {
-        if (!(p->vi->attr_mask & (1u << i))) continue;
-        if (variant == 1)
-            k->attr_fmt[i] = vertex_format_supported(maxwell_vs_raw_attribs ? VK_FORMAT_R16G16_UINT : VK_FORMAT_R16G16_SFLOAT);
-        else
-            k->attr_fmt[i] = maxwell_vs_raw_attribs ? VK_FORMAT_R32G32B32A32_UINT : VK_FORMAT_R32G32B32A32_SFLOAT;
-        k->attr_off[i] = (variant == 1 ? 4 : 16) * n;
-        k->attr_bind[i] = 0;
-        k->attr_mask |= 1u << i;
-        n++;
-    }
-    if (n) {
-        k->used_streams = 1;
-        k->stride[0] = (variant == 1 ? 4 : 16) * n;
-    }
-    uint32_t out = p->fi->out_mask;
-    for (uint32_t i = 0; i < 8; i++)
-        if ((out >> (i * 4)) & 0xF) k->ncolor = i + 1;
-    for (uint32_t i = 0; i < k->ncolor; i++) {
-        k->color[i] = variant == 2 ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM;
-        k->write_mask[i] = (out >> (i * 4)) & 0xF;
-    }
-    k->depth = k->stencil = vk_format(0x35);
-}
-
-static _Atomic int prep_pl_ok, prep_pl_fail, prep_pl_slow;  // (variant 0 of every program; slow: 10 ms or more)
-static _Atomic uint64_t prep_pl_ns;
-static _Atomic int prep_pr_seq, prep_pr_n[3], prep_pr_slow[3];  // (the probe: the sampled programs, each variant)
-static _Atomic uint64_t prep_pr_ns[3];
-
-// The program's guessed full pipeline (and, LARECOMP_PREP_PROBE=1, for every 8th program the two other variants
-// right after it: if the driver reuses its compile across states those come back in milliseconds). Each pipeline is
-// destroyed at once: what stays is in the pipeline cache and the driver's own. Not recorded for the prewarm (a guess).
-static void prep_plain_pipes(Prog *p) {
-    int nv = prep_probe_on() && atomic_fetch_add(&prep_pr_seq, 1) % 8 == 0 ? 3 : 1;
-    int64_t ns0 = -1;
-    for (int v = 0; v < nv; v++) {
-        PipeKey k;
-        prep_guess_key(p, v, &k);
-        VkPipeline pipe = VK_NULL_HANDLE;
-        uint64_t t0 = SDL_GetTicksNS();
-        VkResult r = pipe_create(&k, &pipe);
-        uint64_t ns = SDL_GetTicksNS() - t0;
-        if (r != VK_SUCCESS) {
-            static _Atomic int nlog;
-            if (atomic_fetch_add(&nlog, 1) < 8) LOG("[prepare] guessed pipeline (variant %d) not built: %d\n", v, r);
-            if (v == 0) { atomic_fetch_add(&prep_pl_fail, 1); return; }
-            continue;
-        }
-        vkDestroyPipeline(g_vk.dev, pipe, NULL);
-        if (v == 0) {
-            ns0 = (int64_t)ns;
-            atomic_fetch_add(&prep_pl_ok, 1);
-            atomic_fetch_add(&prep_pl_ns, ns);
-            if (ns >= 10000000) atomic_fetch_add(&prep_pl_slow, 1);
-        }
-        if (nv == 3 && ns0 >= 0) {
-            atomic_fetch_add(&prep_pr_n[v], 1);
-            atomic_fetch_add(&prep_pr_ns[v], ns);
-            if (ns >= 10000000) atomic_fetch_add(&prep_pr_slow[v], 1);
-        }
-    }
-}
-
 // One program: translate, compile (both libraries), then free all but the libraries. Returns the fragment shader's
 // 1D texture slots (buffer texture candidates, below); -1 when the program didn't build.
 static int64_t prep_build(Prog *p) {
@@ -3062,18 +2970,12 @@ static int64_t prep_build(Prog *p) {
         compile_program(p);
     }
     int64_t m = -1;
-    if (atomic_load(&p->state) == 1 && prep_plain()) prep_plain_pipes(p);  // (full pipelines: plain mode, 0113)
     if (atomic_load(&p->state) == 1) {
         m = 0;
         for (int i = 0; i < p->fi->ntex && i < 32; i++)
             if (p->fi->tex[i].type == TEXTYPE_1D && !p->fi->tex[i].is_image) m |= 1u << i;
     }
-    // (only the libraries are kept, in gpl_sh_tab; the layouts too, being small. Plain mode keeps nothing.)
-    if (!g_vk.gpl) {
-        if (p->layout) vkDestroyPipelineLayout(g_vk.dev, p->layout, NULL);
-        for (int i = 0; i < 2; i++)
-            if (p->set_layout[i]) vkDestroyDescriptorSetLayout(g_vk.dev, p->set_layout[i], NULL);
-    }
+    // (only the libraries are kept, in gpl_sh_tab; the layouts too, being small)
     if (p->vs) vkDestroyShaderModule(g_vk.dev, p->vs, NULL);
     if (p->fs) vkDestroyShaderModule(g_vk.dev, p->fs, NULL);
     maxwell_free(p->vi);
@@ -3232,9 +3134,6 @@ static void prep_reset(void) {  // (between runs: nothing of the last one queued
     atomic_store(&prep_ok, 0); atomic_store(&prep_fail, 0); atomic_store(&prep_buf, 0);
     atomic_store(&prep_cs_ok, 0); atomic_store(&prep_cs_big, 0); atomic_store(&prep_cs_fail, 0);
     atomic_store(&prep_job_ns, 0);
-    atomic_store(&prep_pl_ok, 0); atomic_store(&prep_pl_fail, 0); atomic_store(&prep_pl_slow, 0); atomic_store(&prep_pl_ns, 0);
-    atomic_store(&prep_pr_seq, 0);
-    for (int v = 0; v < 3; v++) { atomic_store(&prep_pr_n[v], 0); atomic_store(&prep_pr_slow[v], 0); atomic_store(&prep_pr_ns[v], 0); }
     atomic_store(&prep_files_total, 0);
     atomic_store(&prep_files_read, 0);
     atomic_store(&prep_queued, 0);
@@ -3244,14 +3143,13 @@ static void prep_reset(void) {  // (between runs: nothing of the last one queued
 // The marker of a finished run (cache/prepared): which translator and settings it was for, so the start screen can
 // say whether the shaders are prepared
 static void prep_marker_id(char *b, size_t n) {
-    snprintf(b, n, "%s raw %d gpl %d", TRANSLATOR_ID, maxwell_vs_raw_attribs ? 1 : 0, g_vk.gpl ? 1 : 0);
+    snprintf(b, n, "%s raw %d", TRANSLATOR_ID, maxwell_vs_raw_attribs ? 1 : 0);
 }
 
 static void *prep_main(void *arg) {
     (void)arg;
     uint64_t t0 = SDL_GetTicksNS();
     prep_seen = calloc(prep_seen_cap, sizeof *prep_seen);
-    if (prep_plain()) (void)vk_format(0x35);  // (its first call picks the depth format and logs it: once, before the workers)
     const char *sub[2] = {"romfs", "dlc"};
     char dir[1024 + 8];
     for (int pass = 0; pass < 2; pass++)  // (pass 0: count the files, for the progress; pass 1: read them)
@@ -3293,19 +3191,6 @@ static void *prep_main(void *arg) {
         (unsigned long long)atomic_load(&xlat_hits), libs, (unsigned long long)atomic_load(&bt_lib_reused));
     LOG("[prepare] compute shaders: %d built (with their buffer-texture variants), %d very large ones skipped as in play, "
         "%d not translated or not built\n", atomic_load(&prep_cs_ok), atomic_load(&prep_cs_big), atomic_load(&prep_cs_fail));
-    if (prep_plain()) {
-        int ok = atomic_load(&prep_pl_ok);
-        LOG("[prepare] plain mode: %d full pipelines with a guessed state built (%d failed), %.1f s of worker time, "
-            "%d took 10 ms or more, %.0f ms each on average\n", ok, atomic_load(&prep_pl_fail), atomic_load(&prep_pl_ns) / 1e9,
-            atomic_load(&prep_pl_slow), ok ? atomic_load(&prep_pl_ns) / 1e6 / ok : 0.0);
-        static const char *const what[3] = {"guessed state", "other vertex formats", "RGBA16F targets"};
-        if (prep_probe_on())
-            for (int v = 0; v < 3; v++) {
-                int n = atomic_load(&prep_pr_n[v]);
-                LOG("[prepare] probe, %s: %d pipelines, %.1f s, %.0f ms each on average, %d took 10 ms or more\n", what[v], n,
-                    atomic_load(&prep_pr_ns[v]) / 1e9, n ? atomic_load(&prep_pr_ns[v]) / 1e6 / n : 0.0, atomic_load(&prep_pr_slow[v]));
-            }
-    }
     vk_pipeline_cache_save();
     {
         char id[128];
@@ -3321,20 +3206,19 @@ static void *prep_main(void *arg) {
     return NULL;
 }
 
-// Whether preparing can run here: pipeline libraries on (LARECOMP_VK_GPL=1 on a GPU that has them), or plain mode
-// asked for (LARECOMP_PREPARE=1, full pipelines with a guessed state; 0113, test)
-bool vk_prepare_available(void) { return g_vk.gpl || prep_plain(); }
+// Whether preparing can run here: pipeline libraries on (LARECOMP_VK_GPL=1 on a GPU that has them)
+bool vk_prepare_available(void) { return g_vk.gpl; }
 
 // Start preparing (no-op while a run is going); false: not available
 bool vk_prepare_start(const char *root) {
-    if (!vk_prepare_available()) return false;
+    if (!g_vk.gpl) return false;
     int ph = atomic_load(&prep_phase);
     if (ph == 1 || ph == 2) return true;
     prep_reset();  // (the last run's thread has finished: phase 0, 3 or 4)
     snprintf(prep_root, sizeof prep_root, "%s", root);
     atomic_store(&prep_cancel, false);
     atomic_store(&prep_phase, 1);
-    LOG("[prepare] started (%s)\n", g_vk.gpl ? "pipeline libraries" : "plain mode: full pipelines, guessed state");
+    LOG("[prepare] started\n");
     if (pthread_create(&prep_thread, NULL, prep_main, NULL)) {
         LOG("[prepare] couldn't start a thread: nothing prepared\n");
         atomic_store(&prep_phase, 0);
@@ -3390,9 +3274,8 @@ bool vk_prepare_was_done(void) {
 
 // (main.c, --prepare-shaders: the window is up, hidden; returns when every shader is built)
 void vk_prepare_shaders(const char *root) {
-    if (!vk_prepare_available()) {
-        LOG("[prepare] needs LARECOMP_PREPARE=1 (full pipelines) or pipeline libraries (LARECOMP_VK_GPL=1 on a GPU that "
-            "has them): nothing prepared\n");
+    if (!g_vk.gpl) {
+        LOG("[prepare] needs pipeline libraries (LARECOMP_VK_GPL=1 on a GPU that has them): nothing prepared\n");
         return;
     }
     if (!vk_prepare_start(root)) return;

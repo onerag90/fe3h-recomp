@@ -672,6 +672,24 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     the next step is different (fewer baked states: dynamic vertex input / colour state, a bigger change to play).
   - **Test 3 (play):** after the prepare, the 0089 route (monastery + a battle) with AMD's cache kept; compare the
     `[shader] totals` pipelines (count, time, 10 ms+) with 0089's cold run (353 pipelines 34.9 s, 216 over 10 ms).
+- **0113 run (RX 9070, our cache moved away, AMD's reset):** prepare 234 s (2,352 guessed pipelines, 616 ms each,
+  1,449 s of worker time); `cache/vk_pipelines.bin` 143 MB. **Black screen: none** (plain mode isn't affected).
+  **Probe: no reuse across states** - guessed state 604 ms each; other vertex formats 501 ms (266 of 294 over 10 ms);
+  RGBA16F targets 614 ms (all 294 over 10 ms). AMD's driver compiles again for any state change, so a guessed state
+  only helps when it matches play's exactly, which it almost never does. **Play (monastery only):** by 62 s, 157
+  pipelines 30.1 s (145 over 10 ms), waited 5.1 s: no better than a cold run, and clearly worse than pipeline
+  libraries with the precompile (0097: libraries in play 6.0 s, waited 2.5 s for the whole route). The user felt it as
+  a step back from the morning.
+- **Decided:** plain-mode preparation dropped (0114 removes 0113's code; its results stay here). The good results of
+  the morning came from pipeline libraries: one compile per shader whatever the state, then a link in under 1 ms.
+  Back to pipeline libraries, and fix the black start screen instead.
+- **Leads for the black start screen (from the logs, not tested):** (a) the start screen draws none of the game's
+  shaders, only its own few pipelines (menu, background, present), so the game's libraries aren't what is black: the
+  difference is how the device is set up with pipeline libraries on, and what the pipeline cache holds for those few;
+  (b) 0107's run this morning had pipeline libraries on with our cache moved away (AMD's kept) and its start screen
+  showed: an empty cache of ours isn't black by itself, so something changed between then and 14:42 (AMD's cache
+  reset? the 43.7 MB `cache-hang` holds start-screen pipelines built before then); (c) the GPU fault address
+  `0xbeefdeadc000` looks like a filler value for an unbound or invalid resource (a guess: check AMD's meaning).
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
