@@ -565,6 +565,13 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   (a hash of its control section, its constant offset and its code's first 32 bytes: game code, local cache only,
   deleted after); the precompile looks for both in the files and logs only where they sit. The 0099 play logging
   (meaningless offsets) is removed.
+- **0103 run (RX 9070):** 15 compute shaders noted in a monastery + battle run. 3 found in the files, each with its
+  code 0x848 bytes after its control section (one also matched an earlier copy elsewhere): 8 bytes before where
+  0098 looked, which explains the "unknown instruction ... at 0x8 / 0x18" failures. The other 12, all the battle's
+  (the large ones too), are in neither form in the readable files: probably compressed, or in the program. A file
+  scan can't reach them; play records them for the prewarm (cache/warm_cs.bin) as before.
+- **0104:** the 0100-0103 search and probe removed; compute code read 0x848 bytes after its control section;
+  compute shaders over 4,000 instructions skipped before translation. Not run yet.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.

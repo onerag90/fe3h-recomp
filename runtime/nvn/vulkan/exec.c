@@ -2895,111 +2895,15 @@ static bool prep_seen_add(uint64_t h) {  // false: already there
 }
 
 // A shader's control section (objects.c set_shaders reads it): u32 0x98761234 first, the constant offset and size
-// at 0x700 / 0x6FC, the compute workgroup size at 0x748; in the game's files the code follows right after it
+// at 0x700 / 0x6FC, the compute workgroup size at 0x748; in the game's files a graphics shader's code header follows it
 #define PREP_CTRL 0x850
+#define PREP_CTRL_CS 0x848  // (compute: no code header, the code 8 bytes earlier; seen for shaders found from play, 0103)
 static bool prep_ctrl_ok(const uint8_t *ctrl) {
     if (*(const uint32_t *)ctrl != 0x98761234u) return false;
     uint32_t size = *(const uint32_t *)(ctrl + 0x6FC), off = *(const uint32_t *)(ctrl + 0x700);
     return off % 4 == 0 && off <= PREP_MAX && size < (1u << 20);
 }
 static void prep_cs(const uint8_t *code, size_t max, const uint32_t local[3]);  // (compute: below, beside build_compute)
-
-// (test, LARECOMP_CS_PROBE) the shaders play noted, looked for while reading: control sections by hash, code by
-// its first 32 bytes; found at (file number, offset), the first time only
-typedef struct { uint64_t ctrl_h; uint32_t cmax, pad; uint8_t code[32]; } PrepProbe;  // (as CsProbe, below)
-static PrepProbe *prep_probe;
-static int prep_nprobe;
-static struct { int cfile, xfile; int64_t coff, xoff; uint32_t ccmax; } prep_probe_at[64];
-static uint8_t prep_probe_bits[8192];  // (a filter on a code start's first 8 bytes)
-static unsigned prep_probe_key(uint64_t v) { return (unsigned)((v * 0x9E3779B97F4A7C15ull) >> 48); }
-static void prep_probe_load(void) {
-    FILE *f = fopen("cache/cs-probe.bin", "rb");
-    if (!f) return;
-    prep_probe = calloc(64, sizeof *prep_probe);
-    prep_nprobe = (int)fread(prep_probe, sizeof *prep_probe, 64, f);
-    fclose(f);
-    for (int i = 0; i < prep_nprobe; i++) {
-        uint64_t v; memcpy(&v, prep_probe[i].code, 8);
-        unsigned k = prep_probe_key(v);
-        prep_probe_bits[k >> 3] |= 1u << (k & 7);
-        prep_probe_at[i].cfile = prep_probe_at[i].xfile = -1;
-    }
-    LOG("[probe] looking for %d compute shaders noted in play\n", prep_nprobe);
-}
-static void prep_probe_ctrl(const uint8_t *ctrl, uint64_t off) {
-    if (!prep_nprobe) return;
-    uint64_t h = 0xcbf29ce484222325ull;
-    for (int i = 0; i < 0x700; i++) { h ^= ctrl[i]; h *= 0x100000001B3ull; }
-    for (int i = 0; i < prep_nprobe; i++)
-        if (prep_probe[i].ctrl_h == h && prep_probe_at[i].cfile < 0) {
-            prep_probe_at[i].cfile = prep_nfiles; prep_probe_at[i].coff = (int64_t)off;
-            prep_probe_at[i].ccmax = *(const uint32_t *)(ctrl + 0x700);
-        }
-}
-static void prep_probe_code(const uint8_t *buf, size_t from, size_t to, uint64_t base) {  // (to + 32 <= bytes in buf)
-    if (!prep_nprobe) return;
-    for (size_t p = from; p < to; p++) {
-        uint64_t v; memcpy(&v, buf + p, 8);
-        unsigned k = prep_probe_key(v);
-        if (!(prep_probe_bits[k >> 3] & (1u << (k & 7)))) continue;
-        for (int i = 0; i < prep_nprobe; i++)
-            if (prep_probe_at[i].xfile < 0 && !memcmp(buf + p, prep_probe[i].code, 32)) {
-                prep_probe_at[i].xfile = prep_nfiles; prep_probe_at[i].xoff = (int64_t)(base + p);
-            }
-    }
-}
-static void prep_probe_report(void) {
-    int both = 0, ctrl_only = 0, code_only = 0, none = 0;
-    for (int i = 0; i < prep_nprobe; i++) {
-        bool c = prep_probe_at[i].cfile >= 0, x = prep_probe_at[i].xfile >= 0;
-        both += c && x; ctrl_only += c && !x; code_only += !c && x; none += !c && !x;
-        if (c && x && prep_probe_at[i].cfile == prep_probe_at[i].xfile)
-            LOG("[probe] shader %d (constant offset %#x): code %+lld bytes from its control section (control at file offset mod 0x100 %#llx, code %#llx)\n",
-                i + 1, prep_probe[i].cmax, (long long)(prep_probe_at[i].xoff - prep_probe_at[i].coff),
-                (unsigned long long)(prep_probe_at[i].coff & 0xff), (unsigned long long)(prep_probe_at[i].xoff & 0xff));
-        else
-            LOG("[probe] shader %d (constant offset %#x): control section %s, code %s%s\n", i + 1, prep_probe[i].cmax,
-                c ? "found" : "not found", x ? "found" : "not found",
-                c && x ? " (in different files)" : "");
-    }
-    if (prep_nprobe)
-        LOG("[probe] %d shaders: both found %d, control section only %d, code only %d, neither %d\n", prep_nprobe, both, ctrl_only, code_only, none);
-}
-
-// Compute code doesn't sit right after its control section in the game's files: zeros come first (padding, so the
-// code starts at a round position). Searched for: the first spot after the control section (up to PREP_CS_SEARCH
-// bytes further) whose code, read up to its end, ends within the 0x100 bytes before the constant offset (where play
-// reads the code's end, objects.c set_shaders). 0: none found. (Test, LARECOMP prepare only: the counts per
-// distance are logged, to replace the search by the real rule once it's known.)
-#define PREP_CS_SEARCH 0x1000
-static int prep_cs_at[PREP_CS_SEARCH / 0x100 + 1], prep_cs_nofind, prep_cs_at_n;
-static uint32_t prep_cs_at_list[12];
-// Code read from the right start: every bundle's first word is a scheduling word (bit 63 clear, and its top 5 bits
-// mostly clear: only the last instruction's reuse flags sit there), and the other three are instructions, most of
-// which have some of those bits set. Read 8 bytes off, the scheduling words land among the instructions (seen in
-// 0100's run: "unknown instruction 001ffc00ffe007ff"). A guess at telling them apart, by counts.
-static bool prep_cs_bundles_ok(const uint64_t *w, size_t words) {
-    int sch = 0, sch_low = 0, ins = 0, ins_high = 0;
-    for (size_t i = 0; i < words && i < 256; i++) {
-        bool top = (w[i] >> 59) != 0;
-        if (i % 4 == 0) { if (w[i] >> 63) return false; sch++; sch_low += !top; }
-        else { ins++; ins_high += top; }
-    }
-    return ins && sch_low * 4 >= sch * 3 && ins_high * 2 >= ins;
-}
-// (test) where the found code sits in its file, offset mod 0x100 in 8-byte steps: bundles read right / not
-static int prep_cs_align[2][32];
-static size_t prep_cs_find(const uint8_t *ctrl, size_t have, uint32_t cmax, bool *bundles) {
-    if (cmax < 0x20 || cmax > PREP_MAX) return 0;
-    for (size_t at = PREP_CTRL; at <= PREP_CTRL + PREP_CS_SEARCH && at + cmax <= have; at += 8) {
-        const uint64_t *w = (const uint64_t *)(ctrl + at);
-        if (!w[0] || !w[1]) continue;  // (padding; a bundle starts with its scheduling word, then an instruction)
-        if (*(const uint32_t *)w == 0x98761234u) return 0;  // (the next control section: none)
-        size_t n = maxwell_input_size(ctrl + at, cmax, STAGE_COMPUTE);
-        if (n && n <= cmax && n + 0x100 > cmax) { *bundles = prep_cs_bundles_ok(w, n / 8); return at; }
-    }
-    return 0;
-}
 
 // cmax: the control section's constant offset (the code's end as play reads it, objects.c set_shaders), 0 if none
 static int prep_shader(const uint8_t *code, size_t avail, size_t cmax) {  // index into prep_sh (de-duplicated), -1: not a shader
@@ -3108,18 +3012,8 @@ static void prep_file(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return;
     prep_nfiles++;
-    {   // (while reading: a sign of life every 5 s, so a stop during the reading shows where)
-        static uint64_t last;
-        uint64_t now = SDL_GetTicksNS();
-        if (!last) last = now;
-        if (now - last > 5000000000ull) {
-            last = now;
-            LOG("[prepare] reading: %d files, %d compute shaders queued, %d jobs waiting\n", prep_nfiles, prep_ncs, atomic_load(&prep_left));
-        }
-    }
-    enum { CHUNK = 64 << 20, KEEP = PREP_MAX + PREP_CTRL + PREP_CS_SEARCH + 0x40 };  // (a marker near a chunk's end: read on with the next)
+    enum { CHUNK = 64 << 20, KEEP = PREP_MAX + PREP_CTRL + 0x40 };  // (a marker near a chunk's end: read on with the next)
     uint8_t *buf = malloc(CHUNK + KEEP);
-    uint64_t base = 0;  // (buf's offset in the file)
     size_t have = 0;
     int vrun[PREP_VRUN], nv = 0;
     bool frun = false;
@@ -3155,30 +3049,22 @@ static void prep_file(const char *path) {
             }
             p += 0x33;  // (past this header)
         }
-        // compute shaders: no code header, found by their control section (the code right after it)
+        // compute shaders: no code header, found by their control section (the code 0x848 bytes on)
         for (size_t p = start; p + PREP_CTRL + 8 <= have && p < lim; p++) {
             const uint8_t *q = memchr(buf + p, 0x34, lim - p);  // (u32 0x98761234, little-endian)
             if (!q) break;
             p = (size_t)(q - buf);
             if (p + PREP_CTRL + 8 > have || !prep_ctrl_ok(q)) continue;
-            prep_probe_ctrl(q, base + p);
             if (*(const uint32_t *)(q + PREP_CTRL) == 0x12345678u) continue;  // (graphics: above)
+            const uint8_t *code = q + PREP_CTRL_CS;
             uint32_t cmax = *(const uint32_t *)(q + 0x700), local[3];
             for (int k = 0; k < 3; k++) { local[k] = *(const uint32_t *)(q + 0x748 + 4 * k); if (!local[k]) local[k] = 1; }
-            bool bundles = false;
-            size_t at = prep_cs_find(q, have - p, cmax, &bundles);
-            if (!at) { prep_cs_nofind++; p += PREP_CTRL - 1; continue; }
-            prep_cs_at[(at - PREP_CTRL) >> 8]++;
-            if (prep_cs_at_n < 12) prep_cs_at_list[prep_cs_at_n++] = (uint32_t)at;
-            prep_cs_align[bundles][(base + p + at) % 0x100 / 8]++;
-            if (!bundles) { p += PREP_CTRL - 1; continue; }  // (not translated: 0100's run ran out of memory on some)
-            size_t avail = have - p - at, max = cmax ? cmax : PREP_MAX;
+            size_t avail = have - p - PREP_CTRL_CS, max = cmax ? cmax : PREP_MAX;
             if (max > avail) max = avail;
-            prep_cs(q + at, max, local);
+            prep_cs(code, max, local);
             p += PREP_CTRL - 1;
         }
-        prep_probe_code(buf, start, lim < 32 ? 0 : (eof ? lim - 32 : lim), base);
-        if (!eof) { memmove(buf, buf + lim - PREP_CTRL, have - lim + PREP_CTRL); base += lim - PREP_CTRL; have -= lim - PREP_CTRL; start = PREP_CTRL; }
+        if (!eof) { memmove(buf, buf + lim - PREP_CTRL, have - lim + PREP_CTRL); have -= lim - PREP_CTRL; start = PREP_CTRL; }
     }
     free(buf);
     fclose(f);
@@ -3210,7 +3096,6 @@ void vk_prepare_shaders(const char *root) {
     }
     uint64_t t0 = SDL_GetTicksNS();
     prep_seen = calloc(prep_seen_cap, sizeof *prep_seen);
-    prep_probe_load();
     const char *sub[2] = {"romfs", "dlc"};
     for (int i = 0; i < 2; i++) {
         char dir[1024];
@@ -3243,21 +3128,6 @@ void vk_prepare_shaders(const char *root) {
         (unsigned long long)atomic_load(&xlat_hits), libs, (unsigned long long)atomic_load(&bt_lib_reused));
     LOG("[prepare] compute shaders: %d built (with their buffer-texture variants), %d very large ones skipped as in play, "
         "%d not translated or not built\n", atomic_load(&prep_cs_ok), atomic_load(&prep_cs_big), atomic_load(&prep_cs_fail));
-    {   // (test) where each compute shader's code was found: distance after its control section, in 0x100 bands
-        char b[512]; int o = 0;
-        for (int i = 0; i <= PREP_CS_SEARCH / 0x100; i++) o += snprintf(b + o, sizeof b - o, " %d", prep_cs_at[i]);
-        LOG("[prepare] compute code found 0x850 + 0x000, 0x100, ... 0x1000 bytes after its control section:%s; not found %d\n", b, prep_cs_nofind);
-        o = 0;
-        for (int i = 0; i < prep_cs_at_n; i++) o += snprintf(b + o, sizeof b - o, " %#x", prep_cs_at_list[i]);
-        prep_probe_report();
-        LOG("[prepare] the first distances:%s\n", b);
-        for (int k = 1; k >= 0; k--) {
-            o = 0;
-            for (int i = 0; i < 32; i++) o += snprintf(b + o, sizeof b - o, " %d", prep_cs_align[k][i]);
-            LOG("[prepare] compute code %s, by file offset mod 0x100 (0x00, 0x08, ... 0xf8):%s\n",
-                k ? "read as whole bundles" : "not read as whole bundles (not built)", b);
-        }
-    }
     vk_pipeline_cache_save();
 }
 
@@ -4730,31 +4600,6 @@ static CsProg *warm_cs_find(uint64_t xh, const uint32_t local[3]) {
     return w->cp;
 }
 
-// (test, LARECOMP_CS_PROBE=1) where the game's files keep compute shaders: play notes each new one in
-// cache/cs-probe.bin (a hash of its control section, its constant offset, its code's first 32 bytes: game code, so
-// the file stays in this PC's cache folder like the translations, never shared); --prepare-shaders then looks for
-// both in the files and logs only where they sit. Delete cache/cs-probe.bin afterwards.
-typedef struct { uint64_t ctrl_h; uint32_t cmax, pad; uint8_t code[32]; } CsProbe;
-static uint64_t cs_probe_ctrl_hash(const uint8_t *ctrl) {
-    uint64_t h = 0xcbf29ce484222325ull;
-    for (int i = 0; i < 0x700; i++) { h ^= ctrl[i]; h *= 0x100000001B3ull; }
-    return h;
-}
-static void cs_probe_record(const uint8_t *ctrl, const uint8_t *code, uint32_t cmax) {
-    static int on = -1, n;
-    static uint64_t seen[64];
-    if (on < 0) { const char *e = getenv("LARECOMP_CS_PROBE"); on = e && *e == '1'; }
-    if (!on || n >= 64 || *(const uint32_t *)ctrl != 0x98761234u) return;
-    CsProbe r = {cs_probe_ctrl_hash(ctrl), cmax, 0, {0}};
-    memcpy(r.code, code, 32);
-    for (int i = 0; i < n; i++) if (seen[i] == r.ctrl_h) return;
-    seen[n++] = r.ctrl_h;
-    mkdir("cache", 0755);
-    FILE *f = fopen("cache/cs-probe.bin", "ab");
-    if (f) { fwrite(&r, sizeof r, 1, f); fclose(f); }
-    LOG("[probe] compute shader %d noted (constant offset %#x)\n", n, cmax);
-}
-
 static struct CsEnt { uint64_t addr; uint32_t bufmask; CsProg *cp; } g_cs_tab[256];  // compute programs by code address
 
 // bufmask: texture slots bound to buffer textures (a variant reading them from the heap, see buffer_texture_mask)
@@ -4771,7 +4616,6 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
     ShaderKey k = {0};
     k.glsl = 1;
     key_set_buf_mask(&k, bufmask);
-    if (ss->control) cs_probe_record(ss->control, (const uint8_t *)(uintptr_t)ss->code_addr, ss->const_offset);
     cp->si = translate_cached((const uint8_t *)(uintptr_t)ss->code_addr, ss->const_offset ? ss->const_offset : 0x10000,
                               STAGE_COMPUTE, &k, &cp->p.xh[0]);
     cp->p.vi = cp->si;
