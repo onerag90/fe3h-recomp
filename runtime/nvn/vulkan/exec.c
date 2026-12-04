@@ -8,6 +8,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <time.h>
 
@@ -2743,6 +2744,216 @@ static void warm_start(void) {
     atomic_store(&warm_left, nwarm_progs);
     for (int i = 0; i < WARM_PROGS; i++)
         if (warm_progs[i].p) run_job_at(warm_build, &warm_progs[i], true);
+}
+
+// ================================================================== shader preparation (--prepare-shaders, 0093, test)
+// Builds the game's shaders before play, from the player's own game files: each one's translation (cache/xlat), SPIR-V
+// (cache/spirv) and pipeline library (LARECOMP_VK_GPL; the pipeline cache and the driver's own), so the game's first
+// use of a shader finds them all built. Shaders are found by the marker the game's own shaders carry (objects.c
+// set_shaders: the NVN code header, then the shader program header's type and stage). A fragment shader's
+// translation depends on the vertex shader it runs with (its outputs), so each fragment shader is prepared with the
+// vertex shaders just before it in the file: the run of vertex shaders since the previous fragment shaders.
+// Keys as the game sets them: float vertex inputs and colour outputs, no buffer textures, FE3H's window origin
+// (mode 1, upper left) and depth mode (never set: 0, [-1,1]). A key the game uses that differs from these is a
+// shader still built in play; the cold run's "translated N (M cached)" shows how many.
+// Not covered: compute shaders (no header marker; the large ones stay skipped as in play) and compressed files.
+#define PREP_MAX 0x10000  // (code read per shader: play's own limit when the control section gives none)
+#define PREP_VRUN 4       // (vertex shaders a fragment shader is paired with, at most)
+typedef struct { uint8_t *code; size_t max; uint64_t h; } PrepShader;
+static PrepShader *prep_sh;
+static int prep_nsh, prep_capsh;
+static uint64_t *prep_seen;  // (open addressing: shader and pair hashes already taken)
+static size_t prep_seen_cap = 1 << 18, prep_seen_n;
+static int prep_full;  // (pairs left out: the table three-quarters full)
+static int prep_nfiles, prep_nvs, prep_nfs, prep_nother, prep_ndup, prep_npairs, prep_lone;
+static _Atomic int prep_left, prep_ok, prep_fail;
+static _Atomic uint64_t prep_job_ns;
+typedef struct { Prog *p; } PrepJob;
+void vk_pipeline_cache_save(void);  // (device.c)
+
+static bool prep_seen_add(uint64_t h) {  // false: already there
+    if (!h) h = 1;
+    if (prep_seen_n >= prep_seen_cap / 4 * 3) { prep_full++; return false; }  // (never full: the probe always ends)
+    size_t m = prep_seen_cap - 1, i = (size_t)(h ^ (h >> 29)) & m;
+    for (; prep_seen[i]; i = (i + 1) & m)
+        if (prep_seen[i] == h) return false;
+    prep_seen[i] = h;
+    prep_seen_n++;
+    return true;
+}
+
+static int prep_shader(const uint8_t *code, size_t avail) {  // index into prep_sh (de-duplicated), -1: not a shader
+    size_t max = avail < PREP_MAX ? avail : PREP_MAX;
+    uint32_t sph0 = *(const uint32_t *)(code + 0x30);
+    int stage = ((sph0 >> 10) & 0xF) == 1 ? STAGE_VERTEX : ((sph0 >> 10) & 0xF) == 5 ? STAGE_FRAGMENT : -1;
+    size_t n = stage < 0 || max < 0x200 ? 0 : maxwell_input_size(code, max, stage);  // (the translator reads 0x200 at least)
+    if (!n) { prep_nother++; return -1; }
+    uint64_t h = 0xcbf29ce484222325ull ^ (uint64_t)stage;
+    for (size_t i = 0; i < n; i++) { h ^= code[i]; h *= 0x100000001B3ull; }
+    for (int i = prep_nsh - 1; i >= 0 && i >= prep_nsh - 64; i--)  // (the same shader again nearby: one entry)
+        if (prep_sh[i].h == h) { prep_ndup++; return i; }
+    if (!prep_seen_add(h)) {  // (met before elsewhere: find it)
+        for (int i = 0; i < prep_nsh; i++) if (prep_sh[i].h == h) { prep_ndup++; return i; }
+    }
+    if (prep_nsh == prep_capsh) {
+        prep_capsh = prep_capsh ? prep_capsh * 2 : 1024;
+        prep_sh = realloc(prep_sh, prep_capsh * sizeof *prep_sh);
+    }
+    PrepShader *s = &prep_sh[prep_nsh];
+    s->code = malloc(max);
+    memcpy(s->code, code, max);
+    s->max = max;
+    s->h = h;
+    if (stage == STAGE_VERTEX) prep_nvs++; else prep_nfs++;
+    return prep_nsh++;
+}
+
+static void prep_job(void *arg) {
+    PrepJob *j = arg;
+    Prog *p = j->p;
+    uint64_t t0 = SDL_GetTicksNS();
+    in_prewarm = true;  // (libraries built here, one after the other; timing counted apart from play's)
+    maxwell_gmem_base = HEAP_BASE;  // (as translate_program: part of the translation's hash)
+    maxwell_gmem_size = HEAP_MAX;
+    p->vi = translate_cached((const uint8_t *)(uintptr_t)p->code[0], p->cmax[0], STAGE_VERTEX, &p->vkey, &p->xh[0]);
+    if (p->vi->msl) {
+        p->fkey.vs_out_mask = p->vi->out_mask;
+        p->fi = translate_cached((const uint8_t *)(uintptr_t)p->code[1], p->cmax[1], STAGE_FRAGMENT, &p->fkey, &p->xh[1]);
+    }
+    if (p->vi->msl && p->fi->msl) {
+        p->vs_uses_vid = strstr(p->vi->msl, "gl_VertexIndex") != NULL;
+        compile_program(p);
+    }
+    atomic_fetch_add(atomic_load(&p->state) == 1 ? &prep_ok : &prep_fail, 1);
+    in_prewarm = false;
+    // (only the libraries are kept, in gpl_sh_tab; the layouts too, being small)
+    if (p->vs) vkDestroyShaderModule(g_vk.dev, p->vs, NULL);
+    if (p->fs) vkDestroyShaderModule(g_vk.dev, p->fs, NULL);
+    maxwell_free(p->vi);
+    maxwell_free(p->fi);
+    free(p);
+    atomic_fetch_add(&prep_job_ns, SDL_GetTicksNS() - t0);
+    atomic_fetch_sub(&prep_left, 1);
+    free(j);
+}
+
+static void prep_pair(int vs, int fs) {
+    uint64_t h = (prep_sh[vs].h * 0x9E3779B97F4A7C15ull) ^ prep_sh[fs].h;
+    if (!prep_seen_add(h)) return;
+    Prog *p = calloc(1, sizeof *p);
+    p->code[0] = (uint64_t)(uintptr_t)prep_sh[vs].code;
+    p->code[1] = (uint64_t)(uintptr_t)prep_sh[fs].code;
+    p->cmax[0] = prep_sh[vs].max;
+    p->cmax[1] = prep_sh[fs].max;
+    p->vkey.glsl = p->fkey.glsl = 1;
+    p->vkey.flip_y = p->fkey.flip_y = false;  // (window origin mode 1)
+    p->vkey.depth_minus_one = true;           // (depth mode 0)
+    PrepJob *j = malloc(sizeof *j);
+    j->p = p;
+    prep_npairs++;
+    atomic_fetch_add(&prep_left, 1);
+    run_job_at(prep_job, j, true);
+}
+
+static void prep_file(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    prep_nfiles++;
+    enum { CHUNK = 64 << 20, KEEP = PREP_MAX + 0x40 };  // (a marker near a chunk's end: read on with the next)
+    uint8_t *buf = malloc(CHUNK + KEEP);
+    size_t have = 0;
+    int vrun[PREP_VRUN], nv = 0;
+    bool frun = false;
+    for (bool eof = false; !eof;) {
+        size_t got = fread(buf + have, 1, CHUNK + KEEP - have, f);
+        eof = got < CHUNK + KEEP - have;
+        have += got;
+        size_t lim = eof ? have : have - KEEP;  // (markers starting before lim are looked at now)
+        for (size_t p = 0; p + 0x34 <= have && p < lim; p++) {
+            const uint8_t *q = memchr(buf + p, 0x78, lim - p);  // (u32 0x12345678, little-endian)
+            if (!q) break;
+            p = (size_t)(q - buf);
+            if (p + 0x34 > have || *(const uint32_t *)q != 0x12345678u) continue;
+            uint32_t sph0 = *(const uint32_t *)(q + 0x30);
+            if (!((sph0 & 0x1F) == 1 || (sph0 & 0x1F) == 2) || ((sph0 >> 5) & 0x1F) != 3) continue;
+            int i = prep_shader(q, have - p);
+            if (i < 0) continue;
+            if (((sph0 >> 10) & 0xF) == 1) {  // vertex: starts a new run after fragment shaders
+                if (frun) { nv = 0; frun = false; }
+                bool in = false;
+                for (int k = 0; k < nv; k++) in |= vrun[k] == i;
+                if (in) continue;
+                if (nv == PREP_VRUN) { memmove(vrun, vrun + 1, sizeof vrun[0] * (PREP_VRUN - 1)); nv--; }
+                vrun[nv++] = i;
+            } else {
+                frun = true;
+                if (!nv) prep_lone++;
+                for (int k = 0; k < nv; k++) prep_pair(vrun[k], i);
+            }
+            p += 0x33;  // (past this header)
+        }
+        if (!eof) { memmove(buf, buf + lim, have - lim); have -= lim; }
+    }
+    free(buf);
+    fclose(f);
+}
+
+static void prep_walk(const char *dir, int depth) {
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        size_t n = strlen(e->d_name);
+        if (n > 11 && !strcmp(e->d_name + n - 11, ".ktsl2stbin")) continue;  // (sound banks)
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        struct stat sb;
+        if (stat(path, &sb)) continue;
+        if (S_ISDIR(sb.st_mode)) { if (depth < 12) prep_walk(path, depth + 1); }
+        else prep_file(path);
+    }
+    closedir(d);
+}
+
+// (main.c, --prepare-shaders: the window is up, hidden; returns when every shader is built)
+void vk_prepare_shaders(const char *root) {
+    if (!g_vk.gpl) {
+        LOG("[prepare] needs pipeline libraries (LARECOMP_VK_GPL=1 on a GPU that has them): nothing prepared\n");
+        return;
+    }
+    uint64_t t0 = SDL_GetTicksNS();
+    prep_seen = calloc(prep_seen_cap, sizeof *prep_seen);
+    const char *sub[2] = {"romfs", "dlc"};
+    for (int i = 0; i < 2; i++) {
+        char dir[1024];
+        snprintf(dir, sizeof dir, "%s/%s", root, sub[i]);
+        prep_walk(dir, 0);
+    }
+    uint64_t t_scan = SDL_GetTicksNS();
+    LOG("[prepare] %d files read in %.1f s: %d vertex and %d fragment shaders (%d repeats, %d other stages or not "
+        "translatable), %d fragment shaders with no vertex shader before them; %d programs to build%s\n",
+        prep_nfiles, (t_scan - t0) / 1e9, prep_nvs, prep_nfs, prep_ndup, prep_nother, prep_lone, prep_npairs,
+        prep_full ? " (some left out: too many)" : "");
+    uint64_t next = t_scan + 5000000000ull;
+    while (atomic_load(&prep_left) > 0) {
+        SDL_PumpEvents();
+        SDL_Delay(50);
+        if (SDL_GetTicksNS() >= next) {
+            next += 5000000000ull;
+            LOG("[prepare] %d of %d programs built (%.0f s)\n", prep_npairs - atomic_load(&prep_left), prep_npairs,
+                (SDL_GetTicksNS() - t_scan) / 1e9);
+        }
+    }
+    int libs = 0;
+    for (int i = 0; i < GPL_SH_TAB; i++)
+        if (gpl_sh_tab[i] && gpl_sh_tab[i]->lib) libs++;
+    LOG("[prepare] done in %.1f s (%.1f s building, %.1f s of worker time): %d programs built, %d failed; translations "
+        "%llu new, %llu cached; %d shader libraries (%llu programs shared one)\n",
+        (SDL_GetTicksNS() - t0) / 1e9, (SDL_GetTicksNS() - t_scan) / 1e9, atomic_load(&prep_job_ns) / 1e9,
+        atomic_load(&prep_ok), atomic_load(&prep_fail), (unsigned long long)atomic_load(&xlat_misses),
+        (unsigned long long)atomic_load(&xlat_hits), libs, (unsigned long long)atomic_load(&bt_lib_reused));
+    vk_pipeline_cache_save();
 }
 
 // ================================================================== feedback snapshots (renderer.m resolve_feedback)

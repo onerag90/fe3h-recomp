@@ -471,11 +471,27 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   vertex and fragment libraries built in parallel in play (the fragment job at the head of the queue; one after the
   other in the prewarm). A failed library is retried once. Independent review: no correctness problems; fixed the
   queue position and the retry. "(N reused)" in the totals counts every program served by another's library, prewarm
-  included. Implemented and compile-checked, not run yet.
-- **Next:** measure 0092 (cold / warm with `LARECOMP_VK_GPL=1`, "reused" in the totals line); then 0093, the
-  precompile as a command-line switch (`--prepare-shaders`: find the shaders, translate the default variant, build the
-  libraries, log counts and time); then the start-screen option (the plan: launch straight in, or prepare all shaders
-  first; 10-15 min judged acceptable for players, the guess is 1-3).
+  included. Cold run (RX 9070, AMD + our caches cleared, same route): 314 libraries 38.3 s (328 reused), waited 5.5 s,
+  program skips 8,788 (0091: 614 libraries 33.3 s, 5.8 s, 8,455). The duplicates were already cheap through AMD's own
+  cache, so play is not smoother: the cost is one compile per distinct shader (~0.1-1 s, ~300 on the route), which
+  only preparing them before play removes. Warm run: waited 0.2 s, 79 skipped, 60 fps.
+- **0093: `--prepare-shaders` (test, needs `LARECOMP_VK_GPL=1`).** Opens the Vulkan device with a hidden window, reads
+  `extracted/romfs` and `extracted/dlc` (sound banks skipped), finds shaders by the code marker alone (as set_shaders:
+  NVN header, then the shader program header's type and stage), de-duplicates them and pairs each fragment shader with
+  the vertex shaders just before it in the file (at most 4). Each pair is translated with the default key (float
+  inputs / outputs, no buffer textures, window origin mode 1 and depth mode 0 as FE3H sets them) and compiled into
+  per-shader libraries on the workers, filling cache/xlat, cache/spirv, the pipeline cache and the driver's cache. Logs
+  counts and time, then exits. Not covered: compute shaders, compressed files (DLC 1's ~30 shaders). Code read per
+  shader: up to 64 KB, ending where the translator finds the code's end (play reads up to the control section's
+  constant offset; the same end for every shader ending in EXIT + self-branch). Independent review: no correctness
+  bugs; fixed memory kept per program (translations and modules freed after each) and a de-dup table that could fill.
+  Implemented and compile-checked, not run yet. Test: clear both caches, prepare, then the same route; in play,
+  "translated N (M cached)" shows the keys the precompile missed, and the library time and skips show what is left.
+- **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
+  play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
+  play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.
+- **Next:** run 0093 (above); then the start-screen option (launch straight in, or prepare all shaders first; 10-15 min
+  judged acceptable for players, the guess is 1-3).
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,

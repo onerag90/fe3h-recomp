@@ -185,13 +185,27 @@ int main(int argc, char **argv) {
     const char *root = "extracted";  // (in the data root)
     bool skip_launcher = getenv("LARECOMP_NO_LAUNCHER") || getenv("LARECOMP_INPUT");  // tests boot straight in
     static char arg_root[1024];
+    bool prepare = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--play")) skip_launcher = true;
+        else if (!strcmp(argv[i], "--prepare-shaders")) prepare = true;
         else if (!strcmp(argv[i], "--upscaler-overlay")) g_upscaler_overlay = true;
         else if (argv[i][0] != '-' && !realpath(argv[i], arg_root)) root = argv[i];  // (relative to where we started)
         else if (argv[i][0] != '-') root = arg_root;
     }
     rt_paths_init();  // the data root becomes the working directory (runtime/paths.h)
+#ifndef __APPLE__
+    // --prepare-shaders (test, with LARECOMP_VK_GPL=1): build the game's shaders from the game files, then exit
+    // (runtime/nvn/vulkan/exec.c vk_prepare_shaders). The window stays hidden; progress goes to the log.
+    if (prepare) {
+        extern void ui_window_init(void);
+        extern void vk_prepare_shaders(const char *root);
+        setenv("LARECOMP_HIDDEN", "1", 1);
+        ui_window_init();
+        vk_prepare_shaders(root);
+        exit(0);  // (the exit handler waits for the GPU and saves the pipeline cache)
+    }
+#endif
     for (bool title = !skip_launcher;;) {
         if (title) {  // start screen (runtime/ui/launcher.mm): game files setup, seed choice, settings
             extern void launcher_run(const char *root);
