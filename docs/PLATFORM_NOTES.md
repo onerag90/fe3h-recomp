@@ -553,7 +553,12 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   off (a scheduling word read as an instruction at 0x8 / 0x18).
 - **0101 (test):** a start must read as whole bundles (every 4th word a scheduling word with its top 5 bits clear,
   most others instructions); compute shaders over 4,000 instructions are counted as skipped before translation (they
-  are skipped in play too); a progress line every 5 s while reading. Not run yet.
+  are skipped in play too); a progress line every 5 s while reading.
+- **0101 run (RX 9070, warm):** finished in 20.6 s, memory steady, but only 22 compute starts passed (756 not found,
+  10 built after de-duplication): the bundle check is too strict. The 22 sat 0x868 or 0x8c8 after their control
+  section, both 8 past a multiple of 0x20.
+- **0102 (log only):** candidates found by 0100's test are logged by file offset mod 0x100, split by whether the
+  bundle check passes; only those that pass are built. Aim: a fixed alignment rule instead of the guesses.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.

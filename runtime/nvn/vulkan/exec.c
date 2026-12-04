@@ -2919,26 +2919,29 @@ static void prep_cs(const uint8_t *code, size_t max, const uint32_t local[3]);  
 #define PREP_CS_SEARCH 0x1000
 static int prep_cs_at[PREP_CS_SEARCH / 0x100 + 1], prep_cs_nofind, prep_cs_at_n;
 static uint32_t prep_cs_at_list[12];
-// Code read from the right start: every bundle's first word is a scheduling word (its top 5 bits clear), and the
-// other three are instructions, most of which have some of those bits set. Read 8 bytes off, the scheduling words
-// land among the instructions (seen in 0100's run: "unknown instruction 001ffc00ffe007ff").
+// Code read from the right start: every bundle's first word is a scheduling word (bit 63 clear, and its top 5 bits
+// mostly clear: only the last instruction's reuse flags sit there), and the other three are instructions, most of
+// which have some of those bits set. Read 8 bytes off, the scheduling words land among the instructions (seen in
+// 0100's run: "unknown instruction 001ffc00ffe007ff"). A guess at telling them apart, by counts.
 static bool prep_cs_bundles_ok(const uint64_t *w, size_t words) {
-    int ins = 0, high = 0;
+    int sch = 0, sch_low = 0, ins = 0, ins_high = 0;
     for (size_t i = 0; i < words && i < 256; i++) {
         bool top = (w[i] >> 59) != 0;
-        if (i % 4 == 0) { if (top) return false; }
-        else { ins++; high += top; }
+        if (i % 4 == 0) { if (w[i] >> 63) return false; sch++; sch_low += !top; }
+        else { ins++; ins_high += top; }
     }
-    return ins && high * 2 >= ins;
+    return ins && sch_low * 4 >= sch * 3 && ins_high * 2 >= ins;
 }
-static size_t prep_cs_find(const uint8_t *ctrl, size_t have, uint32_t cmax) {
+// (test) where the found code sits in its file, offset mod 0x100 in 8-byte steps: bundles read right / not
+static int prep_cs_align[2][32];
+static size_t prep_cs_find(const uint8_t *ctrl, size_t have, uint32_t cmax, bool *bundles) {
     if (cmax < 0x20 || cmax > PREP_MAX) return 0;
     for (size_t at = PREP_CTRL; at <= PREP_CTRL + PREP_CS_SEARCH && at + cmax <= have; at += 8) {
         const uint64_t *w = (const uint64_t *)(ctrl + at);
         if (!w[0] || !w[1]) continue;  // (padding; a bundle starts with its scheduling word, then an instruction)
         if (*(const uint32_t *)w == 0x98761234u) return 0;  // (the next control section: none)
         size_t n = maxwell_input_size(ctrl + at, cmax, STAGE_COMPUTE);
-        if (n && n <= cmax && n + 0x100 > cmax && prep_cs_bundles_ok(w, n / 8)) return at;
+        if (n && n <= cmax && n + 0x100 > cmax) { *bundles = prep_cs_bundles_ok(w, n / 8); return at; }
     }
     return 0;
 }
@@ -3061,6 +3064,7 @@ static void prep_file(const char *path) {
     }
     enum { CHUNK = 64 << 20, KEEP = PREP_MAX + PREP_CTRL + PREP_CS_SEARCH + 0x40 };  // (a marker near a chunk's end: read on with the next)
     uint8_t *buf = malloc(CHUNK + KEEP);
+    uint64_t base = 0;  // (buf's offset in the file)
     size_t have = 0;
     int vrun[PREP_VRUN], nv = 0;
     bool frun = false;
@@ -3105,16 +3109,19 @@ static void prep_file(const char *path) {
             if (*(const uint32_t *)(q + PREP_CTRL) == 0x12345678u) continue;  // (graphics: above)
             uint32_t cmax = *(const uint32_t *)(q + 0x700), local[3];
             for (int k = 0; k < 3; k++) { local[k] = *(const uint32_t *)(q + 0x748 + 4 * k); if (!local[k]) local[k] = 1; }
-            size_t at = prep_cs_find(q, have - p, cmax);
+            bool bundles = false;
+            size_t at = prep_cs_find(q, have - p, cmax, &bundles);
             if (!at) { prep_cs_nofind++; p += PREP_CTRL - 1; continue; }
             prep_cs_at[(at - PREP_CTRL) >> 8]++;
             if (prep_cs_at_n < 12) prep_cs_at_list[prep_cs_at_n++] = (uint32_t)at;
+            prep_cs_align[bundles][(base + p + at) % 0x100 / 8]++;
+            if (!bundles) { p += PREP_CTRL - 1; continue; }  // (not translated: 0100's run ran out of memory on some)
             size_t avail = have - p - at, max = cmax ? cmax : PREP_MAX;
             if (max > avail) max = avail;
             prep_cs(q + at, max, local);
             p += PREP_CTRL - 1;
         }
-        if (!eof) { memmove(buf, buf + lim - PREP_CTRL, have - lim + PREP_CTRL); have -= lim - PREP_CTRL; start = PREP_CTRL; }
+        if (!eof) { memmove(buf, buf + lim - PREP_CTRL, have - lim + PREP_CTRL); base += lim - PREP_CTRL; have -= lim - PREP_CTRL; start = PREP_CTRL; }
     }
     free(buf);
     fclose(f);
@@ -3185,6 +3192,12 @@ void vk_prepare_shaders(const char *root) {
         o = 0;
         for (int i = 0; i < prep_cs_at_n; i++) o += snprintf(b + o, sizeof b - o, " %#x", prep_cs_at_list[i]);
         LOG("[prepare] the first distances:%s\n", b);
+        for (int k = 1; k >= 0; k--) {
+            o = 0;
+            for (int i = 0; i < 32; i++) o += snprintf(b + o, sizeof b - o, " %d", prep_cs_align[k][i]);
+            LOG("[prepare] compute code %s, by file offset mod 0x100 (0x00, 0x08, ... 0xf8):%s\n",
+                k ? "read as whole bundles" : "not read as whole bundles (not built)", b);
+        }
     }
     vk_pipeline_cache_save();
 }
