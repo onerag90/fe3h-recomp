@@ -89,11 +89,14 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 | NVIDIA (Windows) | Very large compute shaders: memory grew to ~8 GB over 20 min on a 16 GB laptop. | Skipped by default; only AMD's own driver builds them. |
 | NVIDIA | Battle-map units / ground / water in 2x2-pixel blocks right of x = 1024 (guest pixels). The game passes fragment positions through half math (`hx()` → `hpack`/`packHalf2x16`); halves keep no fraction from 1024 up and NVIDIA rounds x + 0.5 to even where AMD truncates. | **Fixed in 0.2.0** (ImJacksLackOfBeetus's `snap_fp16_fragcoord`, translate.c): positions going into half math become floor + 0.25. `LARECOMP_FP16_SNAP` = 2 (default: wherever half math uses the position), 1 (only where every use is half math: left the unit shaders unsnapped and blocky on the RTX 3050 Ti), 0 off; in the translation cache key. Seen fixed: RTX 3050 Ti 1080p 1x; RX 9070 1x / 2x unchanged. 2x on NVIDIA not tested by us (the author tested 2x on an RTX 4090). |
 | AMD proprietary (Windows), 26.8.1 | Very large compute shaders built fresh (not from the driver's cache) never finished in a battle (280+ s); commit grew 7 -> 21 GB (RX 9070), 37 GB (RX 9060 XT, 16 GB: 0xC000012D). | Skipped by default on every GPU since 0.2.2 (`LARECOMP_VK_BIG_CS=1` builds them). Confirmed by `=0`: same battle flat at 7.4 GB (RX 9070, 2026-11-13). |
+| AMD proprietary (Windows), 26.11.2 | A pipeline cache saved by a device with pipeline libraries on, loaded by one without: the start screen draws black, the game faults the GPU (RX 9070). | One cache file per device setup (0110b). |
 | AMD integrated (Windows) | Faults on one import of the whole heap (upstream finding). | Heap chunks there too. |
 | Proton (Wine) write watch | Page write tracking makes submissions very slow. | Tracking turns itself off when submissions are slow. |
 | Windows (winpthreads) | A thread's stack size is passed as its commit size: 256 MiB committed per game thread, 0xC000012D (commit limit) on a 16 GB PC after a while. | **Fixed in 0.2.1**: `_beginthreadex` with `STACK_SIZE_PARAM_IS_A_RESERVATION` (upstream 517a19f). Commit size halved on the RX 9070 PC. The reporter's remaining growth was the large compute shaders (row above, 0.2.2). |
 
 ## Known open issues
+- With pipeline libraries on (`LARECOMP_VK_GPL=1`, test only), AMD's driver 26.11.2 draws a black start screen unless
+  the pipeline cache already holds its pipelines (RX 9070, RX 6800 XT); see session 11.
 - On every GPU (since 0.2.2; before only NVIDIA and the Steam Deck), a battle effect can miss a layer (large compute
   shaders skipped).
 - Commit after the big-shader skip: ~6.4 GB in the monastery, ~7.4 GB in battle (RX 9070, 2026-11-13; 3.2 GB of it
@@ -611,9 +614,37 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.
-- **Next:** run 0107 (Prepare Shaders on the start screen); then the RX 6800 XT, RTX 3050 Ti and Steam Deck before
-  any default (pipeline libraries, raw inputs, the precompile); the battle-effect layer (the 3971-instruction compute
-  shader rebuilds for 10+ s every session; the larger ones stay skipped) separately.
+- **RX 6800 XT (dist build of 0093-0109, same driver 26.11.2, "AMD proprietary shader compiler"):** with
+  `LARECOMP_VK_GPL=1` the start screen stays black (0-1.6% CPU) and `--play` faults the GPU ("address read invalid").
+  Raw inputs alone: plays, but cold pipeline builds took 1-67 s each (~5 min in all), draws skipped meanwhile (Byleth a
+  black outline, ground missing for seconds). No switches: starts and plays. A save copied from the RX 9070 PC was
+  reported corrupted there (it loads on the RX 9070); guess: language (en-US there, en-GB here), untested.
+- **Steam Deck:** no reliable tester, and not officially supported (we build for Windows): no default changes there.
+  **RTX 3050 Ti:** not tested yet.
+- **RX 9070, project folder: plain starts black, `--play` faults the GPU** ("address read invalid 0xbeefdeadc000"),
+  from 14:42, after the day's switched-on runs; release 0.2.9 and the dist build in a fresh folder fine. Found by
+  elimination: **cache/vk_pipelines.bin saved by sessions with pipeline libraries on, loaded in a plain session**. The
+  start screen keeps running (the X closes it, the GPU finishes its frames, no driver call stuck) but draws black; in
+  play, the GPU faults. Each plain session saved what it had loaded, so a 6.7 KB file kept it going; the same size
+  freshly written by a plain session works. Ruled out on the way: the ini, mods, save, game files, the hook-in layers
+  (OBS, Sunshine/Apollo, Steam, Epic, RenderDoc), Windows compatibility entries, AMD's own cache folder (DxCache: 35
+  small files). Tried and dropped (each a guess that a test then disproved): a marker for sessions that never got
+  going, counted in frames handed over or finished, and a watchdog on stuck window images.
+- **0110b: one pipeline cache file per device setup**: `cache/vk_pipelines-gpl.bin` with pipeline libraries on,
+  `cache/vk_pipelines.bin` without. Run (RX 9070): plain, then switched on, then plain again: the plain starts both
+  reached the start screen. **Accepted on the RX 9070.**
+- **Open: with pipeline libraries on, the start screen draws black** unless the pipeline cache already holds the
+  right pipelines: black with an empty cache and with one saved by a plain session; fine with the 43.7 MB cache from
+  the morning's switched-on sessions (kept locally as `cache-hang`, the reference). Not the `prepared` marker (that
+  alone: still black). The validation layer (`LARECOMP_VK_VALIDATION=1`) logged nothing in either mode (it is silent
+  when nothing is wrong, so this doesn't prove it was active). Why: unknown. Note: with the switches on, a working and
+  a black start screen leave the same log; ask what the screen shows.
+- **So: pipeline libraries and Prepare Shaders stay test-only on AMD.** Prepare Shaders only seemed to work on the RX
+  9070 because the start screen's pipelines came from that cache. Players without the switch see neither.
+- **Next:** decide whether the shader preparation moves to plain mode (full pipelines, no pipeline libraries); the RTX
+  3050 Ti test; on the RX 6800 XT a plain cold run (pipeline build cost against raw inputs) and the save check (try
+  English UK); the battle-effect layer (the 3971-instruction compute shader rebuilds for 10+ s every session; the
+  larger ones stay skipped) separately.
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
