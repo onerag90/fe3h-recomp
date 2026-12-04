@@ -1823,7 +1823,7 @@ extern "C" void launcher_run(const char *root) {
                     const char *title = "Preparing shaders";
                     char line[200];
                     if (prep_cancelling) snprintf(line, sizeof line, "Cancelling...");
-                    else if (ph == 1) snprintf(line, sizeof line, "Reading the game files...   %d%%", (int)(f * 100));
+                    else if (ph == 1) snprintf(line, sizeof line, "Reading the game files, building shaders: %d so far   %d%%", done, (int)(f * 100));
                     else snprintf(line, sizeof line, "Building shaders: %d of %d   %d%%", done, total, (int)(f * 100));
                     static const char *const notes[] = {"This only needs to be done once and may take a few minutes.",
                                                         "B / Esc: cancel and play now (shaders are then built as you play)."};

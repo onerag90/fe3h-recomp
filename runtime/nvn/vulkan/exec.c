@@ -3237,11 +3237,24 @@ void vk_prepare_cancel(void) {
 int vk_prepare_status(float *frac, int *done, int *total) {
     int ph = atomic_load(&prep_phase);
     int tf = atomic_load(&prep_files_total), all = atomic_load(&prep_queued), left = atomic_load(&prep_left);
+    // Shaders are built while the files are still being read: the progress is both together - reading 30%, building
+    // 70% - and, while reading, the jobs still to come are estimated from the share of files read so far
     float f = 0;
-    if (ph == 1) f = tf ? 0.15f * (float)atomic_load(&prep_files_read) / (float)tf : 0;  // (reading: the first 15%)
-    else if (ph == 2) f = 0.15f + 0.85f * (all ? (float)(all - left) / (float)all : 1);
-    else if (ph == 3) f = 1;
+    if (ph == 1 || ph == 2) {
+        float rd = ph == 2 ? 1 : tf ? (float)atomic_load(&prep_files_read) / (float)tf : 0;
+        float est = all;
+        if (ph == 1 && rd > 0.05f && all / rd > est) est = all / rd;
+        f = 0.3f * rd + 0.7f * (est > 0 ? (float)(all - left) / est : 0);
+    } else if (ph == 3) f = 1;
     if (f > 1) f = 1;
+    {   // (never backwards: the estimate moves)
+        static float last;
+        static int last_ph;
+        if (ph != last_ph && (ph == 1 || ph == 0)) last = 0;
+        last_ph = ph;
+        if (f < last && (ph == 1 || ph == 2)) f = last;
+        last = f;
+    }
     if (frac) *frac = f;
     if (done) *done = all - left;
     if (total) *total = all;

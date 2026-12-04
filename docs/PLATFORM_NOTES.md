@@ -597,7 +597,13 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   start screen (reading the files: the first 15%, then built / to build), B / Esc cancels (what was built is kept),
   everything else waits meanwhile. A finished run writes cache/prepared (translator id + raw-inputs setting); the
   status lines say "Shaders prepared." or that they're built as you play. --prepare-shaders runs the same code and
-  waits. Not run yet.
+  waits.
+- **0107 run (RX 9070, our cache moved away, AMD's kept):** Prepare Shaders on the start screen: done in 27.8 s, 1777
+  programs + 144 compute shaders, none failed; "Shaders prepared." shown after; cancel worked; Play then started
+  normally and the monastery ran at 60 fps with the prepared libraries reused. The bar sat low and jumped at the end:
+  the building happens while reading (reading was all 28 s).
+- **0108:** the progress counts both together (reading 30%, building 70%, the jobs still to come estimated from the
+  share of files read), never going backwards; the line while reading says how many are built so far.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.
