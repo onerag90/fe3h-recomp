@@ -727,8 +727,20 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     `ps -W | grep fe3hrecomp`); thread 1 in `amdxc64` both times = the driver's compiler stuck.
   - Until understood: one mode per series of tests on a PC, AMD's cache reset when switching. No player is affected
     (pipeline libraries are a test switch); it matters before they could ever become a default.
+- **RTX 3050 Ti laptop (621.01, 1080p, `make dist` build with 0115, `test-gpl.bat`, its cache renamed):**
+  - Run 1: start screen drawn (`[vk] menus: ... plain varyings`), Prepare Shaders 365 s (files 89 s; 1,777 programs,
+    144 compute, none failed; RX 9070: 133 s), then the monastery only, at 50% / FSR 1 by mistake.
+  - Run 2 (settings changed to DLSS Quality at Match display): monastery steady; the first battle on this PC skipped
+    ~14,000 draws in 2 s on entry while 45 libraries built (9.7 s; shaders not in the readable files), then 60 fps.
+    The 3971-instruction compute shader built in 0.2 s here (AMD: 10+ s every session).
+  - Run 3 (the same route again): worst frames 30-35 ms in battle, 25 draws skipped on entry, nothing translated in
+    play; the large compute shaders (8,981-11,555 instructions) skipped as everywhere. 12 x `legacy fallback: 3D
+    camera appeared after menu draws` under DLSS, as in session 10 (nothing visible).
+  - `cache/vk_pipelines-gpl.bin` ~200 MB here (RX 9070: ~51 MB): NVIDIA keeps more per pipeline.
+  - **Accepted on the RTX 3050 Ti with pipeline libraries on**, as on the RX 9070: start screen, a first play with
+    the known first-battle cost, a steady second play.
 - **Next:** the RX 6800 XT with 0115 (pipeline libraries on, after an AMD cache reset): start screen, Prepare Shaders,
-  the route twice; the RTX 3050 Ti likewise; the cross-mode hang (captures); the battle-effect layer.
+  the route twice; the cross-mode hang (captures); the battle-effect layer.
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
