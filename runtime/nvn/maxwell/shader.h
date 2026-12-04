@@ -133,6 +133,10 @@ extern int maxwell_scf_nonly;
 extern bool maxwell_nan_scrub;
 // S2R SR_Y_DIRECTION from the draw's window origin (translate.c); LARECOMP_YDIR=0: always -1 (before 0.1.6)
 extern bool maxwell_ydir_fix;
+// (GLSL, LARECOMP_VK_RAW_ATTRIBS=1) vertex inputs read as raw integers and decoded per draw from a pushed format
+// byte per input (translate.c vattr, exec.c raw_vertex_format): a vertex shader's translation no longer depends on
+// the formats the game feeds it (ShaderKey attr_kind stays 0)
+extern bool maxwell_vs_raw_attribs;
 extern bool maxwell_audit;  // (LARECOMP_AUDIT) log the shaders that use direction-sensitive operations
 extern bool maxwell_nan_find;  // (LARECOMP_NAN_SCRUB=find) and each scrubbing shader reports its hash (NANREP_BUFFER_INDEX)
 #define NANREP_BUFFER_INDEX 23  // (GLSL, Vulkan) uint w[2 + 2 * NANREP_SLOTS]: a hash table of the reporting shaders' hashes

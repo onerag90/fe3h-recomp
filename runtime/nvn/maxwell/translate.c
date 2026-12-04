@@ -54,6 +54,7 @@ uint64_t maxwell_scf_only[16];
 int maxwell_scf_nonly;
 bool maxwell_nan_scrub, maxwell_nan_find;
 bool maxwell_audit;  // (LARECOMP_AUDIT) log the shaders that use direction-sensitive operations (Ctx.audit)
+bool maxwell_vs_raw_attribs;  // (shader.h)
 bool maxwell_ydir_fix = true;  // SR_Y_DIRECTION from the window origin (S2R 0x12); LARECOMP_YDIR=0: always -1, as before 0.1.6
 uint64_t maxwell_nan_only[16];
 int maxwell_nan_nonly;
@@ -280,7 +281,8 @@ static void attr_load(Ctx *c, int dst, uint32_t addr, const char *idx) {
             c->in_attr_mask |= 1u << a;
             c->vs_in_comp[a] |= 1u << comp;
             int kind = c->key ? c->key->attr_kind[a] : 0;
-            if (kind == 0) sprintf(e, "as_type<uint>(in.a%d[%d])", a, comp);
+            if (c->glsl && maxwell_vs_raw_attribs) sprintf(e, "vattr(in.a%d, %du, %du)", a, a, comp);  // (raw: decoded per draw)
+            else if (kind == 0) sprintf(e, "as_type<uint>(in.a%d[%d])", a, comp);
             else sprintf(e, "as_type<uint>(in.a%d[%d])", a, comp);
         } else if (addr == 0x2F8) { c->uses_iid = true; strcpy(e, "iid"); }
         else if (addr == 0x2FC) { c->uses_vid = true; strcpy(e, "vid"); }
@@ -2489,7 +2491,8 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         for (int i = 0; i < 32; i++) {
             if (!(c->in_attr_mask & (1u << i))) continue;
             int kind = key ? key->attr_kind[i] : 0;
-            sp(&s, "layout(location = %d) in %s a%d;\n", i, kind == 1 ? "ivec4" : kind == 2 ? "uvec4" : "vec4", i);
+            sp(&s, "layout(location = %d) in %s a%d;\n", i,
+               maxwell_vs_raw_attribs ? "uvec4" : kind == 1 ? "ivec4" : kind == 2 ? "uvec4" : "vec4", i);
         }
         // depth pre-pass + EQUAL test needs identical positions from different shaders: invariant, and precise so no
         // compiler fuses or reorders the math feeding it (MSL gets this from preserveInvariance; without it foliage
@@ -2497,7 +2500,44 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         sp(&s, "invariant gl_Position;\nprecise gl_Position;\n");
         // temporal upscalers' jitter, as a clip-space offset (exec.c draw_ pushes it for every draw, 0 when not
         // jittered): shifting the viewport instead moved its clip edges too and left the image's last row / column empty
-        sp(&s, "layout(push_constant) uniform UJit { vec4 ujit; };\n");
+        if (!maxwell_vs_raw_attribs) sp(&s, "layout(push_constant) uniform UJit { vec4 ujit; };\n");
+        else {
+            // (raw vertex inputs) every input fetched as raw unsigned integers of its format's component size (exec.c
+            // raw_vertex_format); the draw pushes a byte per input (ufmt) saying how to turn them into what the guest
+            // shader reads: the integer itself, or a float's bits. Bits 0-3 the kind, 4-5 the components minus one
+            // (missing ones read 0, and 1 / 1.0 for w, as the hardware fills them).
+            sp(&s, "layout(push_constant) uniform UJit { vec4 ujit; uvec4 ufmt[2]; };\n"
+                   "uint vfmt_(uint i) { return (ufmt[i >> 4u][(i >> 2u) & 3u] >> ((i & 3u) * 8u)) & 0xFFu; }\n"
+                   "uint vuf_(uint b, uint mb) {  // unsigned small float (B10G11R11): 5-bit exponent, mb-bit mantissa\n"
+                   "  uint e = b >> mb, m = b & ((1u << mb) - 1u);\n"
+                   "  if (e == 31u) return m != 0u ? 0x7FC00000u : 0x7F800000u;\n"
+                   "  float f = e == 0u ? ldexp(float(m), -14 - int(mb)) : ldexp(float(m | (1u << mb)), int(e) - 15 - int(mb));\n"
+                   "  return floatBitsToUint(f);\n"
+                   "}\n"
+                   "uint vattr(uvec4 v, uint i, uint c) {\n"
+                   "  uint f = vfmt_(i), k = f & 15u, n = (f >> 4u) & 3u, x = v[c];\n"
+                   "  bool ik = k >= 1u && k <= 4u;  // integer kinds\n"
+                   "  if (k < 10u && c > n) return c == 3u ? (ik ? 1u : 0x3F800000u) : 0u;\n"
+                   "  switch (k) {\n"
+                   "  case 2u: return uint(bitfieldExtract(int(x), 0, 8));\n"
+                   "  case 3u: return uint(bitfieldExtract(int(x), 0, 16));\n"
+                   "  case 5u: return floatBitsToUint(float(x) / 255.0f);\n"
+                   "  case 6u: return floatBitsToUint(float(x) / 65535.0f);\n"
+                   "  case 7u: return floatBitsToUint(max(float(bitfieldExtract(int(x), 0, 8)) / 127.0f, -1.0f));\n"
+                   "  case 8u: return floatBitsToUint(max(float(bitfieldExtract(int(x), 0, 16)) / 32767.0f, -1.0f));\n"
+                   "  case 9u: return floatBitsToUint(unpackHalf2x16(x).x);\n"
+                   "  case 10u: return floatBitsToUint(c < 3u ? float(bitfieldExtract(v.x, int(c) * 10, 10)) / 1023.0f\n"
+                   "                                          : float(v.x >> 30u) / 3.0f);\n"
+                   "  case 11u: return floatBitsToUint(c < 3u ? max(float(bitfieldExtract(int(v.x), int(c) * 10, 10)) / 511.0f, -1.0f)\n"
+                   "                                          : max(float(int(v.x) >> 30), -1.0f));\n"
+                   "  case 12u: return c == 0u ? vuf_(v.x & 0x7FFu, 6u) : c == 1u ? vuf_((v.x >> 11u) & 0x7FFu, 6u)\n"
+                   "                 : c == 2u ? vuf_(v.x >> 22u, 5u) : 0x3F800000u;\n"
+                   "  case 13u: return c < 3u ? floatBitsToUint(ldexp(float(bitfieldExtract(v.x, int(c) * 9, 9)), int(v.x >> 27u) - 24))\n"
+                   "                          : 0x3F800000u;\n"
+                   "  default: return x;  // 0 32-bit float, 1 unsigned, 4 32-bit signed: the bits as they are\n"
+                   "  }\n"
+                   "}\n");
+        }
         for (int i = 0; i < 32; i++)
             if (c->out_attr_mask & (1u << i)) sp(&s, "layout(location = %d) out vec4 v%d;\n", i, i);
     } else if (stage == STAGE_FRAGMENT) {

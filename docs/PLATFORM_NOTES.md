@@ -502,6 +502,17 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   **Decided:** vertex shaders that don't depend on the input formats (0096) rather than guessing them in the precompile.
 - **0095: buffer-texture variants in the precompile.** A fragment shader with 1D texture slots is also prepared with every
   such slot a buffer texture (play's buffer_texture_mask when all of them are bound to buffers).
+- **0096: raw vertex inputs behind `LARECOMP_VK_RAW_ATTRIBS=1` (off by default).** Every vertex input is declared
+  `uvec4` and fetched with the unsigned-integer format of its component size (packed formats as one 32-bit word); each
+  draw pushes a byte per input (push constants 16-47, beside the jitter) and the vertex shader decodes it (translate.c
+  vattr: float bits as they are, integers, sign extension, unorm / snorm 8 / 16, half, 10:10:10:2, 11:11:10, 9:9:9:5;
+  missing components 0, w 1 / 1.0). A vertex shader's translation then no longer depends on the formats (attr_kind stays
+  0), so the precompile's default key is play's. The prewarm keeps its records per mode (cache/warm-raw.bin), since a
+  record's translations belong to one mode. Generated GLSL checked with glslang. Independent review: decoding, push
+  constants and the macOS path correct; fixed an unsupported-format fallback (a float format for a raw input) and the
+  prewarm file shared between modes. Not run yet. To check: the look of
+  characters (animated ones especially), UI, terrain, effects, portraits against the switch off, and frame rate on the
+  weaker PCs; then the cold precompile test with it on.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.

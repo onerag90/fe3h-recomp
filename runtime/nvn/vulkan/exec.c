@@ -1166,6 +1166,9 @@ void vk_exec_init(void) {
     maxwell_discard_terminate = !(getenv("LARECOMP_KIL_DEMOTE") && atoi(getenv("LARECOMP_KIL_DEMOTE")));
     maxwell_tex_lod0 = getenv("LARECOMP_TEX_LOD0") && atoi(getenv("LARECOMP_TEX_LOD0"));
     if (getenv("LARECOMP_FP16_SNAP")) maxwell_fp16_snap = atoi(getenv("LARECOMP_FP16_SNAP"));
+    maxwell_vs_raw_attribs = getenv("LARECOMP_VK_RAW_ATTRIBS") && atoi(getenv("LARECOMP_VK_RAW_ATTRIBS"));
+    if (maxwell_vs_raw_attribs)
+        LOG("[shader] raw vertex inputs (LARECOMP_VK_RAW_ATTRIBS=1): formats decoded in the vertex shaders, per draw\n");
     LOG("[shader] fragment positions into half math: %s\n", maxwell_fp16_snap == 0 ? "as is (LARECOMP_FP16_SNAP=0)" :
         maxwell_fp16_snap == 1 ? "snapped where only half math uses them (LARECOMP_FP16_SNAP=1)" : "snapped wherever half math uses them");
     if (maxwell_tex_lod0) LOG("[shader] LARECOMP_TEX_LOD0: fragment shaders read textures at full detail, no derivatives\n");
@@ -1640,12 +1643,15 @@ typedef struct {
     _Atomic int state;  // 0 building, 1 ready, 2 failed
 } Prog;
 
+// Graphics layouts' push constants (vertex): the jitter (16 bytes), and with raw vertex inputs a format byte per input
+static uint32_t jit_size(void) { return maxwell_vs_raw_attribs ? 48 : 16; }
+
 static VkPipelineLayout make_layout(Prog *p, int nsets, VkShaderStageFlags s0, VkShaderStageFlags s1) {
     p->set_layout[0] = vk_set_layout(p->binds, p->nbinds, 0, s0);
     if (nsets > 1) p->set_layout[1] = vk_set_layout(p->binds, p->nbinds, 1, s1);
     // graphics: the vertex shaders' clip-space jitter (translate.c UJit, pushed by draw_); the same range in every
     // graphics layout, so a pushed value stays valid across pipeline changes
-    static const VkPushConstantRange jit = {VK_SHADER_STAGE_VERTEX_BIT, 0, 16};
+    const VkPushConstantRange jit = {VK_SHADER_STAGE_VERTEX_BIT, 0, jit_size()};
     bool gfx = (s0 & VK_SHADER_STAGE_VERTEX_BIT) != 0;
     // (LARECOMP_VK_GPL: independent sets, so per-shader libraries built with per-stage layouts link into it)
     VkPipelineLayoutCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
@@ -1688,6 +1694,7 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     if (maxwell_nan_scrub) scf = (scf ^ (maxwell_nan_find ? 0x46494E44ull : 0x4E414Eull)) * 0x100000001B3ull;  // (LARECOMP_NAN_SCRUB: and which shaders)
     for (int i = 0; i < maxwell_nan_nonly; i++) scf = (scf ^ maxwell_nan_only[i]) * 0x100000001B3ull;
     if (maxwell_ydir_fix) scf = (scf ^ 0x59444952ull) * 0x100000001B3ull;  // (LARECOMP_YDIR=0: not mixed in)
+    if (maxwell_vs_raw_attribs) scf = (scf ^ 0x52415741ull) * 0x100000001B3ull;  // (LARECOMP_VK_RAW_ATTRIBS)
     if (maxwell_gmem_lazy) scf = (scf ^ 0x47434855ull) * 0x100000001B3ull;  // (the heap in chunks: the GLSL differs)
     if (!maxwell_discard_terminate) scf = (scf ^ 0x4B494C4Cull) * 0x100000001B3ull;  // (LARECOMP_KIL_DEMOTE)
     if (maxwell_tex_lod0) scf = (scf ^ 0x4C4F4430ull) * 0x100000001B3ull;  // (LARECOMP_TEX_LOD0)
@@ -1881,7 +1888,7 @@ static VkPipeline gpl_create(VkGraphicsPipelineCreateInfo *pi, VkGraphicsPipelin
 // layouts are identically defined. Built once by the first program that needs it; others wait for that build.
 static VkPipelineLayout gpl_half_layout(Prog *p, int frag) {
     VkDescriptorSetLayout sets[2] = {frag ? VK_NULL_HANDLE : p->set_layout[0], frag ? p->set_layout[1] : VK_NULL_HANDLE};
-    static const VkPushConstantRange jit = {VK_SHADER_STAGE_VERTEX_BIT, 0, 16};  // (as make_layout)
+    const VkPushConstantRange jit = {VK_SHADER_STAGE_VERTEX_BIT, 0, jit_size()};  // (as make_layout)
     VkPipelineLayoutCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
                                      .flags = VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT, .setLayoutCount = 2,
                                      .pSetLayouts = sets, .pushConstantRangeCount = 1, .pPushConstantRanges = &jit};
@@ -2192,6 +2199,74 @@ static VkFormat vertex_format(uint32_t f) {
     }
 }
 
+// (LARECOMP_VK_RAW_ATTRIBS) the format a vertex input is fetched with: unsigned integers of the same component size
+// (packed formats: one 32-bit word), and *code how translate.c vattr turns them into what the guest shader reads (bits
+// 0-3 the kind: 0 32-bit float, 1 unsigned, 2 / 3 / 4 signed 8 / 16 / 32-bit, 5 / 6 unorm 8 / 16, 7 / 8 snorm 8 / 16,
+// 9 half, 10 / 11 10:10:10:2 unorm / snorm, 12 11:11:10 float, 13 9:9:9:5 shared exponent; bits 4-5 components - 1)
+static VkFormat raw_vertex_format(VkFormat f, uint32_t *code) {
+    static const VkFormat u8[4] = {VK_FORMAT_R8_UINT, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8B8_UINT, VK_FORMAT_R8G8B8A8_UINT};
+    static const VkFormat u16[4] = {VK_FORMAT_R16_UINT, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16B16_UINT, VK_FORMAT_R16G16B16A16_UINT};
+    static const VkFormat u32[4] = {VK_FORMAT_R32_UINT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32B32_UINT, VK_FORMAT_R32G32B32A32_UINT};
+    int n, kind;
+    const VkFormat *t;
+    switch (f) {
+    case VK_FORMAT_R8_UNORM: n = 1; kind = 5; t = u8; break;
+    case VK_FORMAT_R8_SNORM: n = 1; kind = 7; t = u8; break;
+    case VK_FORMAT_R8_UINT: n = 1; kind = 1; t = u8; break;
+    case VK_FORMAT_R8_SINT: n = 1; kind = 2; t = u8; break;
+    case VK_FORMAT_R8G8_UNORM: n = 2; kind = 5; t = u8; break;
+    case VK_FORMAT_R8G8_SNORM: n = 2; kind = 7; t = u8; break;
+    case VK_FORMAT_R8G8_UINT: n = 2; kind = 1; t = u8; break;
+    case VK_FORMAT_R8G8_SINT: n = 2; kind = 2; t = u8; break;
+    case VK_FORMAT_R8G8B8_UNORM: n = 3; kind = 5; t = u8; break;
+    case VK_FORMAT_R8G8B8_SNORM: n = 3; kind = 7; t = u8; break;
+    case VK_FORMAT_R8G8B8_UINT: n = 3; kind = 1; t = u8; break;
+    case VK_FORMAT_R8G8B8_SINT: n = 3; kind = 2; t = u8; break;
+    case VK_FORMAT_R8G8B8A8_UNORM: n = 4; kind = 5; t = u8; break;
+    case VK_FORMAT_R8G8B8A8_SNORM: n = 4; kind = 7; t = u8; break;
+    case VK_FORMAT_R8G8B8A8_UINT: n = 4; kind = 1; t = u8; break;
+    case VK_FORMAT_R8G8B8A8_SINT: n = 4; kind = 2; t = u8; break;
+    case VK_FORMAT_R16_SFLOAT: n = 1; kind = 9; t = u16; break;
+    case VK_FORMAT_R16_UNORM: n = 1; kind = 6; t = u16; break;
+    case VK_FORMAT_R16_SNORM: n = 1; kind = 8; t = u16; break;
+    case VK_FORMAT_R16_UINT: n = 1; kind = 1; t = u16; break;
+    case VK_FORMAT_R16_SINT: n = 1; kind = 3; t = u16; break;
+    case VK_FORMAT_R16G16_SFLOAT: n = 2; kind = 9; t = u16; break;
+    case VK_FORMAT_R16G16_UNORM: n = 2; kind = 6; t = u16; break;
+    case VK_FORMAT_R16G16_SNORM: n = 2; kind = 8; t = u16; break;
+    case VK_FORMAT_R16G16_UINT: n = 2; kind = 1; t = u16; break;
+    case VK_FORMAT_R16G16_SINT: n = 2; kind = 3; t = u16; break;
+    case VK_FORMAT_R16G16B16_SFLOAT: n = 3; kind = 9; t = u16; break;
+    case VK_FORMAT_R16G16B16_UNORM: n = 3; kind = 6; t = u16; break;
+    case VK_FORMAT_R16G16B16_SNORM: n = 3; kind = 8; t = u16; break;
+    case VK_FORMAT_R16G16B16_UINT: n = 3; kind = 1; t = u16; break;
+    case VK_FORMAT_R16G16B16_SINT: n = 3; kind = 3; t = u16; break;
+    case VK_FORMAT_R16G16B16A16_SFLOAT: n = 4; kind = 9; t = u16; break;
+    case VK_FORMAT_R16G16B16A16_UNORM: n = 4; kind = 6; t = u16; break;
+    case VK_FORMAT_R16G16B16A16_SNORM: n = 4; kind = 8; t = u16; break;
+    case VK_FORMAT_R16G16B16A16_UINT: n = 4; kind = 1; t = u16; break;
+    case VK_FORMAT_R16G16B16A16_SINT: n = 4; kind = 3; t = u16; break;
+    case VK_FORMAT_R32_SFLOAT: n = 1; kind = 0; t = u32; break;
+    case VK_FORMAT_R32_UINT: n = 1; kind = 1; t = u32; break;
+    case VK_FORMAT_R32_SINT: n = 1; kind = 4; t = u32; break;
+    case VK_FORMAT_R32G32_SFLOAT: n = 2; kind = 0; t = u32; break;
+    case VK_FORMAT_R32G32_UINT: n = 2; kind = 1; t = u32; break;
+    case VK_FORMAT_R32G32_SINT: n = 2; kind = 4; t = u32; break;
+    case VK_FORMAT_R32G32B32_SFLOAT: n = 3; kind = 0; t = u32; break;
+    case VK_FORMAT_R32G32B32_UINT: n = 3; kind = 1; t = u32; break;
+    case VK_FORMAT_R32G32B32_SINT: n = 3; kind = 4; t = u32; break;
+    case VK_FORMAT_R32G32B32A32_UINT: n = 4; kind = 1; t = u32; break;
+    case VK_FORMAT_R32G32B32A32_SINT: n = 4; kind = 4; t = u32; break;
+    case VK_FORMAT_A2B10G10R10_UNORM_PACK32: *code = 10 | 3 << 4; return VK_FORMAT_R32_UINT;
+    case VK_FORMAT_A2B10G10R10_SNORM_PACK32: *code = 11 | 3 << 4; return VK_FORMAT_R32_UINT;
+    case VK_FORMAT_B10G11R11_UFLOAT_PACK32: *code = 12 | 3 << 4; return VK_FORMAT_R32_UINT;
+    case VK_FORMAT_E5B9G9R9_UFLOAT_PACK32: *code = 13 | 3 << 4; return VK_FORMAT_R32_UINT;
+    default: n = 4; kind = 0; t = u32; break;  // (R32G32B32A32_SFLOAT, vertex_format's default)
+    }
+    *code = (uint32_t)kind | (uint32_t)(n - 1) << 4;
+    return t[n - 1];
+}
+
 // 3-component 8/16-bit vertex formats aren't universally supported: read 4 components instead.
 static VkFormat vertex_format_supported(VkFormat f) {
     static uint8_t known[256];  // 1 ok, 2 not
@@ -2213,7 +2288,9 @@ static VkFormat vertex_format_supported(VkFormat f) {
     case VK_FORMAT_R16G16B16_SNORM: return VK_FORMAT_R16G16B16A16_SNORM;
     case VK_FORMAT_R16G16B16_UINT: return VK_FORMAT_R16G16B16A16_UINT;
     case VK_FORMAT_R16G16B16_SINT: return VK_FORMAT_R16G16B16A16_SINT;
-    default: return VK_FORMAT_R32G32B32A32_SFLOAT;
+    // (raw vertex inputs: unsigned fetch formats, read by uvec4 inputs - never a float format)
+    case VK_FORMAT_R32G32B32_UINT: case VK_FORMAT_R32G32B32_SINT: return VK_FORMAT_R32G32B32A32_UINT;
+    default: return maxwell_vs_raw_attribs ? VK_FORMAT_R32G32B32A32_UINT : VK_FORMAT_R32G32B32A32_SFLOAT;
     }
 }
 
@@ -2611,6 +2688,13 @@ static bool warm_seen_add(uint64_t h) {  // (warm_lock held) false: already ther
     return true;
 }
 
+// The prewarm's records, one file per vertex-input mode (LARECOMP_VK_RAW_ATTRIBS): a record's translations belong to
+// one mode, and the other mode's layouts don't fit them
+static const char *warm_path(bool tmp) {
+    if (maxwell_vs_raw_attribs) return tmp ? "cache/warm-raw.bin.tmp" : "cache/warm-raw.bin";
+    return tmp ? "cache/warm.bin.tmp" : "cache/warm.bin";
+}
+
 static void warm_record(const Pipe *pp) {
     const Prog *pr = pp->k.prog;
     if (warm_off() || !pr || !pr->xh[0] || !pr->xh[1] || !pr->vi) return;
@@ -2626,7 +2710,7 @@ static void warm_record(const Pipe *pp) {
     if (warm_seen_add(h)) {
         if (!warm_file) {
             mkdir("cache", 0755);
-            warm_file = fopen("cache/warm.bin", "ab");
+            warm_file = fopen(warm_path(false), "ab");
             if (warm_file && (fseek(warm_file, 0, SEEK_END), ftell(warm_file)) == 0) {
                 uint32_t hdr[4] = {WARM_MAGIC, WARM_VERSION, (uint32_t)sizeof r, 0};
                 fwrite(hdr, sizeof hdr, 1, warm_file);
@@ -2704,13 +2788,13 @@ static void warm_start(void) {
     if (started || warm_off()) return;
     started = true;
     warm_cs_start();
-    FILE *f = fopen("cache/warm.bin", "rb");
+    FILE *f = fopen(warm_path(false), "rb");
     if (!f) return;
     uint32_t hdr[4] = {0};
     if (fread(hdr, sizeof hdr, 1, f) != 1 || hdr[0] != WARM_MAGIC || hdr[1] != WARM_VERSION || hdr[2] != sizeof(WarmRec)) {
         fclose(f);
         LOG("[shader] cache/warm.bin is from another version: starting a new one\n");
-        remove("cache/warm.bin");
+        remove(warm_path(false));
         return;
     }
     warm_t0 = SDL_GetTicksNS();
@@ -2755,11 +2839,11 @@ static void warm_start(void) {
     fclose(f);
     bool capped = nwarm_pipes >= WARM_PIPES;  // (records past the cap weren't read: a rewrite would lose them)
     if ((ndead || nstale) && !capped) {  // (the file without them)
-        FILE *o = fopen("cache/warm.bin.tmp", "wb");
+        FILE *o = fopen(warm_path(true), "wb");
         bool ok = o && fwrite(hdr, sizeof hdr, 1, o) == 1 && (int)fwrite(live, sizeof *live, nlive, o) == nlive;
         if (o && fclose(o)) ok = false;
-        if (ok) { remove("cache/warm.bin"); ok = !rename("cache/warm.bin.tmp", "cache/warm.bin"); }
-        if (!ok) remove("cache/warm.bin.tmp");
+        if (ok) { remove(warm_path(false)); ok = !rename(warm_path(true), warm_path(false)); }
+        if (!ok) remove(warm_path(true));
         if (ndead) LOG("[shader] prewarm: %d records dropped (their translations are from an older translator)\n", ndead);
         if (nstale) LOG("[shader] prewarm: %d stale color formats cleared from older records\n", nstale);
     }
@@ -4685,7 +4769,8 @@ static void draw_(CmdRec *r, bool indexed) {
     vkey.glsl = fkey.glsl = 1;
     vkey.flip_y = fkey.flip_y = nvn_window_origin() == 0;
     vkey.depth_minus_one = nvn_depth_mode() == 0;
-    for (int i = 0; i < st.nattrib; i++) vkey.attr_kind[i] = (uint8_t)attr_kind(st.attrib[i] & 0xFF);
+    if (!maxwell_vs_raw_attribs)  // (raw vertex inputs: the translation doesn't depend on them; formats pushed per draw)
+        for (int i = 0; i < st.nattrib; i++) vkey.attr_kind[i] = (uint8_t)attr_kind(st.attrib[i] & 0xFF);
     for (int i = 0; i < st.rt.ncolor; i++) if (st.rt.color[i]) fkey.rt_kind[i] = (uint8_t)rt_kind(st.rt.color[i]->format);
     Prog *pr = get_program(st.program, &vkey, &fkey);
     if (!pr || !wait_built(&pr->state, &pr->waited_ns))
@@ -4800,18 +4885,24 @@ static void draw_(CmdRec *r, bool indexed) {
     k.depth = pass_depth;
     k.stencil = pass_stencil;
     k.samples = pass_samples;
+    uint32_t vfmt[8] = {0};  // (raw vertex inputs) a format byte per input, pushed beside the jitter (translate.c vattr)
     for (int i = 0; i < 32; i++) {
         if (!(pr->vi->attr_mask & (1u << i))) continue;
         k.attr_mask |= 1u << i;
         uint32_t a = i < st.nattrib ? st.attrib[i] : 0x2E;
         uint32_t fmt = a & 0xFF, stream = (a >> 8) & 0x1F, off = a >> 13;
         if (i >= st.nattrib || fmt == 0 || stream >= 16) {  // unbound attribute: (0, 0, 0, 1) from a constant stream
-            k.attr_fmt[i] = VK_FORMAT_R32G32B32A32_SFLOAT;
+            k.attr_fmt[i] = maxwell_vs_raw_attribs ? VK_FORMAT_R32G32B32A32_UINT : VK_FORMAT_R32G32B32A32_SFLOAT;
+            vfmt[i >> 2] |= 0x30u << ((i & 3) * 8);  // (raw: 32-bit floats' bits, 4 components)
             k.attr_bind[i] = ZERO_BINDING;
             k.used_streams |= 1u << ZERO_BINDING;
             continue;
         }
-        k.attr_fmt[i] = vertex_format_supported(vertex_format(fmt));
+        if (maxwell_vs_raw_attribs) {
+            uint32_t code;
+            k.attr_fmt[i] = vertex_format_supported(raw_vertex_format(vertex_format(fmt), &code));
+            vfmt[i >> 2] |= code << ((i & 3) * 8);
+        } else k.attr_fmt[i] = vertex_format_supported(vertex_format(fmt));
         k.attr_off[i] = off;
         k.attr_bind[i] = stream;
         k.used_streams |= 1u << stream;
@@ -5086,6 +5177,7 @@ static void draw_(CmdRec *r, bool indexed) {
             pj[1] = -2.0f * ups_jy / (vh == 0 ? 1 : vh);
         }
         vkCmdPushConstants(cb, pr->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pj, pj);
+        if (maxwell_vs_raw_attribs) vkCmdPushConstants(cb, pr->layout, VK_SHADER_STAGE_VERTEX_BIT, 16, sizeof vfmt, vfmt);
         set_viewport(vx + (jit_vp ? ups_jx : 0), vp[1] * vp_sy + vp_oy + (jit_vp ? ups_jy : 0), vw, vh, zn, zf);
         if (g_debug_frame) {
             VkRect2D sr = scissor_rect();
