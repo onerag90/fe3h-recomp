@@ -249,6 +249,13 @@ void vk_log_memory(const char *why) {
 
 // ---- pipeline cache file (cache/vk_pipelines.bin)
 static size_t pcache_saved;  // bytes of the last save (or load)
+// One file per device setup: with pipeline libraries on (LARECOMP_VK_GPL) the device has other extensions and
+// features, and on an RX 9070 (driver 26.11.2) a pipeline cache filled that way, loaded without them, made the
+// start screen draw black and the game fault the GPU (and every later save carried it on).
+static const char *pcache_path(bool tmp) {
+    if (g_vk.gpl) return tmp ? "cache/vk_pipelines-gpl.bin.tmp" : "cache/vk_pipelines-gpl.bin";
+    return tmp ? "cache/vk_pipelines.bin.tmp" : "cache/vk_pipelines.bin";
+}
 void vk_pipeline_cache_save(void);
 static void *pipeline_cache_saver(void *a) {  // every 3 minutes, when it changed
     (void)a;
@@ -552,10 +559,10 @@ static void create_device(void) {
                                   .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = g_vk.qfam};
     VK_CHECK(vkCreateCommandPool(g_vk.dev, &pi, NULL, &g_vk.pool));
 
-    // pipeline cache: cache/vk_pipelines.bin (written by vk_pipeline_cache_save)
+    // pipeline cache: cache/vk_pipelines.bin, or vk_pipelines-gpl.bin (written by vk_pipeline_cache_save)
     size_t sz = 0;
     void *data = NULL;
-    FILE *fp = fopen("cache/vk_pipelines.bin", "rb");
+    FILE *fp = fopen(pcache_path(false), "rb");
     if (fp) {
         fseek(fp, 0, SEEK_END);
         sz = (size_t)ftell(fp);
@@ -589,12 +596,12 @@ void vk_pipeline_cache_save(void) {
         void *data = malloc(sz);
         if (data && vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, data) == VK_SUCCESS) {
             mkdir("cache", 0755);
-            FILE *f = fopen("cache/vk_pipelines.bin.tmp", "wb");
+            FILE *f = fopen(pcache_path(true), "wb");
             if (f) {
                 bool ok = fwrite(data, 1, sz, f) == sz;
                 ok = fclose(f) == 0 && ok;
                 if (ok) {  // (replaced in one step: no moment without a cache file)
-                    plat_replace_file("cache/vk_pipelines.bin.tmp", "cache/vk_pipelines.bin");
+                    plat_replace_file(pcache_path(true), pcache_path(false));
                     pcache_saved = sz;
                     LOG("[vk] pipeline cache: saved %zu bytes\n", sz);
                 }
