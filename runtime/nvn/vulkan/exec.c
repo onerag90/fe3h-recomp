@@ -24,8 +24,9 @@ enum { SK_CS_PROG, SK_CS_DEBUG, SK_NO_PROG, SK_PROG, SK_PROG_MIRROR, SK_FS_LIST,
 static const char *const skip_names[SK_N] = {"compute shader", "LARECOMP_SKIP_CS", "no program", "program", "program (mirror)",
                                              "LARECOMP_SKIP_FSHASH", "pot glow", "topology", "pipeline", "item cursor"};
 static uint64_t stat_skip_why[SK_N];
+static uint64_t stat_skip_tot[SK_N];  // (never reset: the [shader] totals line)
 static int skip_logged[SK_N];
-#define SKIP(why, ...) do { stat_skipped++; stat_skip_why[why]++; \
+#define SKIP(why, ...) do { stat_skipped++; stat_skip_why[why]++; stat_skip_tot[why]++; \
         if (skip_logged[why] < 5) { skip_logged[why]++; LOG("[skip] %s: ", skip_names[why]); LOG(__VA_ARGS__); } return; } while (0)
 static uint64_t stat_draws, stat_skipped, stat_passes, stat_dispatches, stat_wait_ns, stat_flushes, stat_feedback_copies;
 static uint64_t stat_upload_bytes;
@@ -47,6 +48,21 @@ static uint64_t op_counts[CMD_COUNT];
 bool g_debug_frame;
 static char stats_text[2048];
 static _Atomic uint64_t xlat_hits, xlat_misses, xlat_ns;  // (translations: cache/xlat, below)
+
+// First-use build timing: where the time of shader and pipeline builds goes, step by step - translation (xlat_*
+// above), GLSL to SPIR-V (shaders.c, vk_spirv_stats), shader modules, the driver's pipeline builds - per stats period
+// on the stats line, and as totals for the session in a [shader] totals line (renderer_stats, every 10 s while they
+// change). Builds for the prewarm (warm_build, warm_cs_build set in_prewarm) are counted apart: they don't hold up
+// draws. Times are summed over the worker threads, so they can add up to more than the time that passed.
+static __thread bool in_prewarm;
+static _Atomic uint64_t bt_mod_ns, bt_pipe_n, bt_pipe_ns, bt_pipe_slow, bt_pipe_slow_ns, bt_cs_n, bt_cs_ns, bt_warm_n, bt_warm_ns;
+static void bt_pipe(uint64_t ns, bool compute) {  // one pipeline built by the driver in ns
+    if (in_prewarm) { atomic_fetch_add(&bt_warm_n, 1); atomic_fetch_add(&bt_warm_ns, ns); return; }
+    if (compute) { atomic_fetch_add(&bt_cs_n, 1); atomic_fetch_add(&bt_cs_ns, ns); return; }
+    atomic_fetch_add(&bt_pipe_n, 1);
+    atomic_fetch_add(&bt_pipe_ns, ns);
+    if (ns >= 10000000ull) { atomic_fetch_add(&bt_pipe_slow, 1); atomic_fetch_add(&bt_pipe_slow_ns, ns); }  // (not from the driver's cache)
+}
 void vk_collect_dead(void);
 
 // ================================================================== submissions
@@ -931,6 +947,44 @@ const char *renderer_stats(void) {
             size_t n = strlen(stats_text);
             snprintf(stats_text + n, sizeof stats_text - n, ", waited %.0fms for shaders", w / 1e6);
         }
+        // first-use build timing (above xlat_hits): this period's steps, then the session's totals
+        uint64_t sh, sn, sns;
+        vk_spirv_stats(&sh, &sn, &sns);
+        uint64_t mns = atomic_exchange(&bt_mod_ns, 0), pn = atomic_exchange(&bt_pipe_n, 0), pns = atomic_exchange(&bt_pipe_ns, 0),
+                 ps = atomic_exchange(&bt_pipe_slow, 0), psns = atomic_exchange(&bt_pipe_slow_ns, 0),
+                 cn = atomic_exchange(&bt_cs_n, 0), cns = atomic_exchange(&bt_cs_ns, 0),
+                 wn = atomic_exchange(&bt_warm_n, 0), wns = atomic_exchange(&bt_warm_ns, 0);
+        if (sn || pn || cn) {
+            size_t n = strlen(stats_text);
+            snprintf(stats_text + n, sizeof stats_text - n,
+                     ", spirv %llu new %.0fms, modules %.0fms, pipelines %llu %.0fms (%llu over 10ms), compute %llu %.0fms",
+                     (unsigned long long)sn, sns / 1e6, mns / 1e6, (unsigned long long)pn, pns / 1e6, (unsigned long long)ps,
+                     (unsigned long long)cn, cns / 1e6);
+        }
+        if (wn) {
+            size_t n = strlen(stats_text);
+            snprintf(stats_text + n, sizeof stats_text - n, ", prewarm pipelines %llu %.0fms", (unsigned long long)wn, wns / 1e6);
+        }
+        static struct { uint64_t xn, xns, xh, sn, sns, sh, mns, pn, pns, ps, psns, cn, cns, wn, wns, wait; } T;
+        T.xn += miss; T.xns += ns; T.xh += hit; T.sn += sn; T.sns += sns; T.sh += sh; T.mns += mns; T.pn += pn; T.pns += pns;
+        T.ps += ps; T.psns += psns; T.cn += cn; T.cns += cns; T.wn += wn; T.wns += wns; T.wait += w;
+        static uint64_t logged_sum;
+        static double logged_t = -100;
+        uint64_t sum = T.xn + T.sn + T.pn + T.cn + T.wn + T.wait + stat_skip_tot[SK_PROG] + stat_skip_tot[SK_PROG_MIRROR] +
+                       stat_skip_tot[SK_PIPE] + stat_skip_tot[SK_CS_PROG];
+        double now = SDL_GetTicks() / 1000.0;
+        if (sum != logged_sum && now - logged_t >= 10.0) {
+            logged_sum = sum;
+            logged_t = now;
+            LOG("[shader] totals t=%.0f: translated %llu %.1f s (%llu cached), SPIR-V %llu new %.1f s (%llu cached), modules "
+                "%.1f s, pipelines %llu %.1f s (%llu over 10 ms, %.1f s of it), compute %llu %.1f s, prewarm pipelines %llu "
+                "%.1f s; waited %.1f s; draws skipped: program %llu, pipeline %llu, compute %llu\n", now,
+                (unsigned long long)T.xn, T.xns / 1e9, (unsigned long long)T.xh, (unsigned long long)T.sn, T.sns / 1e9,
+                (unsigned long long)T.sh, T.mns / 1e9, (unsigned long long)T.pn, T.pns / 1e9, (unsigned long long)T.ps,
+                T.psns / 1e9, (unsigned long long)T.cn, T.cns / 1e9, (unsigned long long)T.wn, T.wns / 1e9, T.wait / 1e9,
+                (unsigned long long)(stat_skip_tot[SK_PROG] + stat_skip_tot[SK_PROG_MIRROR]),
+                (unsigned long long)stat_skip_tot[SK_PIPE], (unsigned long long)stat_skip_tot[SK_CS_PROG]);
+        }
     }
     stat_feedback_copies = stat_upload_bytes = 0;
     if (gc_count) {
@@ -1721,6 +1775,7 @@ static void compile_program(void *arg) {
     uint64_t t0 = SDL_GetTicksNS();
     uint32_t *sv = vk_glsl_to_spirv(p->vi->msl, STAGE_VERTEX, "vs", &nv);
     uint32_t *sf = sv ? vk_glsl_to_spirv(glsl_override(p->fi->msl), STAGE_FRAGMENT, "fs", &nf) : NULL;
+    uint64_t t_spirv = SDL_GetTicksNS();
     if (!sv || !sf) { free(sv); free(sf); set_state(&p->state, 2); return; }
     p->nbinds = vk_reflect(sv, nv, p->binds, MAX_BIND);
     p->nbinds += vk_reflect(sf, nf, p->binds + p->nbinds, MAX_BIND - p->nbinds);
@@ -1729,7 +1784,8 @@ static void compile_program(void *arg) {
     free(sv);
     free(sf);
     p->layout = make_layout(p, 2, VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT);
-    slow_build_log("program vs/fs", p->code[1] ? p->code[1] : p->xh[1], p->fi->num_insts, t0, SDL_GetTicksNS());
+    if (!in_prewarm) atomic_fetch_add(&bt_mod_ns, SDL_GetTicksNS() - t_spirv);
+    slow_build_log("program vs/fs", p->code[1] ? p->code[1] : p->xh[1], p->fi->num_insts, t0, t_spirv);
     atomic_fetch_add(&stat_compiles, 1);
     set_state(&p->state, p->vs && p->fs ? 1 : 2);
 }
@@ -2088,6 +2144,7 @@ static void build_pipeline(void *arg) {
                                        .pColorBlendState = &cb, .pDynamicState = &dy, .layout = k->prog->layout};
     uint64_t t0 = SDL_GetTicksNS();
     VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &pp->pipe);
+    bt_pipe(SDL_GetTicksNS() - t0, false);
     slow_build_log("pipeline of vs/fs", k->prog->code[1] ? k->prog->code[1] : k->prog->xh[1], k->prog->fi ? k->prog->fi->num_insts : 0, t0, t0);
     if (r != VK_SUCCESS) {
         static int n;
@@ -2203,6 +2260,7 @@ static void warm_done(int n) {
 static void warm_build(void *arg) {  // one recorded program and its pipelines (a worker, low priority)
     WarmProg *w = arg;
     if (atomic_exchange(&w->taken, 1)) return;  // (already built: the game needed it first, warm_find)
+    in_prewarm = true;  // (build timing: counted apart)
     Prog *p = w->p;
     p->vi = xlat_load(w->vxh);
     p->fi = p->vi ? xlat_load(w->fxh) : NULL;
@@ -2218,6 +2276,7 @@ static void warm_build(void *arg) {  // one recorded program and its pipelines (
         if (atomic_load(&p->state) == 1) build_pipeline(w->pipes[i]);
         else set_state(&w->pipes[i]->state, 2);
     }
+    in_prewarm = false;
     warm_done(1);
 }
 
@@ -3658,6 +3717,7 @@ static void build_compute(void *arg) {
                                                 .pSpecializationInfo = &spec},
                                       .layout = cp->p.layout};
     VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
+    bt_pipe(SDL_GetTicksNS() - t_spirv, true);  // (with its module and layout)
     slow_build_log("compute shader", cp->p.code[0], cp->si->num_insts, t0, t_spirv);
     atomic_fetch_add(&stat_compiles, 1);
     if (r == VK_SUCCESS) warm_cs_record(cp);
@@ -3720,7 +3780,9 @@ static void warm_cs_build(void *arg) {
         return;
     }
     cp->p.vi = cp->si;
+    in_prewarm = true;  // (build timing: counted apart)
     build_compute(cp);
+    in_prewarm = false;
 }
 
 static void warm_cs_queue(WarmCs *w, bool low) {

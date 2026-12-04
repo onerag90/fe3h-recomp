@@ -1,9 +1,11 @@
 // GLSL -> SPIR-V (shaderc), descriptor layouts from the SPIR-V itself, translated NVN programs, built-in shaders.
 #include <pthread.h>
 #include <shaderc/shaderc.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #include "shaders.h"
 
@@ -108,6 +110,20 @@ static uint32_t *no_contraction(uint32_t *spv, size_t *nwords) {
     return out;
 }
 
+// (first-use build timing) GLSL -> SPIR-V: from the disk cache, compiled, and the compiles' time. Read and reset once
+// per stats period by exec.c (vk_spirv_stats).
+static _Atomic uint64_t spv_hits, spv_new, spv_new_ns;
+static uint64_t now_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+void vk_spirv_stats(uint64_t *hits, uint64_t *made, uint64_t *ns) {
+    *hits = atomic_exchange(&spv_hits, 0);
+    *made = atomic_exchange(&spv_new, 0);
+    *ns = atomic_exchange(&spv_new_ns, 0);
+}
+
 // SPIR-V words of src, or NULL (error logged with the source). *nwords set on success. Thread-safe: one shaderc
 // compiler per thread (a shared one behind a lock serialised all the pipeline workers).
 // No spirv-opt by default: it rewrote the depth pre-pass and colour-pass vertex shaders differently enough that
@@ -118,7 +134,8 @@ uint32_t *vk_glsl_to_spirv(const char *src, int stage, const char *name, size_t 
     static int nocache = -1;
     if (nocache < 0) nocache = getenv("LARECOMP_VK_NO_SPIRV_CACHE") != NULL;
     uint32_t *out = nocache ? NULL : cache_load(h, nwords);
-    if (out) return out;
+    if (out) { atomic_fetch_add(&spv_hits, 1); return out; }
+    uint64_t t0 = now_ns();
     static __thread shaderc_compiler_t comp;
     if (!comp) comp = shaderc_compiler_initialize();
     shaderc_compile_options_t o = shaderc_compile_options_initialize();
@@ -139,6 +156,8 @@ uint32_t *vk_glsl_to_spirv(const char *src, int stage, const char *name, size_t 
         if (!nocache) cache_store(h, out, *nwords);
     }
     shaderc_result_release(r);
+    atomic_fetch_add(&spv_new, 1);
+    atomic_fetch_add(&spv_new_ns, now_ns() - t0);
     return out;
 }
 
