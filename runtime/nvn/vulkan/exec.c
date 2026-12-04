@@ -1762,6 +1762,32 @@ static ShaderInfo *translate_cached(const uint8_t *blob, size_t max_size, int st
     atomic_fetch_add(&xlat_ns, SDL_GetTicksNS() - t0);
     atomic_fetch_add(&xlat_misses, 1);
     if (h) xlat_store(h, si);
+    // (test, LARECOMP_LOG_KEYS=1) each new translation's key where it differs from the default --prepare-shaders uses:
+    // a shader in both logs under the same hash with different keys is a variant the precompile missed
+    static int log_keys = -1;
+    if (log_keys < 0) log_keys = getenv("LARECOMP_LOG_KEYS") && atoi(getenv("LARECOMP_LOG_KEYS"));
+    if (log_keys && si->msl && stage != STAGE_COMPUTE) {
+        char b[512];
+        int bn = 0;
+        if (stage == STAGE_VERTEX) {
+            int unread = 0;
+            for (int i = 0; i < 32; i++) {
+                if (!key->attr_kind[i]) continue;
+                if (si->attr_mask & (1u << i))
+                    bn += snprintf(b + bn, sizeof b - bn, " a%d %s", i, key->attr_kind[i] == 1 ? "sint" : "uint");
+                else unread++;
+            }
+            if (unread) bn += snprintf(b + bn, sizeof b - bn, " (+%d unread integer inputs)", unread);
+            LOG("[key] vs %016llx: integer inputs%s%s%s\n", (unsigned long long)si->scf_hash, bn ? ":" : ": none",
+                b, key->depth_minus_one && !key->flip_y && !key->flip_x ? "" : " (depth / flip differ)");
+        } else {
+            for (int i = 0; i < 8; i++)
+                if (key->rt_kind[i]) bn += snprintf(b + bn, sizeof b - bn, " rt%d %s", i, key->rt_kind[i] == 1 ? "sint" : "uint");
+            LOG("[key] fs %016llx: vs outputs %08x, integer targets%s%s, buffer textures %08x%s\n",
+                (unsigned long long)si->scf_hash, key->vs_out_mask, bn ? ":" : ": none", b, key_buf_mask(key),
+                key->flip_y || key->flip_x ? " (flip differs)" : "");
+        }
+    }
     return si;
 }
 

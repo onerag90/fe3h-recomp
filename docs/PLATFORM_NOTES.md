@@ -487,10 +487,18 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   bugs; fixed memory kept per program (translations and modules freed after each) and a de-dup table that could fill.
   Implemented and compile-checked, not run yet. Test: clear both caches, prepare, then the same route; in play,
   "translated N (M cached)" shows the keys the precompile missed, and the library time and skips show what is left.
+- **0093 run (RX 9070, AMD + our caches cleared):** prepare 69 s (files 30 s; 329 vertex + 717 fragment shaders,
+  1,777 programs, 1,157 libraries, none failed). Then the same route: translations 409 found ready, 140 new; libraries
+  in play 16.7 s (0092 cold: 38.3 s), waited 3.7 s (5.5), program skips 6,408 (8,788); compute 18 s (not covered).
+  **No felt difference:** the shaders still built in play are the ones met on entering new areas. Several new vertex
+  shaders in play carry the same hashes as prepared ones, so their keys differ (guess: integer vertex inputs, as bone
+  indices of animated models). 0094 logs the keys to confirm.
+- **0094 (log only, `LARECOMP_LOG_KEYS=1`):** each new translation's key where it differs from the precompile's default
+  (vertex: integer inputs read; fragment: vertex outputs, integer targets, buffer textures).
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.
-- **Next:** run 0093 (above); then the start-screen option (launch straight in, or prepare all shaders first; 10-15 min
+- **Next:** 0094 cold run with the precompile; then make the missed variants ready (depends on what it shows); then the start-screen option (launch straight in, or prepare all shaders first; 10-15 min
   judged acceptable for players, the guess is 1-3).
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
