@@ -313,6 +313,38 @@ static void create_device(void) {
             if (!extension_enabled(ext, n_ext, ue[i])) ext[n_ext++] = ue[i];
     }
     LOG("[vk] depth bias control: %s%s\n", g_vk.bias_unorm ? "yes" : "no", g_vk.bias_exact ? " (exact)" : "");
+    {   // (log only, nothing enabled) ways around building a whole pipeline per render state, for the first-run
+        // stutter work: pipeline libraries (shader stages compiled once, linked per state), shader objects, and
+        // extended dynamic state 3 (blend and write-mask state set at draw time: fewer pipelines per program)
+        bool gpl_ext = has_ext(ep, ne, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) &&
+                       has_ext(ep, ne, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
+        bool so_ext = has_ext(ep, ne, VK_EXT_SHADER_OBJECT_EXTENSION_NAME);
+        bool eds3_ext = has_ext(ep, ne, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
+        VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT gplf = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
+        VkPhysicalDeviceShaderObjectFeaturesEXT sof = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_OBJECT_FEATURES_EXT};
+        VkPhysicalDeviceExtendedDynamicState3FeaturesEXT e3f = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
+        void *fchain = NULL;
+        if (gpl_ext) { gplf.pNext = fchain; fchain = &gplf; }
+        if (so_ext) { sof.pNext = fchain; fchain = &sof; }
+        if (eds3_ext) { e3f.pNext = fchain; fchain = &e3f; }
+        VkPhysicalDeviceFeatures2 lf = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = fchain};
+        vkGetPhysicalDeviceFeatures2(g_vk.phys, &lf);
+        VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT gplp = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_PROPERTIES_EXT};
+        VkPhysicalDeviceProperties2 lp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = gpl_ext ? &gplp : NULL};
+        vkGetPhysicalDeviceProperties2(g_vk.phys, &lp);
+        bool gpl = gpl_ext && gplf.graphicsPipelineLibrary;
+        LOG("[vk] pipeline libraries: %s%s%s; shader objects: %s; dynamic blend / write mask (EDS3): %s\n",
+            gpl ? "yes" : "no", gpl ? (gplp.graphicsPipelineLibraryFastLinking ? ", fast linking" : ", no fast linking") : "",
+            gpl && gplp.graphicsPipelineLibraryIndependentInterpolationDecoration ? ", independent interpolation" : "",
+            so_ext && sof.shaderObject ? "yes" : "no",
+            eds3_ext && e3f.extendedDynamicState3ColorBlendEnable && e3f.extendedDynamicState3ColorBlendEquation &&
+                    e3f.extendedDynamicState3ColorWriteMask
+                ? "yes"
+                : "no");
+    }
     VkPhysicalDeviceDepthBiasControlFeaturesEXT dbc = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT,
                                                        .depthBiasControl = VK_TRUE,
                                                        .leastRepresentableValueForceUnormRepresentation = VK_TRUE,
