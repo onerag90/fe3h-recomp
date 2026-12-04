@@ -541,6 +541,13 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   control section (that holds for graphics).
 - **0099 (log only):** in play, where each compute shader's code starts relative to its control section (and the same
   for the first graphics programs, expected 0x850); in the precompile, why compute candidates fail.
+- **0099 run (RX 9070, warm):** in play the offsets are meaningless (tens of MB, mostly negative, graphics too): the
+  game keeps code and control sections in separate memory, so play can't show the file layout. The precompile log
+  showed zeros where the compute code was expected (`unknown instruction 0000000000000000 at 0x8`): padding first.
+  Seen in play: compute code addresses are all 0x100-aligned, and every constant offset is a multiple of 0x100.
+- **0100 (test):** the precompile searches past the zeros: the first spot up to 0x1000 bytes further whose code ends
+  within the 0x100 bytes before the constant offset. Logs how far each was found (in 0x100 bands) and how many were
+  not found, to replace the search with the real rule. A guess: not run yet.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.

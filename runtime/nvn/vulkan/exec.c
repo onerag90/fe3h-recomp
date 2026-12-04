@@ -2911,6 +2911,26 @@ static bool prep_ctrl_ok(const uint8_t *ctrl) {
 }
 static void prep_cs(const uint8_t *code, size_t max, const uint32_t local[3]);  // (compute: below, beside build_compute)
 
+// Compute code doesn't sit right after its control section in the game's files: zeros come first (padding, so the
+// code starts at a round position). Searched for: the first spot after the control section (up to PREP_CS_SEARCH
+// bytes further) whose code, read up to its end, ends within the 0x100 bytes before the constant offset (where play
+// reads the code's end, objects.c set_shaders). 0: none found. (Test, LARECOMP prepare only: the counts per
+// distance are logged, to replace the search by the real rule once it's known.)
+#define PREP_CS_SEARCH 0x1000
+static int prep_cs_at[PREP_CS_SEARCH / 0x100 + 1], prep_cs_nofind, prep_cs_at_n;
+static uint32_t prep_cs_at_list[12];
+static size_t prep_cs_find(const uint8_t *ctrl, size_t have, uint32_t cmax) {
+    if (cmax < 0x20 || cmax > PREP_MAX) return 0;
+    for (size_t at = PREP_CTRL; at <= PREP_CTRL + PREP_CS_SEARCH && at + cmax <= have; at += 8) {
+        const uint64_t *w = (const uint64_t *)(ctrl + at);
+        if (!w[0] || !w[1]) continue;  // (padding; a bundle starts with its scheduling word, then an instruction)
+        if (*(const uint32_t *)w == 0x98761234u) return 0;  // (the next control section: none)
+        size_t n = maxwell_input_size(ctrl + at, cmax, STAGE_COMPUTE);
+        if (n && n <= cmax && n + 0x100 > cmax) return at;
+    }
+    return 0;
+}
+
 // cmax: the control section's constant offset (the code's end as play reads it, objects.c set_shaders), 0 if none
 static int prep_shader(const uint8_t *code, size_t avail, size_t cmax) {  // index into prep_sh (de-duplicated), -1: not a shader
     size_t max = cmax ? cmax : PREP_MAX;
@@ -3018,7 +3038,7 @@ static void prep_file(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return;
     prep_nfiles++;
-    enum { CHUNK = 64 << 20, KEEP = PREP_MAX + PREP_CTRL + 0x40 };  // (a marker near a chunk's end: read on with the next)
+    enum { CHUNK = 64 << 20, KEEP = PREP_MAX + PREP_CTRL + PREP_CS_SEARCH + 0x40 };  // (a marker near a chunk's end: read on with the next)
     uint8_t *buf = malloc(CHUNK + KEEP);
     size_t have = 0;
     int vrun[PREP_VRUN], nv = 0;
@@ -3061,13 +3081,16 @@ static void prep_file(const char *path) {
             if (!q) break;
             p = (size_t)(q - buf);
             if (p + PREP_CTRL + 8 > have || !prep_ctrl_ok(q)) continue;
-            const uint8_t *code = q + PREP_CTRL;
-            if (*(const uint32_t *)code == 0x12345678u) continue;  // (graphics: above)
+            if (*(const uint32_t *)(q + PREP_CTRL) == 0x12345678u) continue;  // (graphics: above)
             uint32_t cmax = *(const uint32_t *)(q + 0x700), local[3];
             for (int k = 0; k < 3; k++) { local[k] = *(const uint32_t *)(q + 0x748 + 4 * k); if (!local[k]) local[k] = 1; }
-            size_t avail = have - p - PREP_CTRL, max = cmax ? cmax : PREP_MAX;
+            size_t at = prep_cs_find(q, have - p, cmax);
+            if (!at) { prep_cs_nofind++; p += PREP_CTRL - 1; continue; }
+            prep_cs_at[(at - PREP_CTRL) >> 8]++;
+            if (prep_cs_at_n < 12) prep_cs_at_list[prep_cs_at_n++] = (uint32_t)at;
+            size_t avail = have - p - at, max = cmax ? cmax : PREP_MAX;
             if (max > avail) max = avail;
-            prep_cs(code, max, local);
+            prep_cs(q + at, max, local);
             p += PREP_CTRL - 1;
         }
         if (!eof) { memmove(buf, buf + lim - PREP_CTRL, have - lim + PREP_CTRL); have -= lim - PREP_CTRL; start = PREP_CTRL; }
@@ -3134,6 +3157,14 @@ void vk_prepare_shaders(const char *root) {
         (unsigned long long)atomic_load(&xlat_hits), libs, (unsigned long long)atomic_load(&bt_lib_reused));
     LOG("[prepare] compute shaders: %d built (with their buffer-texture variants), %d very large ones skipped as in play, "
         "%d not translated or not built\n", atomic_load(&prep_cs_ok), atomic_load(&prep_cs_big), atomic_load(&prep_cs_fail));
+    {   // (test) where each compute shader's code was found: distance after its control section, in 0x100 bands
+        char b[512]; int o = 0;
+        for (int i = 0; i <= PREP_CS_SEARCH / 0x100; i++) o += snprintf(b + o, sizeof b - o, " %d", prep_cs_at[i]);
+        LOG("[prepare] compute code found 0x850 + 0x000, 0x100, ... 0x1000 bytes after its control section:%s; not found %d\n", b, prep_cs_nofind);
+        o = 0;
+        for (int i = 0; i < prep_cs_at_n; i++) o += snprintf(b + o, sizeof b - o, " %#x", prep_cs_at_list[i]);
+        LOG("[prepare] the first distances:%s\n", b);
+    }
     vk_pipeline_cache_save();
 }
 
