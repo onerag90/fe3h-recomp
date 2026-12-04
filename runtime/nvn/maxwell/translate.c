@@ -2660,40 +2660,50 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
 // are read until one isn't an instruction of this shader (the end of the table; a word past it that still looks like
 // one only adds a harmless case). False: not that shape (the register set some other way, no constants, nothing
 // valid) - the caller labels every instruction as before. LARECOMP_BRX_ALL_LABELS=1: always every instruction.
-static bool brx_table_labels(const uint8_t *code, size_t i, size_t end, const uint8_t *blob, size_t const_offset, uint8_t *label) {
-    static int all = -1;
-    if (all < 0) { const char *e = getenv("LARECOMP_BRX_ALL_LABELS"); all = e && atoi(e) != 0; }
-    if (all || const_offset >= 0x10000 || const_offset < 0x80) return false;  // (0x10000: no constants known)
+// Where the BRX at instruction i reads its jump table, as an offset into the constants; -1: not that shape
+static int64_t brx_table_offset(const uint8_t *code, size_t i, size_t const_offset) {
+    if (const_offset >= 0x10000 || const_offset < 0x80) return -1;  // (0x10000: no constants known)
     uint64_t brx = ((const uint64_t *)code)[i];
     int ra = (int)bits(brx, 8, 8);
-    int64_t imm = sbits(brx, 20, 24);
-    if (ra == RZ) return false;
+    if (ra == RZ) return -1;
     // the instruction that set ra: an LDC from cb1 within the few before, nothing else writing ra (or a branch) between
-    int64_t table = -1;
     for (size_t k = i, seen = 0; k-- > 0 && seen < 32;) {
         if (k % 4 == 0) continue;  // (scheduling words)
         seen++;
         uint64_t w = ((const uint64_t *)code)[k];
         if ((w & 0xfff0000000000000ull) >= 0xe200000000000000ull && (w & 0xfff0000000000000ull) <= 0xe350000000000000ull)
-            return false;  // flow control between: not straight-line
+            return -1;  // flow control between: not straight-line
         if ((w & 0xfff8000000000000ull) == 0xef90000000000000ull && (int)bits(w, 0, 8) == ra) {  // LDC ra, c[idx][Rx + off]
-            if (bits(w, 36, 5) != 1 || bits(w, 48, 3) != 4) return false;  // (cb1, 32-bit)
-            table = (int64_t)bits(w, 20, 16);
-            break;
+            if (bits(w, 36, 5) != 1 || bits(w, 48, 3) != 4) return -1;  // (cb1, 32-bit)
+            return (int64_t)bits(w, 20, 16);
         }
-        if ((int)bits(w, 0, 8) == ra) return false;  // (something else may write ra: unknown)
+        if ((int)bits(w, 0, 8) == ra) return -1;  // (something else may write ra: unknown)
     }
+    return -1;
+}
+// Entry k of a jump table: the target's byte offset, -1 past the table's end (an entry that isn't an instruction here)
+static int64_t brx_entry(const uint8_t *tab, int k, size_t i, int64_t imm, size_t end) {
+    int32_t v;
+    memcpy(&v, tab + 4 * k, 4);
+    int64_t t = (int64_t)i * 8 + 8 + v + imm;
+    if (t < 8 || (t & 7) || (size_t)(t / 8) >= end) return -1;
+    t = norm_target(t);  // (as the BRX itself does at run time)
+    if ((size_t)(t / 8) >= end) return -1;
+    return t;
+}
+static bool brx_table_labels(const uint8_t *code, size_t i, size_t end, const uint8_t *blob, size_t const_offset, uint8_t *label) {
+    static int all = -1;
+    if (all < 0) { const char *e = getenv("LARECOMP_BRX_ALL_LABELS"); all = e && atoi(e) != 0; }
+    if (all) return false;
+    int64_t table = brx_table_offset(code, i, const_offset);
     if (table < 0) return false;
+    int64_t imm = sbits(((const uint64_t *)code)[i], 20, 24);
     const uint8_t *tab = blob + const_offset + table;
     uint8_t *mark = calloc(end + 4, 1);
     int n = 0;
     for (int k = 0; k < 256; k++) {
-        int32_t v;
-        memcpy(&v, tab + 4 * k, 4);
-        int64_t t = (int64_t)i * 8 + 8 + v + imm;
-        if (t < 8 || (t & 7) || (size_t)(t / 8) >= end) break;
-        t = norm_target(t);  // (as the BRX itself does at run time)
-        if ((size_t)(t / 8) >= end) break;
+        int64_t t = brx_entry(tab, k, i, imm, end);
+        if (t < 0) break;
         mark[t / 8] = 1;
         n++;
     }
@@ -3180,7 +3190,7 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     return info;
 }
 
-size_t maxwell_input_size(const uint8_t *blob, size_t max_size, int stage) {
+static size_t input_size(const uint8_t *blob, size_t max_size, int stage, bool brx_ok, size_t *end_out) {
     const uint8_t *code = stage == STAGE_COMPUTE ? blob : blob + 0x80;
     size_t n = (max_size - (size_t)(code - blob)) / 8;
     if (n > 65536) n = 65536;
@@ -3192,11 +3202,35 @@ size_t maxwell_input_size(const uint8_t *blob, size_t max_size, int stage) {
         if (w == 0 && i > 4) break;
         end = i + 1;
     }
-    for (size_t i = 0; i < end; i++)  // BRX: its jump table sits in the constants after the code
+    if (end_out) *end_out = end;
+    for (size_t i = 0; i < end && !brx_ok; i++)  // BRX: its jump table sits in the constants after the code
         if (i % 4 && (((const uint64_t *)code)[i] & 0xfff0000000000000ull) == 0xe250000000000000ull) return 0;
     size_t words = (end + 3) & ~(size_t)3;  // (whole bundles: their scheduling words too)
     if (words > n) words = n;
     return (size_t)(code - blob) + words * 8;
+}
+size_t maxwell_input_size(const uint8_t *blob, size_t max_size, int stage) { return input_size(blob, max_size, stage, false, NULL); }
+
+size_t maxwell_brx_input(const uint8_t *blob, size_t max_size, int stage, uint64_t *h) {
+    size_t end = 0, n = input_size(blob, max_size, stage, true, &end);  // (end: as maxwell_translate finds it)
+    if (!n) return 0;
+    const uint8_t *code = stage == STAGE_COMPUTE ? blob : blob + 0x80;
+    uint64_t x = 0xcbf29ce484222325ull ^ (uint64_t)max_size;  // (where the constants start: whether tables are read at all)
+    x *= 0x100000001B3ull;
+    for (size_t i = 0; i < end; i++) {
+        if (i % 4 == 0 || (((const uint64_t *)code)[i] & 0xfff0000000000000ull) != 0xe250000000000000ull) continue;
+        int64_t table = brx_table_offset(code, i, max_size);
+        x = (x ^ (uint64_t)i ^ (uint64_t)(table + 1) << 32) * 0x100000001B3ull;
+        if (table < 0) continue;
+        const uint8_t *tab = blob + max_size + table;
+        int64_t imm = sbits(((const uint64_t *)code)[i], 20, 24);
+        for (int k = 0; k < 256; k++) {  // (the entries the translator reads, the one ending the table too)
+            for (int b = 0; b < 4; b++) { x ^= tab[4 * k + b]; x *= 0x100000001B3ull; }
+            if (brx_entry(tab, k, i, imm, end) < 0) break;
+        }
+    }
+    *h = x;
+    return n;
 }
 
 void maxwell_free(ShaderInfo *s) {

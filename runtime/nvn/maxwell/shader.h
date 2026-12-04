@@ -162,5 +162,8 @@ void maxwell_free(ShaderInfo *s);
 // The bytes maxwell_translate reads of a program (header, SPH and code up to its end, as it finds it): what a cached
 // translation is keyed on. 0 when the result also depends on bytes past that (a BRX jump table in the constants).
 size_t maxwell_input_size(const uint8_t *blob, size_t max_size, int stage);
+// The same for a program with a BRX: its size, with *h a hash of the jump-table entries the translator reads (in the
+// constants at blob + max_size) - to key it together with the code. 0: not a program.
+size_t maxwell_brx_input(const uint8_t *blob, size_t max_size, int stage, uint64_t *h);
 // Disassemble for debugging (writes text to f).
 void maxwell_disassemble(const uint8_t *code, size_t max_size, int stage, void *file);

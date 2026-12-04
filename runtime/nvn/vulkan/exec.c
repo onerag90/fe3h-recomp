@@ -1709,6 +1709,24 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     return h;
 }
 
+// A program's cache key: xlat_hash of the bytes the translator reads. A program with a BRX also reads its jump table
+// from the constants: keyed on those entries too (maxwell_brx_input), so it is cached and prewarmed like the others
+// (it used to be translated again in every session, on the drawing thread: 40-70 ms in a battle on an RX 9070).
+// 0: not cached.
+static uint64_t xlat_key(const uint8_t *blob, size_t max_size, int stage, const ShaderKey *key) {
+    size_t n = maxwell_input_size(blob, max_size, stage);
+    if (n) return xlat_hash(blob, n, stage, key);
+    static int all = -1;  // (LARECOMP_BRX_ALL_LABELS, debugging: the tables aren't read, so not cached this way)
+    if (all < 0) all = getenv("LARECOMP_BRX_ALL_LABELS") && atoi(getenv("LARECOMP_BRX_ALL_LABELS"));
+    if (all) return 0;
+    uint64_t bh = 0;
+    n = maxwell_brx_input(blob, max_size, stage, &bh);
+    if (!n) return 0;
+    uint64_t h = xlat_hash(blob, n, stage, key) ^ 0x42525854424c4521ull;  // ("BRXTBLE!": apart from the same code without)
+    for (int i = 0; i < 8; i++) { h ^= (bh >> (8 * i)) & 0xff; h *= 0x100000001B3ull; }
+    return h;
+}
+
 static ShaderInfo *xlat_load(uint64_t h) {
     char path[64];
     snprintf(path, sizeof path, "cache/xlat/%016llx.bin", (unsigned long long)h);
@@ -1751,8 +1769,7 @@ static void xlat_store(uint64_t h, const ShaderInfo *si) {
 static ShaderInfo *translate_cached(const uint8_t *blob, size_t max_size, int stage, const ShaderKey *key, uint64_t *hash) {
     static int off = -1;
     if (off < 0) off = getenv("LARECOMP_VK_NO_XLAT_CACHE") != NULL;
-    size_t n = off || maxwell_dbg_code ? 0 : maxwell_input_size(blob, max_size, stage);  // (debugging: not cached)
-    uint64_t h = n ? xlat_hash(blob, n, stage, key) : 0;
+    uint64_t h = off || maxwell_dbg_code ? 0 : xlat_key(blob, max_size, stage, key);  // (debugging: not cached)
     if (hash) *hash = h;
     ShaderInfo *si = h ? xlat_load(h) : NULL;
     if (si) { atomic_fetch_add(&xlat_hits, 1); return si; }
@@ -2768,14 +2785,13 @@ static Prog *warm_find(NvnProgram *np, const ShaderKey *vkey, const ShaderKey *f
     const uint8_t *vc = (const uint8_t *)(uintptr_t)np->stages[0].code_addr, *fc = (const uint8_t *)(uintptr_t)np->stages[1].code_addr;
     size_t vmax = np->stages[0].const_offset ? np->stages[0].const_offset : 0x10000;
     size_t fmax = np->stages[1].const_offset ? np->stages[1].const_offset : 0x10000;
-    size_t vn = maxwell_input_size(vc, vmax, STAGE_VERTEX);
-    if (!vn) return NULL;
-    uint64_t vxh = xlat_hash(vc, vn, STAGE_VERTEX, vkey);
+    uint64_t vxh = xlat_key(vc, vmax, STAGE_VERTEX, vkey);
+    if (!vxh) return NULL;
     ShaderKey fk = *fkey;
     if (!warm_vs_mask(vxh, &fk.vs_out_mask)) return NULL;
-    size_t fn = maxwell_input_size(fc, fmax, STAGE_FRAGMENT);
-    if (!fn) return NULL;
-    WarmProg *w = warm_prog_slot(vxh, xlat_hash(fc, fn, STAGE_FRAGMENT, &fk), false);
+    uint64_t fxh = xlat_key(fc, fmax, STAGE_FRAGMENT, &fk);
+    if (!fxh) return NULL;
+    WarmProg *w = warm_prog_slot(vxh, fxh, false);
     if (!w) return NULL;
     if (!atomic_load(&w->taken)) run_job(warm_build, w);  // (needed now: ahead of the rest of the prewarm)
     return w->p;

@@ -571,7 +571,17 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   (the large ones too), are in neither form in the readable files: probably compressed, or in the program. A file
   scan can't reach them; play records them for the prewarm (cache/warm_cs.bin) as before.
 - **0104:** the 0100-0103 search and probe removed; compute code read 0x848 bytes after its control section;
-  compute shaders over 4,000 instructions skipped before translation. Not run yet.
+  compute shaders over 4,000 instructions skipped before translation.
+- **0104 runs (RX 9070):** precompile: 144 compute shaders built (31 false matches on text, harmless), 130 s cold.
+  Cold play: in-play compute 20.9 s, nearly all the battle's (not in the readable files); libraries 6.3 s; the
+  monastery's compute only 0.8 s. Second play (prewarm): compute and libraries 0.0 s, waited 0.1 s, 60 fps except
+  two dips the user saw (an arrow hit, a spell): frames of 141 / 79 ms with 40-70 ms of translation on the drawing
+  thread. Those shaders have a BRX: never cached (maxwell_input_size 0), so translated again every session and never
+  prewarmed - the large 3971-instruction one built for 10+ s again too. The precompile stays unable to reach the
+  battle's shaders; the prewarm covers them from the second time on.
+- **0105:** programs with a BRX are cached, keyed on their code plus the jump-table entries the translator reads
+  (maxwell_brx_input); so prewarmed too. The precompile still skips them (it doesn't copy the constants). New
+  TRANSLATOR_ID: every cache rebuilt once. Not run yet.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.
