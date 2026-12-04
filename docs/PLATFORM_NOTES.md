@@ -704,6 +704,31 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   constants stay compatible. Logs `[vk] menus: ImGui's pipeline with plain varyings`. `LARECOMP_VK_IMGUI_PLAIN=1 / 0`
   forces it on / off in any mode. Compile-checked (clang++), not run yet. Test: libraries on, our cache moved away,
   AMD's reset: start screen visible, then F1 in play.
+- **0115 runs (RX 9070, pipeline libraries + raw inputs, our cache moved away and AMD's reset):**
+  - First play (Prepare Shaders 133 s, then monastery + battle): start screen and F1 menu drawn; libraries in play
+    5.5 s, waited 2.3 s, battle compute built in play 16.2 s (0097's cold run: 6.0 s, 2.5 s, 19.2 s). The user saw two
+    monastery spots (shaders not in the readable files) and dips at the arrow hit and the spell (the battle's compute
+    shaders, built for the first time; the 3971-instruction one 10+ s): session 11's first-run state, not a regression.
+  - Second play, nothing cleared (`run-0115-b.log`): monastery 60 fps with nothing translated; battle one 88 ms frame
+    on entry (2 new translations: effects the first run, full of crits, never showed), otherwise worst frame 36 ms;
+    the 3971-instruction compute shader still builds 10+ s every session, its effect skipped meanwhile. Quit to Start
+    Screen + Play: the start screen came back. As session 11's steady run (0106).
+  - **Accepted on the RX 9070 with pipeline libraries on.** Not seen: RX 6800 XT (which had the black screen too),
+    RTX 3050 Ti.
+- **Open: a plain start after pipeline-libraries sessions can hang** (RX 9070). After the 0115 runs, a plain start
+  (`LARECOMP_VK_GPL` not set, by mistake) showed a black window that took no input (controller, F11); forcing our
+  ImGui pipeline in plain mode (`LARECOMP_VK_IMGUI_PLAIN=1`) didn't help. Last session's capture of such a hang
+  (`hang-stacks.txt`): the main thread inside AMD's shader compiler (`amdxc64.dll`, via `amdvlk64`) from
+  `vk_frame_begin` while recording the start of a frame (`vkCmdBeginRendering`, the window image cleared). Guess:
+  something AMD's own shader cache keeps from a libraries-on session is read back in a plain one (AMD's cache doesn't
+  seem to tell the two apart; 0110b only split ours). Resetting AMD's cache cleared it every time today. Note also:
+  ImGui still builds its own pipeline at startup even when ours is used, so a libraries-on session still compiles it.
+  - Next time it hangs: two stack captures ~10 s apart (`gdb -batch -p <PID> -ex "thread apply all bt"`, PID from
+    `ps -W | grep fe3hrecomp`); thread 1 in `amdxc64` both times = the driver's compiler stuck.
+  - Until understood: one mode per series of tests on a PC, AMD's cache reset when switching. No player is affected
+    (pipeline libraries are a test switch); it matters before they could ever become a default.
+- **Next:** the RX 6800 XT with 0115 (pipeline libraries on, after an AMD cache reset): start screen, Prepare Shaders,
+  the route twice; the RTX 3050 Ti likewise; the cross-mode hang (captures); the battle-effect layer.
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
