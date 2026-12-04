@@ -26,6 +26,7 @@
 #else
 #include "imgui_impl_vulkan.h"
 extern "C" bool vk_imgui_backend_init(void);  // runtime/nvn/vulkan/imgui_glue.cpp
+extern "C" uint64_t vk_imgui_pipeline(void);  // (0: ImGui's own; imgui_glue.cpp)
 #endif
 
 extern "C" {
@@ -1722,6 +1723,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     ImGui_ImplMetal_RenderDrawData(ImGui::GetDrawData(), cb, enc);
     [enc endEncoding];
 #else
-    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), (VkCommandBuffer)cmd);  // inside the window image's rendering
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), (VkCommandBuffer)cmd,  // inside the window image's rendering
+                                    (VkPipeline)(uintptr_t)vk_imgui_pipeline());
 #endif
 }

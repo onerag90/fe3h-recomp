@@ -61,6 +61,7 @@ bool vk_frame_begin(const float clear[4]);
 void vk_frame_end(const char *shot_path);
 void *vk_frame_cmd(void);
 bool vk_imgui_backend_init(void);
+uint64_t vk_imgui_pipeline(void);  // (0: ImGui's own; imgui_glue.cpp)
 void vk_imgui_backend_shutdown(void);
 uint64_t vk_imgui_texture_rgba(const void *rgba, int w, int h);
 // runtime/nvn/vulkan/exec.c: Prepare Shaders (the precompile, test: with pipeline libraries on)
@@ -2208,7 +2209,8 @@ extern "C" void launcher_run(const char *root) {
                 exit(0);
             }
 #else
-            ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), (VkCommandBuffer)vk_frame_cmd());
+            ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), (VkCommandBuffer)vk_frame_cmd(),
+                                            (VkPipeline)(uintptr_t)vk_imgui_pipeline());
             bool shot = shot_at && ++frame == shot_at;
             vk_frame_end(shot ? getenv("LARECOMP_SHOT_PATH") ? getenv("LARECOMP_SHOT_PATH") : "build/launcher.png" : NULL);
             if (shot) exit(0);

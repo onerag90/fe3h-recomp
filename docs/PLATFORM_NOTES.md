@@ -690,6 +690,20 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   showed: an empty cache of ours isn't black by itself, so something changed between then and 14:42 (AMD's cache
   reset? the 43.7 MB `cache-hang` holds start-screen pipelines built before then); (c) the GPU fault address
   `0xbeefdeadc000` looks like a filler value for an unbound or invalid resource (a guess: check AMD's meaning).
+- **Found: the black start screen is ImGui's own pipeline** (RX 9070, pipeline libraries on, raw inputs, our cache
+  moved away and AMD's reset, `--play`): the game drew normally, the F1 menu (the same ImGui pipeline) never showed.
+  The whole start screen is one ImGui pipeline drawing into the window image, so "everything black" is that pipeline
+  drawing nothing. It fits every earlier result: 0107's start screen showed because AMD's cache still held ImGui's
+  pipeline compiled without libraries; the 43.7 MB cache held such a copy too; 0110b's black plain starts loaded the
+  broken copy a libraries-on session had saved. The game's own pipelines (linked, and full builds) are fine.
+- **0115 (test): ImGui's pipeline in our own build with pipeline libraries on** (imgui_glue.cpp `vk_imgui_pipeline`,
+  passed to `ImGui_ImplVulkan_RenderDrawData` on the start screen and in the F1 menu; third_party/imgui untouched).
+  The same state as ImGui's, with its shaders rewritten: ImGui passes colour and texture coordinates between the
+  stages in a struct, which our translated shaders never do, and libraries-on mode changes how the driver joins the
+  stages (independent interpolation). A guess at the cause. Our layout is defined like ImGui's, so its sets and push
+  constants stay compatible. Logs `[vk] menus: ImGui's pipeline with plain varyings`. `LARECOMP_VK_IMGUI_PLAIN=1 / 0`
+  forces it on / off in any mode. Compile-checked (clang++), not run yet. Test: libraries on, our cache moved away,
+  AMD's reset: start screen visible, then F1 in play.
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
