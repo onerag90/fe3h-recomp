@@ -313,7 +313,11 @@ static void create_device(void) {
             if (!extension_enabled(ext, n_ext, ue[i])) ext[n_ext++] = ue[i];
     }
     LOG("[vk] depth bias control: %s%s\n", g_vk.bias_unorm ? "yes" : "no", g_vk.bias_exact ? " (exact)" : "");
-    {   // (log only, nothing enabled) ways around building a whole pipeline per render state, for the first-run
+    // (test) LARECOMP_VK_GPL=1 / 2: pipeline libraries enabled (exec.c), only where they link fast; chained into the
+    // device's features below
+    VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT gpl_on = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT, .graphicsPipelineLibrary = VK_TRUE};
+    {   // ways around building a whole pipeline per render state, for the first-run
         // stutter work: pipeline libraries (shader stages compiled once, linked per state), shader objects, and
         // extended dynamic state 3 (blend and write-mask state set at draw time: fewer pipelines per program)
         bool gpl_ext = has_ext(ep, ne, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) &&
@@ -344,6 +348,24 @@ static void create_device(void) {
                     e3f.extendedDynamicState3ColorWriteMask
                 ? "yes"
                 : "no");
+        const char *ge = getenv("LARECOMP_VK_GPL");
+        int want = ge && *ge ? atoi(ge) : 0;
+        if (want == 1 || want == 2) {
+            // (independent interpolation: the vertex and fragment libraries are compiled apart, and the translated
+            // vertex shaders don't repeat their fragment shaders' flat / noperspective decorations)
+            if (gpl && gplp.graphicsPipelineLibraryFastLinking && gplp.graphicsPipelineLibraryIndependentInterpolationDecoration) {
+                g_vk.gpl = want;
+                // (ext holds one slot per offered extension: never one twice)
+                if (!extension_enabled(ext, n_ext, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME))
+                    ext[n_ext++] = VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME;
+                if (!extension_enabled(ext, n_ext, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME))
+                    ext[n_ext++] = VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME;
+                LOG("[vk] pipeline libraries on (LARECOMP_VK_GPL=%d): new pipelines are linked%s\n", want,
+                    want == 1 ? ", then replaced by a full build in the background"
+                              : " only (no full builds this session; the next one's prewarm builds them in full)");
+            } else LOG("[vk] LARECOMP_VK_GPL=%d ignored: this GPU / driver lacks pipeline libraries with fast linking and "
+                       "independent interpolation\n", want);
+        }
     }
     VkPhysicalDeviceDepthBiasControlFeaturesEXT dbc = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT,
                                                        .depthBiasControl = VK_TRUE,
@@ -429,6 +451,7 @@ static void create_device(void) {
                                            .pNext = &f11};
     VkPhysicalDeviceFeatures2 f = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = fault ? (void *)&ff : (void *)&f11};
     if (g_vk.bias_unorm) { dbc.pNext = f.pNext; f.pNext = &dbc; }
+    if (g_vk.gpl) { gpl_on.pNext = f.pNext; f.pNext = &gpl_on; }
     VkPhysicalDeviceFeatures *b = &f.features, *h = &have.features;
     b->independentBlend = h->independentBlend;
     b->dualSrcBlend = h->dualSrcBlend;

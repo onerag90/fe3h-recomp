@@ -56,6 +56,8 @@ static _Atomic uint64_t xlat_hits, xlat_misses, xlat_ns;  // (translations: cach
 // draws. Times are summed over the worker threads, so they can add up to more than the time that passed.
 static __thread bool in_prewarm;
 static _Atomic uint64_t bt_mod_ns, bt_pipe_n, bt_pipe_ns, bt_pipe_slow, bt_pipe_slow_ns, bt_cs_n, bt_cs_ns, bt_warm_n, bt_warm_ns;
+// (LARECOMP_VK_GPL, "pipeline libraries" below) libraries built, pipelines linked, full builds replacing linked ones
+static _Atomic uint64_t bt_lib_n, bt_lib_ns, bt_link_n, bt_link_ns, bt_opt_n, bt_opt_ns;
 static void bt_pipe(uint64_t ns, bool compute) {  // one pipeline built by the driver in ns
     if (in_prewarm) { atomic_fetch_add(&bt_warm_n, 1); atomic_fetch_add(&bt_warm_ns, ns); return; }
     if (compute) { atomic_fetch_add(&bt_cs_n, 1); atomic_fetch_add(&bt_cs_ns, ns); return; }
@@ -965,12 +967,21 @@ const char *renderer_stats(void) {
             size_t n = strlen(stats_text);
             snprintf(stats_text + n, sizeof stats_text - n, ", prewarm pipelines %llu %.0fms", (unsigned long long)wn, wns / 1e6);
         }
-        static struct { uint64_t xn, xns, xh, sn, sns, sh, mns, pn, pns, ps, psns, cn, cns, wn, wns, wait; } T;
+        // (LARECOMP_VK_GPL) libraries built, pipelines linked on the drawing thread, full builds replacing linked ones
+        uint64_t ln = atomic_exchange(&bt_lib_n, 0), lns = atomic_exchange(&bt_lib_ns, 0), kn = atomic_exchange(&bt_link_n, 0),
+                 kns = atomic_exchange(&bt_link_ns, 0), on = atomic_exchange(&bt_opt_n, 0), ons = atomic_exchange(&bt_opt_ns, 0);
+        if (ln || kn || on) {
+            size_t n = strlen(stats_text);
+            snprintf(stats_text + n, sizeof stats_text - n, ", gpl libraries %llu %.0fms, linked %llu %.1fms, full behind links %llu %.0fms",
+                     (unsigned long long)ln, lns / 1e6, (unsigned long long)kn, kns / 1e6, (unsigned long long)on, ons / 1e6);
+        }
+        static struct { uint64_t xn, xns, xh, sn, sns, sh, mns, pn, pns, ps, psns, cn, cns, wn, wns, wait, ln, lns, kn, kns, on, ons; } T;
         T.xn += miss; T.xns += ns; T.xh += hit; T.sn += sn; T.sns += sns; T.sh += sh; T.mns += mns; T.pn += pn; T.pns += pns;
         T.ps += ps; T.psns += psns; T.cn += cn; T.cns += cns; T.wn += wn; T.wns += wns; T.wait += w;
+        T.ln += ln; T.lns += lns; T.kn += kn; T.kns += kns; T.on += on; T.ons += ons;
         static uint64_t logged_sum;
         static double logged_t = -100;
-        uint64_t sum = T.xn + T.sn + T.pn + T.cn + T.wn + T.wait + stat_skip_tot[SK_PROG] + stat_skip_tot[SK_PROG_MIRROR] +
+        uint64_t sum = T.xn + T.sn + T.pn + T.cn + T.wn + T.wait + T.ln + T.kn + T.on + stat_skip_tot[SK_PROG] + stat_skip_tot[SK_PROG_MIRROR] +
                        stat_skip_tot[SK_PIPE] + stat_skip_tot[SK_CS_PROG];
         double now = SDL_GetTicks() / 1000.0;
         if (sum != logged_sum && now - logged_t >= 10.0) {
@@ -984,6 +995,10 @@ const char *renderer_stats(void) {
                 T.psns / 1e9, (unsigned long long)T.cn, T.cns / 1e9, (unsigned long long)T.wn, T.wns / 1e9, T.wait / 1e9,
                 (unsigned long long)(stat_skip_tot[SK_PROG] + stat_skip_tot[SK_PROG_MIRROR]),
                 (unsigned long long)stat_skip_tot[SK_PIPE], (unsigned long long)stat_skip_tot[SK_CS_PROG]);
+            if (g_vk.gpl)
+                LOG("[shader] totals t=%.0f, pipeline libraries: %llu libraries %.1f s, %llu pipelines linked %.2f s, %llu full "
+                    "builds behind links %.1f s\n", now, (unsigned long long)T.ln, T.lns / 1e9, (unsigned long long)T.kn,
+                    T.kns / 1e9, (unsigned long long)T.on, T.ons / 1e9);
         }
     }
     stat_feedback_copies = stat_upload_bytes = 0;
@@ -1595,6 +1610,9 @@ typedef struct {
     uint64_t xh[2];     // the translations' cache hashes (cache/xlat): the program by content, 0 when not cached
     bool warm;          // prebuilt at launch (prewarm below)
     uint64_t waited_ns; // draws' time waiting for it to build (wait_built)
+    // (LARECOMP_VK_GPL) the shaders as pipeline libraries, built with the program (gpl_shader_libs): the vertex
+    // shader's pre-rasterization library (filled polygons) and the fragment shader's; NULL: full builds only
+    VkPipeline lib_vs, lib_fs;
     _Atomic int state;  // 0 building, 1 ready, 2 failed
 } Prog;
 
@@ -1769,6 +1787,73 @@ static const char *glsl_override(const char *src) {
     return ov;
 }
 
+// ================================================================== pipeline libraries (LARECOMP_VK_GPL, a test)
+// The first-run stutter is mostly the driver building whole pipelines, one per program and render state (0089: 353
+// pipelines, 34.9 s on a cold RX 9070). With VK_EXT_graphics_pipeline_library each shader is compiled once, as a
+// library built with its program (gpl_shader_libs); a pipeline is then a fast link of four libraries: those two, the
+// vertex input and the colour output (small ones, per state: gpl_small_lib). The link happens on the drawing thread at
+// the first draw that needs it (gpl_link), so no draw waits for the driver; with LARECOMP_VK_GPL=1 a full build then
+// replaces the linked pipeline in the background (gpl_optimize: a linked pipeline can run slower). Not linked, built
+// in full as before: line-mode draws, fragment shaders with per-sample inputs, any library or link that fails.
+// Approach after TOTK PC Recomp's (runtime/vk_pipeline.c, MIT); libraries use the program's own layout.
+static VkPipelineDynamicStateCreateInfo gpl_dyn(void) {
+    return (VkPipelineDynamicStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+                                              .dynamicStateCount = NDYN, .pDynamicStates = DYN};
+}
+
+// One library (flags: its part) from a create info that holds that part's state; NULL on failure
+static VkPipeline gpl_create(VkGraphicsPipelineCreateInfo *pi, VkGraphicsPipelineLibraryFlagsEXT part, bool count) {
+    VkGraphicsPipelineLibraryCreateInfoEXT gl = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
+                                                 .pNext = pi->pNext, .flags = part};
+    pi->pNext = &gl;
+    pi->flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
+    VkPipelineDynamicStateCreateInfo dy = gpl_dyn();
+    pi->pDynamicState = &dy;
+    VkPipeline l = VK_NULL_HANDLE;
+    uint64_t t0 = SDL_GetTicksNS();
+    VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, pi, NULL, &l);
+    if (count) { atomic_fetch_add(&bt_lib_n, 1); atomic_fetch_add(&bt_lib_ns, SDL_GetTicksNS() - t0); }
+    if (r != VK_SUCCESS) {
+        static _Atomic int nlog;
+        if (atomic_fetch_add(&nlog, 1) < 8) LOG("[gpl] library (part %#x) not built: %d\n", (unsigned)part, r);
+        return VK_NULL_HANDLE;
+    }
+    return l;
+}
+
+// The program's vertex (pre-rasterization, filled polygons) and fragment libraries, with its layout. Both or neither.
+static void gpl_shader_libs(Prog *p) {
+    if (!g_vk.gpl || !p->vs || !p->fs || !p->layout) return;
+    // per-sample fragment inputs need the multisample state in the fragment library (and then the same in the output
+    // library): such programs keep full builds
+    if (p->fi && p->fi->msl && strstr(glsl_override(p->fi->msl), "gl_Sample")) return;  // (the source compile_program compiles)
+    VkPipelineRenderingCreateInfo ri = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};  // (view mask 0)
+    VkPipelineShaderStageCreateInfo vst = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                                           .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = p->vs, .pName = "main"};
+    VkPipelineViewportStateCreateInfo vp = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1,
+                                            .scissorCount = 1};
+    VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                                                 .polygonMode = VK_POLYGON_MODE_FILL, .lineWidth = 1};  // (as pipe_create)
+    // (VUID ...-pRasterizationState-09039 can be read as asking for the multisample state here: single-sampled, so
+    // gpl_link links only single-sampled pipelines)
+    VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+                                               .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+    VkGraphicsPipelineCreateInfo pv = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .stageCount = 1,
+                                       .pStages = &vst, .pViewportState = &vp, .pRasterizationState = &rs,
+                                       .pMultisampleState = &ms, .layout = p->layout};
+    VkPipeline lv = gpl_create(&pv, VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT, !in_prewarm);
+    if (!lv) return;
+    VkPipelineShaderStageCreateInfo fst = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                                           .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = p->fs, .pName = "main"};
+    VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};  // (as pipe_create: all dynamic)
+    VkGraphicsPipelineCreateInfo pf = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .stageCount = 1,
+                                       .pStages = &fst, .pDepthStencilState = &ds, .layout = p->layout};
+    VkPipeline lf = gpl_create(&pf, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT, !in_prewarm);
+    if (!lf) { vkDestroyPipeline(g_vk.dev, lv, NULL); return; }
+    p->lib_vs = lv;
+    p->lib_fs = lf;  // (published with the program's state: set_state after this)
+}
+
 static void compile_program(void *arg) {
     Prog *p = arg;
     size_t nv = 0, nf = 0;
@@ -1785,6 +1870,7 @@ static void compile_program(void *arg) {
     free(sf);
     p->layout = make_layout(p, 2, VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT);
     if (!in_prewarm) atomic_fetch_add(&bt_mod_ns, SDL_GetTicksNS() - t_spirv);
+    if (p->vs && p->fs) gpl_shader_libs(p);  // (LARECOMP_VK_GPL: the shaders as pipeline libraries; timed apart)
     slow_build_log("program vs/fs", p->code[1] ? p->code[1] : p->xh[1], p->fi->num_insts, t0, t_spirv);
     atomic_fetch_add(&stat_compiles, 1);
     set_state(&p->state, p->vs && p->fs ? 1 : 2);
@@ -2062,7 +2148,14 @@ typedef struct {
     uint32_t write_mask[8];
 } PipeKey;
 
-typedef struct { PipeKey k; uint64_t hash; VkPipeline pipe; _Atomic int state; uint64_t waited_ns; } Pipe;  // state: 0 building, 1 ready, 2 failed
+typedef struct { PipeKey k; uint64_t hash; VkPipeline pipe; _Atomic int state; uint64_t waited_ns;
+                 _Atomic(VkPipeline) opt; } Pipe;  // state: 0 building, 1 ready, 2 failed
+// The handle to bind: the full build that replaced a linked pipeline (opt, LARECOMP_VK_GPL=1), else pipe. A linked
+// pipeline stays alive after it is replaced (command buffers in flight may use it), as every pipeline does.
+static inline VkPipeline pipe_vk(Pipe *pp) {
+    VkPipeline o = atomic_load_explicit(&pp->opt, memory_order_acquire);
+    return o ? o : pp->pipe;
+}
 #define PIPE_TAB 32768
 static struct { uint64_t key; Pipe *pipe; } pipe_tab[PIPE_TAB];
 
@@ -2086,64 +2179,89 @@ static VkPrimitiveTopology topo_class_base(uint8_t c) {
 }
 
 static void warm_record(const Pipe *pp);
-static void build_pipeline(void *arg) {
-    Pipe *pp = arg;
-    PipeKey *k = &pp->k;
-    VkPipelineShaderStageCreateInfo stages[2] = {
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = k->prog->vs, .pName = "main"},
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = k->prog->fs, .pName = "main"}};
+// A pipeline's fixed state for key k, as the create infos take it (the pointers point into s: fill it where it stays).
+// Shared by the full build and the vertex-input / colour-output libraries, so a linked pipeline has the same state.
+typedef struct {
     VkVertexInputAttributeDescription va[32];
     VkVertexInputBindingDescription vb[17];
     VkVertexInputBindingDivisorDescriptionEXT vd[17];
+    VkPipelineVertexInputDivisorStateCreateInfoEXT dvi;
+    VkPipelineVertexInputStateCreateInfo vi;
+    VkPipelineInputAssemblyStateCreateInfo ia;
+    VkPipelineViewportStateCreateInfo vs;
+    VkPipelineRasterizationStateCreateInfo rs;
+    VkPipelineMultisampleStateCreateInfo ms;
+    VkPipelineDepthStencilStateCreateInfo ds;
+    VkPipelineColorBlendAttachmentState cba[8];
+    VkPipelineColorBlendStateCreateInfo cb;
+    VkPipelineRenderingCreateInfo ri;
+} PipeState;
+static void pipe_state(const PipeKey *k, PipeState *s) {
+    memset(s, 0, sizeof *s);
     uint32_t na = 0, nb = 0, nd = 0;
     for (int i = 0; i < 32; i++)
-        if (k->attr_mask & (1u << i)) va[na++] = (VkVertexInputAttributeDescription){(uint32_t)i, k->attr_bind[i], k->attr_fmt[i], k->attr_off[i]};
-    for (uint32_t s = 0; s < 17; s++) {
-        if (!(k->used_streams & (1u << s))) continue;
-        bool inst = k->divisor[s] != 0;
-        vb[nb++] = (VkVertexInputBindingDescription){s, k->stride[s], inst ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX};
-        if (inst && k->divisor[s] > 1 && g_vk.divisor) vd[nd++] = (VkVertexInputBindingDivisorDescriptionEXT){s, k->divisor[s]};
+        if (k->attr_mask & (1u << i)) s->va[na++] = (VkVertexInputAttributeDescription){(uint32_t)i, k->attr_bind[i], k->attr_fmt[i], k->attr_off[i]};
+    for (uint32_t b = 0; b < 17; b++) {
+        if (!(k->used_streams & (1u << b))) continue;
+        bool inst = k->divisor[b] != 0;
+        s->vb[nb++] = (VkVertexInputBindingDescription){b, k->stride[b], inst ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX};
+        if (inst && k->divisor[b] > 1 && g_vk.divisor) s->vd[nd++] = (VkVertexInputBindingDivisorDescriptionEXT){b, k->divisor[b]};
     }
-    VkPipelineVertexInputDivisorStateCreateInfoEXT dvi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT,
-                                                          .vertexBindingDivisorCount = nd, .pVertexBindingDivisors = vd};
-    VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, .pNext = nd ? &dvi : NULL,
-                                               .vertexBindingDescriptionCount = nb, .pVertexBindingDescriptions = vb,
-                                               .vertexAttributeDescriptionCount = na, .pVertexAttributeDescriptions = va};
-    VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-                                                 .topology = topo_class_base(k->topo_class)};
-    VkPipelineViewportStateCreateInfo vs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
-    VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-                                                 .polygonMode = k->poly_fill ? VK_POLYGON_MODE_FILL : VK_POLYGON_MODE_LINE, .lineWidth = 1};
-    VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-                                               .rasterizationSamples = (VkSampleCountFlagBits)k->samples, .alphaToCoverageEnable = k->a2c};
-    VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-    VkPipelineColorBlendAttachmentState cba[8] = {0};
+    s->dvi = (VkPipelineVertexInputDivisorStateCreateInfoEXT){.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT,
+                                                              .vertexBindingDivisorCount = nd, .pVertexBindingDivisors = s->vd};
+    s->vi = (VkPipelineVertexInputStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, .pNext = nd ? &s->dvi : NULL,
+                                                   .vertexBindingDescriptionCount = nb, .pVertexBindingDescriptions = s->vb,
+                                                   .vertexAttributeDescriptionCount = na, .pVertexAttributeDescriptions = s->va};
+    s->ia = (VkPipelineInputAssemblyStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+                                                     .topology = topo_class_base(k->topo_class)};
+    s->vs = (VkPipelineViewportStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
+    s->rs = (VkPipelineRasterizationStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                                                     .polygonMode = k->poly_fill ? VK_POLYGON_MODE_FILL : VK_POLYGON_MODE_LINE, .lineWidth = 1};
+    s->ms = (VkPipelineMultisampleStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+                                                   .rasterizationSamples = (VkSampleCountFlagBits)k->samples, .alphaToCoverageEnable = k->a2c};
+    s->ds = (VkPipelineDepthStencilStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     for (uint32_t i = 0; i < k->ncolor; i++) {
-        cba[i].colorWriteMask = k->write_mask[i];
+        s->cba[i].colorWriteMask = k->write_mask[i];
         if ((k->blend_on >> i) & 1) {
             const uint8_t *b = k->blend[i];
-            cba[i].blendEnable = VK_TRUE;
-            cba[i].srcColorBlendFactor = blend_factor(b[1]);
-            cba[i].dstColorBlendFactor = blend_factor(b[2]);
-            cba[i].srcAlphaBlendFactor = blend_factor(b[3]);
-            cba[i].dstAlphaBlendFactor = blend_factor(b[4]);
-            cba[i].colorBlendOp = blend_op(b[5]);
-            cba[i].alphaBlendOp = blend_op(b[6]);
+            s->cba[i].blendEnable = VK_TRUE;
+            s->cba[i].srcColorBlendFactor = blend_factor(b[1]);
+            s->cba[i].dstColorBlendFactor = blend_factor(b[2]);
+            s->cba[i].srcAlphaBlendFactor = blend_factor(b[3]);
+            s->cba[i].dstAlphaBlendFactor = blend_factor(b[4]);
+            s->cba[i].colorBlendOp = blend_op(b[5]);
+            s->cba[i].alphaBlendOp = blend_op(b[6]);
         }
     }
-    VkPipelineColorBlendStateCreateInfo cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-                                              .attachmentCount = k->ncolor, .pAttachments = cba};
+    s->cb = (VkPipelineColorBlendStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+                                                  .attachmentCount = k->ncolor, .pAttachments = s->cba};
+    s->ri = (VkPipelineRenderingCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = k->ncolor,
+                                            .pColorAttachmentFormats = k->color, .depthAttachmentFormat = k->depth,
+                                            .stencilAttachmentFormat = k->stencil};
+}
+
+// A full (monolithic) pipeline for k into *out: the driver's whole compile (build_pipeline, and with pipeline libraries
+// the background build that replaces a linked pipeline, gpl_optimize)
+static VkResult pipe_create(const PipeKey *k, VkPipeline *out) {
+    VkPipelineShaderStageCreateInfo stages[2] = {
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = k->prog->vs, .pName = "main"},
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = k->prog->fs, .pName = "main"}};
+    PipeState s;
+    pipe_state(k, &s);
     VkPipelineDynamicStateCreateInfo dy = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
                                            .dynamicStateCount = NDYN, .pDynamicStates = DYN};
-    VkPipelineRenderingCreateInfo ri = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = k->ncolor,
-                                        .pColorAttachmentFormats = k->color, .depthAttachmentFormat = k->depth,
-                                        .stencilAttachmentFormat = k->stencil};
-    VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .stageCount = 2,
-                                       .pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vs,
-                                       .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds,
-                                       .pColorBlendState = &cb, .pDynamicState = &dy, .layout = k->prog->layout};
+    VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &s.ri, .stageCount = 2,
+                                       .pStages = stages, .pVertexInputState = &s.vi, .pInputAssemblyState = &s.ia, .pViewportState = &s.vs,
+                                       .pRasterizationState = &s.rs, .pMultisampleState = &s.ms, .pDepthStencilState = &s.ds,
+                                       .pColorBlendState = &s.cb, .pDynamicState = &dy, .layout = k->prog->layout};
+    return vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, out);
+}
+
+static void build_pipeline(void *arg) {
+    Pipe *pp = arg;
+    PipeKey *k = &pp->k;
     uint64_t t0 = SDL_GetTicksNS();
-    VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &pp->pipe);
+    VkResult r = pipe_create(k, &pp->pipe);
     bt_pipe(SDL_GetTicksNS() - t0, false);
     slow_build_log("pipeline of vs/fs", k->prog->code[1] ? k->prog->code[1] : k->prog->xh[1], k->prog->fi ? k->prog->fi->num_insts : 0, t0, t0);
     if (r != VK_SUCCESS) {
@@ -2153,6 +2271,127 @@ static void build_pipeline(void *arg) {
     if (r == VK_SUCCESS) warm_record(pp);
     atomic_fetch_add(&stat_compiles, 1);
     set_state(&pp->state, r == VK_SUCCESS ? 1 : 2);
+}
+
+// ---- pipeline libraries, continued (see gpl_shader_libs): the vertex-input and colour-output libraries, the link
+// The small libraries are keyed by their part of the PipeKey (zeroed padding: compared whole) and kept for the
+// process. Drawing thread only (gpl_link, from get_pipe), so the tables need no lock.
+typedef struct {
+    uint32_t attr_fmt[32], attr_off[32], attr_bind[32], attr_mask, stride[17], divisor[17], used_streams;
+    uint8_t topo_class, pad[3];
+} GplViKey;
+typedef struct {
+    VkFormat color[8], depth, stencil;
+    uint32_t ncolor, samples, write_mask[8];
+    uint8_t blend[8][8], blend_on, a2c, pad[2];
+} GplFoKey;
+#define GPL_TAB 8192
+typedef struct { uint64_t h; void *key; VkPipeline lib; } GplEnt;
+static GplEnt gpl_vi_tab[GPL_TAB], gpl_fo_tab[GPL_TAB];
+
+static VkPipeline gpl_make_vi(const PipeKey *k) {
+    PipeState s;
+    pipe_state(k, &s);
+    VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pVertexInputState = &s.vi,
+                                       .pInputAssemblyState = &s.ia};
+    return gpl_create(&pi, VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT, true);
+}
+static VkPipeline gpl_make_fo(const PipeKey *k) {
+    PipeState s;
+    pipe_state(k, &s);
+    VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &s.ri,
+                                       .pMultisampleState = &s.ms, .pColorBlendState = &s.cb};
+    return gpl_create(&pi, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT, true);
+}
+
+// The library for key (n bytes) in table t, built by make the first time; NULL when it failed or the table is full
+static VkPipeline gpl_small_lib(GplEnt *t, const void *key, size_t n, VkPipeline (*make)(const PipeKey *), const PipeKey *k) {
+    uint64_t h = hash_words(0xcbf29ce484222325ull, key, n);
+    if (!h) h = 1;
+    uint32_t s = (uint32_t)(h ^ (h >> 29)) & (GPL_TAB - 1);
+    for (int probes = 0; t[s].h; s = (s + 1) & (GPL_TAB - 1)) {
+        if (t[s].h == h && !memcmp(t[s].key, key, n)) return t[s].lib;  // (a failed one stays NULL: not retried)
+        if (++probes > 64) return VK_NULL_HANDLE;  // (crowded: full builds for such keys)
+    }
+    void *copy = malloc(n);
+    if (!copy) return VK_NULL_HANDLE;
+    memcpy(copy, key, n);
+    t[s].key = copy;
+    t[s].lib = make(k);
+    t[s].h = h;
+    return t[s].lib;
+}
+
+// A linked pipeline recorded for the prewarm (which builds it in full next time): a worker, as build_pipeline records
+// (warm_record writes to cache/warm.bin: not on the drawing thread)
+static void gpl_record(void *arg) { warm_record(arg); }
+
+// The full build that replaces a linked pipeline (LARECOMP_VK_GPL=1): a worker, low priority
+static void gpl_optimize(void *arg) {
+    Pipe *pp = arg;
+    VkPipeline full = VK_NULL_HANDLE;
+    uint64_t t0 = SDL_GetTicksNS();
+    VkResult r = pipe_create(&pp->k, &full);
+    atomic_fetch_add(&bt_opt_n, 1);
+    atomic_fetch_add(&bt_opt_ns, SDL_GetTicksNS() - t0);
+    if (r != VK_SUCCESS) return;  // (not recorded: the prewarm would build it in full, fail and leave its draws skipped)
+    warm_record(pp);
+    atomic_store_explicit(&pp->opt, full, memory_order_release);  // (the linked one stays in use where bound)
+}
+
+// A new pipeline linked from libraries on the drawing thread (true: pp ready), or false: build it in full as before
+static bool gpl_link(Pipe *pp) {
+    const PipeKey *k = &pp->k;
+    Prog *pr = k->prog;
+    // (line mode or multisampled targets: the vertex library is for single-sampled fills)
+    if (!g_vk.gpl || !pr || atomic_load(&pr->state) != 1) return false;  // (lib_vs / lib_fs published with state 1)
+    if (!pr->lib_vs || !pr->lib_fs || !k->poly_fill || k->samples != 1) return false;
+    uint64_t t0 = SDL_GetTicksNS();
+    GplViKey vk;
+    memset(&vk, 0, sizeof vk);
+    memcpy(vk.attr_fmt, k->attr_fmt, sizeof vk.attr_fmt);
+    memcpy(vk.attr_off, k->attr_off, sizeof vk.attr_off);
+    memcpy(vk.attr_bind, k->attr_bind, sizeof vk.attr_bind);
+    vk.attr_mask = k->attr_mask;
+    memcpy(vk.stride, k->stride, sizeof vk.stride);
+    memcpy(vk.divisor, k->divisor, sizeof vk.divisor);
+    vk.used_streams = k->used_streams;
+    vk.topo_class = k->topo_class;
+    GplFoKey fk;
+    memset(&fk, 0, sizeof fk);
+    memcpy(fk.color, k->color, sizeof fk.color);
+    fk.depth = k->depth;
+    fk.stencil = k->stencil;
+    fk.ncolor = k->ncolor;
+    fk.samples = k->samples;
+    memcpy(fk.write_mask, k->write_mask, sizeof fk.write_mask);
+    memcpy(fk.blend, k->blend, sizeof fk.blend);
+    fk.blend_on = k->blend_on;
+    fk.a2c = k->a2c;
+    VkPipeline libs[4] = {gpl_small_lib(gpl_vi_tab, &vk, sizeof vk, gpl_make_vi, k), pr->lib_vs, pr->lib_fs,
+                          gpl_small_lib(gpl_fo_tab, &fk, sizeof fk, gpl_make_fo, k)};
+    if (!libs[0] || !libs[3]) return false;
+    uint64_t t1 = SDL_GetTicksNS();  // (the link alone: small libraries built for it count as libraries)
+    VkPipelineLibraryCreateInfoKHR li = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR, .libraryCount = 4,
+                                         .pLibraries = libs};
+    VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &li, .layout = pr->layout};
+    VkPipeline linked = VK_NULL_HANDLE;
+    VkResult r = vkCreateGraphicsPipelines(g_vk.dev, VK_NULL_HANDLE, 1, &pi, NULL, &linked);
+    uint64_t now = SDL_GetTicksNS(), el = now - t0;
+    if (r != VK_SUCCESS) {
+        static int nlog;
+        if (nlog++ < 8) LOG("[gpl] link failed (%d): built in full instead\n", r);
+        return false;
+    }
+    atomic_fetch_add(&bt_link_n, 1);
+    atomic_fetch_add(&bt_link_ns, now - t1);
+    static int nslow;
+    if (el > 5000000ull && nslow++ < 16)
+        LOG("[gpl] a pipeline on the drawing thread took %.1f ms (link %.1f ms)\n", el / 1e6, (now - t1) / 1e6);
+    pp->pipe = linked;
+    set_state(&pp->state, 1);
+    run_job_at(g_vk.gpl == 1 ? gpl_optimize : gpl_record, pp, true);
+    return true;
 }
 
 // ================================================================== prewarm: last sessions' pipelines, built at launch
@@ -4038,7 +4277,7 @@ static Pipe *get_pipe(const PipeKey *k) {  // the pipeline for a key (built on a
         pp->k = *k;
         pipe_tab[pslot].key = ph;
         pipe_tab[pslot].pipe = pp;
-        run_job(build_pipeline, pp);
+        if (!gpl_link(pp)) run_job(build_pipeline, pp);  // (LARECOMP_VK_GPL: linked here, ready at once)
     }
     return pp;
 }
@@ -4250,7 +4489,8 @@ static void draw_(CmdRec *r, bool indexed) {
     }
     if (!wait_built(&pp->state, &pp->waited_ns)) SKIP(SK_PIPE, "state %d\n", atomic_load(&pp->state));
     ss_enabled();
-    if (ss_need(SS_PIPE, ss.pipe == pp->pipe)) { ss.pipe = pp->pipe; vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pp->pipe); }
+    VkPipeline pipe_h = pipe_vk(pp);  // (a linked pipeline's full build, once it is done)
+    if (ss_need(SS_PIPE, ss.pipe == pipe_h)) { ss.pipe = pipe_h; vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_h); }
     uint64_t prof_td_ = prof ? SDL_GetTicksNS() : 0;
     if (prof) prof_key += prof_td_ - prof_tk_;
 
@@ -4607,10 +4847,10 @@ static void draw_(CmdRec *r, bool indexed) {
         if (!use_index) vkCmdDraw(cb, count, run_n[ri], first, base_inst + run_at[ri]);
         else vkCmdDrawIndexed(cb, icount, run_n[ri], 0, base_vertex, base_inst + run_at[ri]);
         if (pp2) {  // (the unit portrait's soft edge, second pass: see the pipeline key above)
-            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pp2->pipe);
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_vk(pp2));
             if (!use_index) vkCmdDraw(cb, count, run_n[ri], first, base_inst + run_at[ri]);
             else vkCmdDrawIndexed(cb, icount, run_n[ri], 0, base_vertex, base_inst + run_at[ri]);
-            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pp->pipe);
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_h);  // (back to the first pass's)
         }
     }
     stat_draws++;
