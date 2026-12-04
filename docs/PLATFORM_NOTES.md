@@ -535,6 +535,12 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   ones over 4,000 instructions skipped as in play, built with build_compute (which records them for the prewarm).
   Independent review: fixed a control section lost at a 64 MB chunk boundary and short shaders (constant offset below
   0x200) being dropped. Not run yet.
+- **0098 run (RX 9070, cold):** the graphics side unchanged or better (libraries in play 5.6 s, waited 2.6 s), but of 166
+  compute candidates only 1 built (165 not translated or not built) and none of the battle's compute shaders were among
+  them: compute 18.5 s in play, as before. So in the files a compute shader's code does not start 0x850 bytes after its
+  control section (that holds for graphics).
+- **0099 (log only):** in play, where each compute shader's code starts relative to its control section (and the same
+  for the first graphics programs, expected 0x850); in the precompile, why compute candidates fail.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.

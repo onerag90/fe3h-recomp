@@ -2123,6 +2123,13 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     }
     p->vkey = *vkey;
     p->fkey = *fkey;
+    {   // (test, 0099) the same for graphics shaders (expected: 0x850 = 2128)
+        static int nlog;
+        if (np->stages[0].control && np->stages[1].control && nlog++ < 10)
+            LOG("[shader] code starts %lld / %lld bytes after its control section (vs / fs)\n",
+                (long long)(np->stages[0].code_addr - (uint64_t)(uintptr_t)np->stages[0].control),
+                (long long)(np->stages[1].code_addr - (uint64_t)(uintptr_t)np->stages[1].control));
+    }
     run_translate(translate_program, p);
     return p;
 }
@@ -4615,6 +4622,14 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
     ShaderKey k = {0};
     k.glsl = 1;
     key_set_buf_mask(&k, bufmask);
+    {   // (test, 0099) where the game keeps a compute shader's code relative to its control section: --prepare-shaders
+        // looks for it right after (0x850 bytes on), which holds for graphics shaders but found almost no compute ones
+        static int nlog;
+        if (ss->control && nlog++ < 40)
+            LOG("[compute] code %llx: starts %lld bytes after its control section (constant offset %#x)\n",
+                (unsigned long long)ss->code_addr, (long long)(ss->code_addr - (uint64_t)(uintptr_t)ss->control),
+                ss->const_offset);
+    }
     cp->si = translate_cached((const uint8_t *)(uintptr_t)ss->code_addr, ss->const_offset ? ss->const_offset : 0x10000,
                               STAGE_COMPUTE, &k, &cp->p.xh[0]);
     cp->p.vi = cp->si;
@@ -4691,7 +4706,11 @@ static int64_t prep_cs_build(PrepCs *j, uint32_t bufmask) {  // the 1D texture s
     cp->p.code[0] = (uint64_t)(uintptr_t)j->code;
     memcpy(cp->local, j->local, sizeof cp->local);
     int64_t m = -1;
-    if (!cp->si->msl) atomic_fetch_add(&prep_cs_fail, 1);
+    static _Atomic int nlog;
+    if (!cp->si->msl) {
+        atomic_fetch_add(&prep_cs_fail, 1);
+        if (atomic_fetch_add(&nlog, 1) < 10) LOG("[prepare] compute shader not translated: %s\n", cp->si->error);
+    }
     else if (cp->si->num_insts > 4000) atomic_fetch_add(&prep_cs_big, 1);
     else {
         build_compute(cp);
@@ -4702,7 +4721,11 @@ static int64_t prep_cs_build(PrepCs *j, uint32_t bufmask) {  // the 1D texture s
                 if (cp->si->tex[i].type == TEXTYPE_1D && !cp->si->tex[i].is_image) m |= 1u << i;
             vkDestroyPipeline(g_vk.dev, cp->pipe, NULL);  // (kept in the pipeline cache and the driver's)
             vkDestroyPipelineLayout(g_vk.dev, cp->p.layout, NULL);
-        } else atomic_fetch_add(&prep_cs_fail, 1);
+        } else {
+            atomic_fetch_add(&prep_cs_fail, 1);
+            if (atomic_fetch_add(&nlog, 1) < 10) LOG("[prepare] compute shader translated (%u instructions) but not built\n",
+                                                     cp->si->num_insts);
+        }
     }
     maxwell_free(cp->si);
     free(cp);
