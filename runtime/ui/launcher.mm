@@ -63,6 +63,12 @@ void *vk_frame_cmd(void);
 bool vk_imgui_backend_init(void);
 void vk_imgui_backend_shutdown(void);
 uint64_t vk_imgui_texture_rgba(const void *rgba, int w, int h);
+// runtime/nvn/vulkan/exec.c: Prepare Shaders (the precompile, test: with pipeline libraries on)
+bool vk_prepare_available(void);
+bool vk_prepare_start(const char *root);
+void vk_prepare_cancel(void);
+int vk_prepare_status(float *frac, int *done, int *total);
+bool vk_prepare_was_done(void);
 #endif
 }
 #ifdef __APPLE__
@@ -1704,6 +1710,14 @@ extern "C" void launcher_run(const char *root) {
                     ImGui::SetCursorPosY(305 * s + 3 * pitch(0.35f) - 3 * pitch(g_menu_gap));
                 }
                 bool hov = false;
+                // Prepare Shaders running (below): everything waits for it, or its Cancel
+#ifndef __APPLE__
+                int prep_ph = vk_prepare_status(NULL, NULL, NULL);
+                bool preparing = prep_ph == 1 || prep_ph == 2;
+#else
+                bool preparing = false;
+#endif
+                ImGui::BeginDisabled(preparing);
                 char label[192];
                 snprintf(label, sizeof label, "Play");
                 ImGui::SetCursorPosX(x0);
@@ -1752,7 +1766,17 @@ extern "C" void launcher_run(const char *root) {
                     else ImGui::OpenPopup("##menutip");
                 }
                 if (menu_tip()) play = true;
-                update_window(true);  // (the one-time update question; a newer release's window)
+#ifndef __APPLE__
+                // Prepare Shaders (test: shown with pipeline libraries on, LARECOMP_VK_GPL=1): every shader in the
+                // game files built now, before playing - or play straight away and they're built as they come up
+                if (status.empty() && !busy && vk_prepare_available()) {
+                    ImGui::SetCursorPosX(x0);
+                    if (menu_item("Prepare Shaders", true)) vk_prepare_start(g_root.c_str());
+                }
+#endif
+                ImGui::EndDisabled();
+                if (!preparing) update_window(true);  // (the one-time update question; a newer release's window -
+                ImGui::BeginDisabled(preparing);      //  not while preparing: B / Esc there is the Cancel)
                 if (hov && status.empty()) {
                     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft))
                         choice = (choice + (int)choices.size() - 1) % (int)choices.size();
@@ -1779,7 +1803,56 @@ extern "C" void launcher_run(const char *root) {
                 }
                 ImGui::SetCursorPosX(x0);
                 if (menu_item("Quit", true)) exit(0);
+                ImGui::EndDisabled();
                 g_menu_gap = 0.35f;
+#ifndef __APPLE__
+                static bool prep_cancelling;
+                if (!preparing) prep_cancelling = false;
+                if (preparing) {  // everything dimmed, the progress in front; B / Esc cancels (what's built is kept)
+                    if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                        vk_prepare_cancel();
+                        prep_cancelling = true;
+                    }
+                    float f = 0;
+                    int done = 0, total = 0;
+                    int ph = vk_prepare_status(&f, &done, &total);
+                    float sc = ui_scale(ds.y);
+                    ImDrawList *fg = ImGui::GetForegroundDrawList();
+                    ImVec2 o = ImGui::GetMainViewport()->Pos;
+                    fg->AddRectFilled(o, ImVec2(o.x + ds.x, o.y + ds.y), IM_COL32(0, 0, 0, 170));
+                    const char *title = "Preparing shaders";
+                    char line[200];
+                    if (prep_cancelling) snprintf(line, sizeof line, "Cancelling...");
+                    else if (ph == 1) snprintf(line, sizeof line, "Reading the game files...   %d%%", (int)(f * 100));
+                    else snprintf(line, sizeof line, "Building shaders: %d of %d   %d%%", done, total, (int)(f * 100));
+                    static const char *const notes[] = {"This only needs to be done once and may take a few minutes.",
+                                                        "B / Esc: cancel and play now (shaders are then built as you play)."};
+                    const int nnotes = 2;
+                    float fgs = ImGui::GetIO().FontGlobalScale;
+                    float tfs = g_font_menu->FontSize * fgs * 0.75f, sfs = g_font_small->FontSize * fgs * 0.85f;
+                    ImVec2 ts = g_font_menu->CalcTextSizeA(tfs, FLT_MAX, 0, title);
+                    float line_h = g_font_small->CalcTextSizeA(sfs, FLT_MAX, 0, "A").y;
+                    float pw = fminf(ds.x * 0.6f, 900 * sc), bar_y = 36 * sc + ts.y + 30 * sc;
+                    for (int i = 0; i < nnotes; i++)
+                        pw = fmaxf(pw, g_font_small->CalcTextSizeA(sfs, FLT_MAX, 0, notes[i]).x + 96 * sc);
+                    pw = fminf(fmaxf(pw, ts.x + 96 * sc), ds.x - 32 * sc);
+                    float ph_ = bar_y + 24 * sc + 26 * sc + line_h + 14 * sc + nnotes * line_h + 40 * sc;
+                    ImVec2 a(o.x + (ds.x - pw) * 0.5f, o.y + (ds.y - ph_) * 0.5f), b(a.x + pw, a.y + ph_);
+                    fg->AddRectFilled(a, b, IM_COL32(13, 18, 31, 250), 14 * sc);
+                    fg->AddRect(a, b, THEME_GOLD_SOFT_U32, 14 * sc, 0, 1.5f * sc);
+                    fg->AddText(g_font_menu, tfs, ImVec2((a.x + b.x - ts.x) * 0.5f, a.y + 36 * sc), THEME_GOLD_U32, title);
+                    ImVec2 ba(a.x + 48 * sc, a.y + bar_y), bb(b.x - 48 * sc, a.y + bar_y + 24 * sc);
+                    fg->AddRectFilled(ba, bb, IM_COL32(255, 255, 255, 25), 12 * sc);
+                    if (f > 0) fg->AddRectFilled(ba, ImVec2(ba.x + (bb.x - ba.x) * f, bb.y), THEME_GOLD_U32, 12 * sc);
+                    ImVec2 ls = g_font_small->CalcTextSizeA(sfs, FLT_MAX, 0, line);
+                    fg->AddText(g_font_small, sfs, ImVec2((a.x + b.x - ls.x) * 0.5f, bb.y + 26 * sc), IM_COL32(220, 216, 205, 255), line);
+                    for (int i = 0; i < nnotes; i++) {
+                        ImVec2 ns = g_font_small->CalcTextSizeA(sfs, FLT_MAX, 0, notes[i]);
+                        fg->AddText(g_font_small, sfs, ImVec2((a.x + b.x - ns.x) * 0.5f, bb.y + 26 * sc + (i + 1) * line_h + 14 * sc),
+                                    IM_COL32(150, 148, 140, 255), notes[i]);
+                    }
+                }
+#endif
             } else if (page == SETTINGS) {
                 // the in-game menu's tabs (runtime/ui/menu.mm), in a window like the in-game one; tabs that need a
                 // loaded game say so
@@ -2036,6 +2109,18 @@ extern "C" void launcher_run(const char *root) {
                 }
                 if (ndlc) ImGui::TextColored(ImVec4(0.66f, 0.76f, 0.98f, 1), "Nintendo Switch  \xc2\xb7  v1.2.0  \xc2\xb7  %d DLC pack%s", ndlc, ndlc == 1 ? "" : "s");
                 else ImGui::TextColored(ImVec4(0.66f, 0.76f, 0.98f, 1), "Nintendo Switch  \xc2\xb7  v1.2.0");
+#ifndef __APPLE__
+                if (vk_prepare_available()) {  // (Prepare Shaders: done for this version and these settings, or not)
+                    static int seen_ph = -1;
+                    static bool prepared;
+                    int ph = vk_prepare_status(NULL, NULL, NULL);
+                    if (ph != seen_ph) prepared = vk_prepare_was_done(), seen_ph = ph;  // (the file read when it may change)
+                    ImGui::SetCursorPosX(x0);
+                    if (prepared) ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 1), "Shaders prepared.");
+                    else if (ph == 4) ImGui::TextDisabled("Preparing shaders cancelled: what was built is kept.");
+                    else ImGui::TextDisabled("Shaders not prepared: they're built as you play.");
+                }
+#endif
                 if (!g_romfs_dirty.empty()) {  // (mods or edited files in the game files: a crash risk, not a blocker)
                     ImGui::SetCursorPosX(x0);
                     ImGui::TextColored(ImVec4(1, 0.72f, 0.4f, 1), "!  Not a clean 1.2.0 copy: %s", g_romfs_dirty.c_str());

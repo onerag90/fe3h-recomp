@@ -587,12 +587,23 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   left (75 / 70 ms) are each ~50 ms of waiting for the 3971-instruction compute shader, which still builds for 10+ s
   every session on the large-shader thread (not served by the prewarm or the driver's cache: unknown why).
 - **0106:** compute shaders over 2,000 instructions aren't waited for: skipped until built, as they were after the
-  wait anyway. Not run yet.
+  wait anyway.
+- **0106 run (RX 9070, second play):** steady 60 fps through the monastery and the battle (the user watched the arrow hit
+  and the spell): worst battle frame 22 ms, nothing translated or built in play. Accepted on the RX 9070 for a route
+  played before (with the prewarm); the first time through a battle still builds its shaders (not in the readable
+  files). Slow frames left (0.2-0.5 s) are at scene changes / loading, with no shader work.
+- **0107 (test, with LARECOMP_VK_GPL=1):** the start screen's "Prepare Shaders" (under Play, shown when pipeline
+  libraries are on and the game files are ready): the precompile on a thread of its own, a progress window over the
+  start screen (reading the files: the first 15%, then built / to build), B / Esc cancels (what was built is kept),
+  everything else waits meanwhile. A finished run writes cache/prepared (translator id + raw-inputs setting); the
+  status lines say "Shaders prepared." or that they're built as you play. --prepare-shaders runs the same code and
+  waits. Not run yet.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.
-- **Next:** 0094 cold run with the precompile; then make the missed variants ready (depends on what it shows); then the start-screen option (launch straight in, or prepare all shaders first; 10-15 min
-  judged acceptable for players, the guess is 1-3).
+- **Next:** run 0107 (Prepare Shaders on the start screen); then the RX 6800 XT, RTX 3050 Ti and Steam Deck before
+  any default (pipeline libraries, raw inputs, the precompile); the battle-effect layer (the 3971-instruction compute
+  shader rebuilds for 10+ s every session; the larger ones stay skipped) separately.
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,

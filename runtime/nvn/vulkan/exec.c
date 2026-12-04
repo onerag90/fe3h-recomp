@@ -2896,6 +2896,10 @@ static _Atomic int prep_left, prep_ok, prep_fail, prep_buf;
 static _Atomic int prep_cs_ok, prep_cs_big, prep_cs_fail;  // (compute shaders, beside build_compute)
 static int prep_ncs;
 static _Atomic uint64_t prep_job_ns;
+static _Atomic bool prep_cancel;  // (the start screen's Cancel: reading stops, queued jobs return at once)
+static _Atomic int prep_files_total, prep_files_read;  // (counted before reading, and read: for the progress shown)
+static _Atomic int prep_queued;  // (jobs queued in all: for the progress shown)
+static _Atomic int prep_skipped;  // (jobs that returned unbuilt on a cancel)
 typedef struct { Prog *p; } PrepJob;
 void vk_pipeline_cache_save(void);  // (device.c)
 
@@ -2982,6 +2986,7 @@ static int64_t prep_build(Prog *p) {
 static void prep_job(void *arg) {
     PrepJob *j = arg;
     Prog *p = j->p;
+    if (atomic_load(&prep_cancel)) { free(p); free(j); atomic_fetch_add(&prep_skipped, 1); atomic_fetch_sub(&prep_left, 1); return; }
     uint64_t t0 = SDL_GetTicksNS();
     in_prewarm = true;  // (libraries built here, one after the other; timing counted apart from play's)
     Prog keep = *p;     // (the inputs, for a second variant)
@@ -3020,6 +3025,7 @@ static void prep_pair(int vs, int fs) {
     PrepJob *j = malloc(sizeof *j);
     j->p = p;
     prep_npairs++;
+    atomic_fetch_add(&prep_queued, 1);
     atomic_fetch_add(&prep_left, 1);
     run_job_at(prep_job, j, true);
 }
@@ -3028,13 +3034,14 @@ static void prep_file(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return;
     prep_nfiles++;
+    atomic_fetch_add(&prep_files_read, 1);
     enum { CHUNK = 64 << 20, KEEP = PREP_MAX + PREP_CTRL + 0x40 };  // (a marker near a chunk's end: read on with the next)
     uint8_t *buf = malloc(CHUNK + KEEP);
     size_t have = 0;
     int vrun[PREP_VRUN], nv = 0;
     bool frun = false;
     size_t start = 0;  // (after the first chunk: PREP_CTRL bytes kept before it, a control section right before a code header)
-    for (bool eof = false; !eof;) {
+    for (bool eof = false; !eof && !atomic_load(&prep_cancel);) {
         size_t got = fread(buf + have, 1, CHUNK + KEEP - have, f);
         eof = got < CHUNK + KEEP - have;
         have += got;
@@ -3086,11 +3093,11 @@ static void prep_file(const char *path) {
     fclose(f);
 }
 
-static void prep_walk(const char *dir, int depth) {
+static void prep_walk(const char *dir, int depth, bool count) {  // count: only count the files (progress)
     DIR *d = opendir(dir);
     if (!d) return;
     struct dirent *e;
-    while ((e = readdir(d))) {
+    while ((e = readdir(d)) && !atomic_load(&prep_cancel)) {
         if (e->d_name[0] == '.') continue;
         size_t n = strlen(e->d_name);
         if (n > 11 && !strcmp(e->d_name + n - 11, ".ktsl2stbin")) continue;  // (sound banks)
@@ -3098,40 +3105,80 @@ static void prep_walk(const char *dir, int depth) {
         snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
         struct stat sb;
         if (stat(path, &sb)) continue;
-        if (S_ISDIR(sb.st_mode)) { if (depth < 12) prep_walk(path, depth + 1); }
+        if (S_ISDIR(sb.st_mode)) { if (depth < 12) prep_walk(path, depth + 1, count); }
+        else if (count) atomic_fetch_add(&prep_files_total, 1);
         else prep_file(path);
     }
     closedir(d);
 }
 
-// (main.c, --prepare-shaders: the window is up, hidden; returns when every shader is built)
-void vk_prepare_shaders(const char *root) {
-    if (!g_vk.gpl) {
-        LOG("[prepare] needs pipeline libraries (LARECOMP_VK_GPL=1 on a GPU that has them): nothing prepared\n");
-        return;
-    }
+// Preparing runs on a thread of its own: --prepare-shaders (main.c) waits for it; the start screen's Prepare Shaders
+// (ui/launcher.mm) shows its progress and can cancel it. Phase: 0 idle, 1 reading the files, 2 building, 3 done,
+// 4 cancelled (all of its jobs returned).
+static _Atomic int prep_phase;
+static pthread_t prep_thread;
+static char prep_root[1024];
+
+static void prep_free(void) {  // (the shaders read: once every job has returned)
+    for (int i = 0; i < prep_nsh; i++) free(prep_sh[i].code);
+    free(prep_sh);
+    prep_sh = NULL;
+    prep_nsh = prep_capsh = 0;
+    free(prep_seen);
+    prep_seen = NULL;
+    prep_seen_n = 0;
+}
+static void prep_reset(void) {  // (between runs: nothing of the last one queued any more)
+    prep_free();
+    prep_full = prep_nfiles = prep_nvs = prep_nfs = prep_nother = prep_ndup = prep_npairs = prep_lone = prep_ncs = 0;
+    atomic_store(&prep_ok, 0); atomic_store(&prep_fail, 0); atomic_store(&prep_buf, 0);
+    atomic_store(&prep_cs_ok, 0); atomic_store(&prep_cs_big, 0); atomic_store(&prep_cs_fail, 0);
+    atomic_store(&prep_job_ns, 0);
+    atomic_store(&prep_files_total, 0);
+    atomic_store(&prep_files_read, 0);
+    atomic_store(&prep_queued, 0);
+    atomic_store(&prep_skipped, 0);
+}
+
+// The marker of a finished run (cache/prepared): which translator and settings it was for, so the start screen can
+// say whether the shaders are prepared
+static void prep_marker_id(char *b, size_t n) {
+    snprintf(b, n, "%s raw %d", TRANSLATOR_ID, maxwell_vs_raw_attribs ? 1 : 0);
+}
+
+static void *prep_main(void *arg) {
+    (void)arg;
     uint64_t t0 = SDL_GetTicksNS();
     prep_seen = calloc(prep_seen_cap, sizeof *prep_seen);
     const char *sub[2] = {"romfs", "dlc"};
-    for (int i = 0; i < 2; i++) {
-        char dir[1024];
-        snprintf(dir, sizeof dir, "%s/%s", root, sub[i]);
-        prep_walk(dir, 0);
-    }
+    char dir[1024 + 8];
+    for (int pass = 0; pass < 2; pass++)  // (pass 0: count the files, for the progress; pass 1: read them)
+        for (int i = 0; i < 2; i++) {
+            snprintf(dir, sizeof dir, "%s/%s", prep_root, sub[i]);
+            prep_walk(dir, 0, pass == 0);
+        }
     uint64_t t_scan = SDL_GetTicksNS();
     LOG("[prepare] %d files read in %.1f s: %d vertex and %d fragment shaders (%d repeats, %d other stages or not "
         "translatable), %d fragment shaders with no vertex shader before them; %d programs and %d compute shaders to build%s\n",
         prep_nfiles, (t_scan - t0) / 1e9, prep_nvs, prep_nfs, prep_ndup, prep_nother, prep_lone, prep_npairs, prep_ncs,
         prep_full ? " (some left out: too many)" : "");
+    bool cut = atomic_load(&prep_cancel);  // (cancelled while reading: some files not read)
+    atomic_store(&prep_phase, 2);
     uint64_t next = t_scan + 5000000000ull;
     while (atomic_load(&prep_left) > 0) {
-        SDL_PumpEvents();
         SDL_Delay(50);
         if (SDL_GetTicksNS() >= next) {
             next += 5000000000ull;
-            LOG("[prepare] %d of %d programs built (%.0f s)\n", prep_npairs - atomic_load(&prep_left), prep_npairs,
+            LOG("[prepare] %d of %d built (%.0f s)\n", prep_npairs + prep_ncs - atomic_load(&prep_left), prep_npairs + prep_ncs,
                 (SDL_GetTicksNS() - t_scan) / 1e9);
         }
+    }
+    if (cut || atomic_load(&prep_skipped)) {  // (a Cancel after the last job: the run finished anyway)
+        LOG("[prepare] cancelled after %.1f s\n", (SDL_GetTicksNS() - t0) / 1e9);
+        vk_pipeline_cache_save();  // (what was built so far is kept)
+        prep_free();
+        atomic_store(&prep_phase, 4);  // (the counts stay as they were until the next run resets them)
+        return NULL;
     }
     int libs = 0;
     for (int i = 0; i < GPL_SH_TAB; i++)
@@ -3145,6 +3192,81 @@ void vk_prepare_shaders(const char *root) {
     LOG("[prepare] compute shaders: %d built (with their buffer-texture variants), %d very large ones skipped as in play, "
         "%d not translated or not built\n", atomic_load(&prep_cs_ok), atomic_load(&prep_cs_big), atomic_load(&prep_cs_fail));
     vk_pipeline_cache_save();
+    {
+        char id[128];
+        prep_marker_id(id, sizeof id);
+        mkdir("cache", 0755);
+        if (!prep_full) {  // (not when some were left out: the table full)
+            FILE *f = fopen("cache/prepared", "w");
+            if (f) { fprintf(f, "%s\n", id); fclose(f); }
+        }
+    }
+    prep_free();
+    atomic_store(&prep_phase, 3);  // (the counts stay as they were until the next run resets them)
+    return NULL;
+}
+
+// Whether preparing can run here: pipeline libraries on (LARECOMP_VK_GPL=1 on a GPU that has them)
+bool vk_prepare_available(void) { return g_vk.gpl; }
+
+// Start preparing (no-op while a run is going); false: not available
+bool vk_prepare_start(const char *root) {
+    if (!g_vk.gpl) return false;
+    int ph = atomic_load(&prep_phase);
+    if (ph == 1 || ph == 2) return true;
+    prep_reset();  // (the last run's thread has finished: phase 0, 3 or 4)
+    snprintf(prep_root, sizeof prep_root, "%s", root);
+    atomic_store(&prep_cancel, false);
+    atomic_store(&prep_phase, 1);
+    LOG("[prepare] started\n");
+    if (pthread_create(&prep_thread, NULL, prep_main, NULL)) {
+        LOG("[prepare] couldn't start a thread: nothing prepared\n");
+        atomic_store(&prep_phase, 0);
+        return false;
+    }
+    pthread_detach(prep_thread);  // (nobody joins it: its end is the phase)
+    return true;
+}
+
+void vk_prepare_cancel(void) {
+    int ph = atomic_load(&prep_phase);
+    if (ph == 1 || ph == 2) atomic_store(&prep_cancel, true);
+}
+
+// Phase as above; *frac the progress (0..1); *done / *total what's built (while building)
+int vk_prepare_status(float *frac, int *done, int *total) {
+    int ph = atomic_load(&prep_phase);
+    int tf = atomic_load(&prep_files_total), all = atomic_load(&prep_queued), left = atomic_load(&prep_left);
+    float f = 0;
+    if (ph == 1) f = tf ? 0.15f * (float)atomic_load(&prep_files_read) / (float)tf : 0;  // (reading: the first 15%)
+    else if (ph == 2) f = 0.15f + 0.85f * (all ? (float)(all - left) / (float)all : 1);
+    else if (ph == 3) f = 1;
+    if (f > 1) f = 1;
+    if (frac) *frac = f;
+    if (done) *done = all - left;
+    if (total) *total = all;
+    return ph;
+}
+
+// A finished run for the translator and settings in use now (cache/prepared)
+bool vk_prepare_was_done(void) {
+    char id[128], line[160] = {0};
+    prep_marker_id(id, sizeof id);
+    FILE *f = fopen("cache/prepared", "r");
+    if (!f) return false;
+    bool ok = fgets(line, sizeof line, f) && !strncmp(line, id, strlen(id)) && (line[strlen(id)] == '\n' || !line[strlen(id)]);
+    fclose(f);
+    return ok;
+}
+
+// (main.c, --prepare-shaders: the window is up, hidden; returns when every shader is built)
+void vk_prepare_shaders(const char *root) {
+    if (!g_vk.gpl) {
+        LOG("[prepare] needs pipeline libraries (LARECOMP_VK_GPL=1 on a GPU that has them): nothing prepared\n");
+        return;
+    }
+    if (!vk_prepare_start(root)) return;
+    while (atomic_load(&prep_phase) < 3) { SDL_PumpEvents(); SDL_Delay(50); }
 }
 
 // ================================================================== feedback snapshots (renderer.m resolve_feedback)
@@ -4736,6 +4858,7 @@ static int64_t prep_cs_build(PrepCs *j, uint32_t bufmask) {  // the 1D texture s
 
 static void prep_cs_job(void *arg) {
     PrepCs *j = arg;
+    if (atomic_load(&prep_cancel)) { free(j->code); free(j); atomic_fetch_add(&prep_skipped, 1); atomic_fetch_sub(&prep_left, 1); return; }
     uint64_t t0 = SDL_GetTicksNS();
     in_prewarm = true;
     int64_t m = prep_cs_build(j, 0);
@@ -4760,6 +4883,7 @@ static void prep_cs(const uint8_t *code, size_t max, const uint32_t local[3]) {
     j->max = max;
     memcpy(j->local, local, sizeof j->local);
     prep_ncs++;
+    atomic_fetch_add(&prep_queued, 1);
     atomic_fetch_add(&prep_left, 1);
     run_job_at(prep_cs_job, j, true);
 }
