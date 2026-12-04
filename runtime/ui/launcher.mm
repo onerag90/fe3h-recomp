@@ -1771,7 +1771,7 @@ extern "C" void launcher_run(const char *root) {
                 // game files built now, before playing - or play straight away and they're built as they come up
                 if (status.empty() && !busy && vk_prepare_available()) {
                     ImGui::SetCursorPosX(x0);
-                    if (menu_item("Prepare Shaders", true)) vk_prepare_start(g_root.c_str());
+                    if (menu_item("Prepare Shaders (experimental)", true)) vk_prepare_start(g_root.c_str());
                 }
 #endif
                 ImGui::EndDisabled();
@@ -1820,14 +1820,16 @@ extern "C" void launcher_run(const char *root) {
                     ImDrawList *fg = ImGui::GetForegroundDrawList();
                     ImVec2 o = ImGui::GetMainViewport()->Pos;
                     fg->AddRectFilled(o, ImVec2(o.x + ds.x, o.y + ds.y), IM_COL32(0, 0, 0, 170));
-                    const char *title = "Preparing shaders";
+                    const char *title = "Preparing shaders (experimental)";
                     char line[200];
                     if (prep_cancelling) snprintf(line, sizeof line, "Cancelling...");
                     else if (ph == 1) snprintf(line, sizeof line, "Reading the game files, building shaders: %d so far   %d%%", done, (int)(f * 100));
                     else snprintf(line, sizeof line, "Building shaders: %d of %d   %d%%", done, total, (int)(f * 100));
                     static const char *const notes[] = {"This only needs to be done once and may take a few minutes.",
+                                                        "Experimental: some battle effects can't be prepared yet, the first",
+                                                        "battle may still stutter once; it's smooth from the second time on.",
                                                         "B / Esc: cancel and play now (shaders are then built as you play)."};
-                    const int nnotes = 2;
+                    const int nnotes = 4;
                     float fgs = ImGui::GetIO().FontGlobalScale;
                     float tfs = g_font_menu->FontSize * fgs * 0.75f, sfs = g_font_small->FontSize * fgs * 0.85f;
                     ImVec2 ts = g_font_menu->CalcTextSizeA(tfs, FLT_MAX, 0, title);

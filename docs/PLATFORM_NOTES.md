@@ -604,6 +604,10 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   the building happens while reading (reading was all 28 s).
 - **0108:** the progress counts both together (reading 30%, building 70%, the jobs still to come estimated from the
   share of files read), never going backwards; the line while reading says how many are built so far.
+- **0108 run (RX 9070):** the bar fills steadily. Accepted on the RX 9070.
+- **0109:** labelled experimental ("Prepare Shaders (experimental)", and a note in its window): the battle's compute
+  shaders and some graphics shaders aren't in the readable files, so a first battle can still stutter once (the
+  prewarm covers it from the second time on). Still shown only with LARECOMP_VK_GPL=1.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.
