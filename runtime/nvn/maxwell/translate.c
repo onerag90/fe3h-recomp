@@ -281,7 +281,7 @@ static void attr_load(Ctx *c, int dst, uint32_t addr, const char *idx) {
             c->in_attr_mask |= 1u << a;
             c->vs_in_comp[a] |= 1u << comp;
             int kind = c->key ? c->key->attr_kind[a] : 0;
-            if (c->glsl && maxwell_vs_raw_attribs) sprintf(e, "vattr(in.a%d, %du, %du)", a, a, comp);  // (raw: decoded per draw)
+            if (c->glsl && maxwell_vs_raw_attribs) sprintf(e, "va%d[%d]", a, comp);  // (raw: decoded once at the start, below)
             else if (kind == 0) sprintf(e, "as_type<uint>(in.a%d[%d])", a, comp);
             else sprintf(e, "as_type<uint>(in.a%d[%d])", a, comp);
         } else if (addr == 0x2F8) { c->uses_iid = true; strcpy(e, "iid"); }
@@ -2514,28 +2514,35 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
                    "  float f = e == 0u ? ldexp(float(m), -14 - int(mb)) : ldexp(float(m | (1u << mb)), int(e) - 15 - int(mb));\n"
                    "  return floatBitsToUint(f);\n"
                    "}\n"
-                   "uint vattr(uvec4 v, uint i, uint c) {\n"
-                   "  uint f = vfmt_(i), k = f & 15u, n = (f >> 4u) & 3u, x = v[c];\n"
-                   "  bool ik = k >= 1u && k <= 4u;  // integer kinds\n"
-                   "  if (k < 10u && c > n) return c == 3u ? (ik ? 1u : 0x3F800000u) : 0u;\n"
+                   "uvec4 vattr4(uvec4 v, uint i) {  // the input as the guest shader reads it, all four components\n"
+                   "  uint f = vfmt_(i), k = f & 15u, n = (f >> 4u) & 3u;\n"
+                   "  uvec4 r = v;  // (0 32-bit float, 1 unsigned, 4 32-bit signed: the bits as they are)\n"
                    "  switch (k) {\n"
-                   "  case 2u: return uint(bitfieldExtract(int(x), 0, 8));\n"
-                   "  case 3u: return uint(bitfieldExtract(int(x), 0, 16));\n"
-                   "  case 5u: return floatBitsToUint(float(x) / 255.0f);\n"
-                   "  case 6u: return floatBitsToUint(float(x) / 65535.0f);\n"
-                   "  case 7u: return floatBitsToUint(max(float(bitfieldExtract(int(x), 0, 8)) / 127.0f, -1.0f));\n"
-                   "  case 8u: return floatBitsToUint(max(float(bitfieldExtract(int(x), 0, 16)) / 32767.0f, -1.0f));\n"
-                   "  case 9u: return floatBitsToUint(unpackHalf2x16(x).x);\n"
-                   "  case 10u: return floatBitsToUint(c < 3u ? float(bitfieldExtract(v.x, int(c) * 10, 10)) / 1023.0f\n"
-                   "                                          : float(v.x >> 30u) / 3.0f);\n"
-                   "  case 11u: return floatBitsToUint(c < 3u ? max(float(bitfieldExtract(int(v.x), int(c) * 10, 10)) / 511.0f, -1.0f)\n"
-                   "                                          : max(float(int(v.x) >> 30), -1.0f));\n"
-                   "  case 12u: return c == 0u ? vuf_(v.x & 0x7FFu, 6u) : c == 1u ? vuf_((v.x >> 11u) & 0x7FFu, 6u)\n"
-                   "                 : c == 2u ? vuf_(v.x >> 22u, 5u) : 0x3F800000u;\n"
-                   "  case 13u: return c < 3u ? floatBitsToUint(ldexp(float(bitfieldExtract(v.x, int(c) * 9, 9)), int(v.x >> 27u) - 24))\n"
-                   "                          : 0x3F800000u;\n"
-                   "  default: return x;  // 0 32-bit float, 1 unsigned, 4 32-bit signed: the bits as they are\n"
+                   "  case 2u: r = uvec4(bitfieldExtract(ivec4(v), 0, 8)); break;\n"
+                   "  case 3u: r = uvec4(bitfieldExtract(ivec4(v), 0, 16)); break;\n"
+                   "  case 5u: r = floatBitsToUint(vec4(v) / 255.0f); break;\n"
+                   "  case 6u: r = floatBitsToUint(vec4(v) / 65535.0f); break;\n"
+                   "  case 7u: r = floatBitsToUint(max(vec4(bitfieldExtract(ivec4(v), 0, 8)) / 127.0f, vec4(-1.0f))); break;\n"
+                   "  case 8u: r = floatBitsToUint(max(vec4(bitfieldExtract(ivec4(v), 0, 16)) / 32767.0f, vec4(-1.0f))); break;\n"
+                   "  case 9u: r = floatBitsToUint(vec4(unpackHalf2x16(v.x).x, unpackHalf2x16(v.y).x, unpackHalf2x16(v.z).x,\n"
+                   "                                    unpackHalf2x16(v.w).x)); break;\n"
+                   "  case 10u: r = floatBitsToUint(vec4(float(bitfieldExtract(v.x, 0, 10)), float(bitfieldExtract(v.x, 10, 10)),\n"
+                   "                                     float(bitfieldExtract(v.x, 20, 10)), float(v.x >> 30u)) / vec4(1023.0f, 1023.0f, 1023.0f, 3.0f)); break;\n"
+                   "  case 11u: r = floatBitsToUint(max(vec4(float(bitfieldExtract(int(v.x), 0, 10)), float(bitfieldExtract(int(v.x), 10, 10)),\n"
+                   "                                         float(bitfieldExtract(int(v.x), 20, 10)), float(int(v.x) >> 30))\n"
+                   "                                    / vec4(511.0f, 511.0f, 511.0f, 1.0f), vec4(-1.0f))); break;\n"
+                   "  case 12u: r = uvec4(vuf_(v.x & 0x7FFu, 6u), vuf_((v.x >> 11u) & 0x7FFu, 6u), vuf_(v.x >> 22u, 5u), 0x3F800000u); break;\n"
+                   "  case 13u: r = uvec4(floatBitsToUint(ldexp(vec3(float(bitfieldExtract(v.x, 0, 9)), float(bitfieldExtract(v.x, 9, 9)),\n"
+                   "                                                 float(bitfieldExtract(v.x, 18, 9))), ivec3(int(v.x >> 27u) - 24))),\n"
+                   "                      0x3F800000u); break;\n"
+                   "  default: break;\n"
                    "  }\n"
+                   "  if (k < 10u) {  // components the format doesn't have: 0, and w 1 / 1.0 (integer / float kinds)\n"
+                   "    if (n < 1u) r.y = 0u;\n"
+                   "    if (n < 2u) r.z = 0u;\n"
+                   "    if (n < 3u) r.w = k >= 1u && k <= 4u ? 1u : 0x3F800000u;\n"
+                   "  }\n"
+                   "  return r;\n"
                    "}\n");
         }
         for (int i = 0; i < 32; i++)
@@ -2559,6 +2566,9 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     sp(&s, "void main() {\n");
     if (stage == STAGE_VERTEX) {
         sp(&s, "  gl_Position = vec4(0, 0, 0, 1);\n");
+        if (maxwell_vs_raw_attribs)  // (raw vertex inputs: each decoded once, read per component as va<i>[c])
+            for (int i = 0; i < 32; i++)
+                if (c->in_attr_mask & (1u << i)) sp(&s, "  uvec4 va%d = vattr4(a%d, %du);\n", i, i, i);
         for (int i = 0; i < 32; i++)
             if (c->out_attr_mask & (1u << i)) sp(&s, "  v%d = vec4(0, 0, 0, 1);\n", i);
         if (info->writes_point_size) sp(&s, "  gl_PointSize = 0.0f;\n");

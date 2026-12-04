@@ -513,6 +513,18 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   prewarm file shared between modes. Not run yet. To check: the look of
   characters (animated ones especially), UI, terrain, effects, portraits against the switch off, and frame rate on the
   weaker PCs; then the cold precompile test with it on.
+- **0096 runs (RX 9070):** raw inputs alone (warm-ish caches): nothing wrong seen on characters, UI, effects or
+  portraits; 59.8-59.9 fps. Cold precompile + play: no vertex shader from the data files built in play (the 25 integer-input
+  ones were ready); translations 103 new / 458 cached; libraries in play 7.5 s (0093: 16.7 s), waited 3.3 s (3.7);
+  compute 18.8 s (not covered). Left: compute shaders, ~70 small shaders not in the data files (probably the program's
+  own), fragment shaders paired with those, one fragment shader with the same key in both logs (guess: code end read
+  past the control section's constant offset). **Cost found:** the precompile took 143 s (67 s before; the 575
+  buffer-texture variants explain only part) and some vertex shaders 1.2-1.7 s instead of 0.3-0.8 s: the decode was
+  inlined at every component read.
+- **0097: each raw input decoded once,** at the start of the vertex shader (vattr4, all four components), read as
+  va<i>[c]. Generated GLSL checked with glslang. To check: precompile time and slow-build times back down.
+- **Decided:** the precompile may rely on "a shader's control section sits right before its code" in the game files
+  (FE3H-specific; marker-only search stays the fallback), for compute shaders and play's exact code length (0098).
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.
