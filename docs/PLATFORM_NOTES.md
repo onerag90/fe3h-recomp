@@ -495,6 +495,13 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   indices of animated models). 0094 logs the keys to confirm.
 - **0094 (log only, `LARECOMP_LOG_KEYS=1`):** each new translation's key where it differs from the precompile's default
   (vertex: integer inputs read; fragment: vertex outputs, integer targets, buffer textures).
+- **0094 cold run (same route, monastery):** of 46 new translations in play, 25 vertex shaders were prepared but read
+  integer inputs (a0 uint on most character shaders; 4 inputs such as a1 / a4 / a7 / a13 on skinned ones) and 7 fragment
+  shaders were prepared but read buffer textures (keys e0, 1c0, 38, ...); the rest small (about 30 not in the data files,
+  probably the program's own; 4 paired with another vertex shader). The pairing rule holds.
+  **Decided:** vertex shaders that don't depend on the input formats (0096) rather than guessing them in the precompile.
+- **0095: buffer-texture variants in the precompile.** A fragment shader with 1D texture slots is also prepared with every
+  such slot a buffer texture (play's buffer_texture_mask when all of them are bound to buffers).
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.

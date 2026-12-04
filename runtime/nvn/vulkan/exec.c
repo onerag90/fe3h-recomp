@@ -2792,7 +2792,7 @@ static uint64_t *prep_seen;  // (open addressing: shader and pair hashes already
 static size_t prep_seen_cap = 1 << 18, prep_seen_n;
 static int prep_full;  // (pairs left out: the table three-quarters full)
 static int prep_nfiles, prep_nvs, prep_nfs, prep_nother, prep_ndup, prep_npairs, prep_lone;
-static _Atomic int prep_left, prep_ok, prep_fail;
+static _Atomic int prep_left, prep_ok, prep_fail, prep_buf;
 static _Atomic uint64_t prep_job_ns;
 typedef struct { Prog *p; } PrepJob;
 void vk_pipeline_cache_save(void);  // (device.c)
@@ -2834,11 +2834,9 @@ static int prep_shader(const uint8_t *code, size_t avail) {  // index into prep_
     return prep_nsh++;
 }
 
-static void prep_job(void *arg) {
-    PrepJob *j = arg;
-    Prog *p = j->p;
-    uint64_t t0 = SDL_GetTicksNS();
-    in_prewarm = true;  // (libraries built here, one after the other; timing counted apart from play's)
+// One program: translate, compile (both libraries), then free all but the libraries. Returns the fragment shader's
+// 1D texture slots (buffer texture candidates, below); -1 when the program didn't build.
+static int64_t prep_build(Prog *p) {
     maxwell_gmem_base = HEAP_BASE;  // (as translate_program: part of the translation's hash)
     maxwell_gmem_size = HEAP_MAX;
     p->vi = translate_cached((const uint8_t *)(uintptr_t)p->code[0], p->cmax[0], STAGE_VERTEX, &p->vkey, &p->xh[0]);
@@ -2850,13 +2848,41 @@ static void prep_job(void *arg) {
         p->vs_uses_vid = strstr(p->vi->msl, "gl_VertexIndex") != NULL;
         compile_program(p);
     }
-    atomic_fetch_add(atomic_load(&p->state) == 1 ? &prep_ok : &prep_fail, 1);
-    in_prewarm = false;
+    int64_t m = -1;
+    if (atomic_load(&p->state) == 1) {
+        m = 0;
+        for (int i = 0; i < p->fi->ntex && i < 32; i++)
+            if (p->fi->tex[i].type == TEXTYPE_1D && !p->fi->tex[i].is_image) m |= 1u << i;
+    }
     // (only the libraries are kept, in gpl_sh_tab; the layouts too, being small)
     if (p->vs) vkDestroyShaderModule(g_vk.dev, p->vs, NULL);
     if (p->fs) vkDestroyShaderModule(g_vk.dev, p->fs, NULL);
     maxwell_free(p->vi);
     maxwell_free(p->fi);
+    return m;
+}
+
+static void prep_job(void *arg) {
+    PrepJob *j = arg;
+    Prog *p = j->p;
+    uint64_t t0 = SDL_GetTicksNS();
+    in_prewarm = true;  // (libraries built here, one after the other; timing counted apart from play's)
+    Prog keep = *p;     // (the inputs, for a second variant)
+    int64_t m = prep_build(p);
+    atomic_fetch_add(m >= 0 ? &prep_ok : &prep_fail, 1);
+    // A fragment shader's 1D textures may be bound to buffer textures (data tables), which play translates with
+    // those slots in the key (buffer_texture_mask): also the variant with every 1D slot a buffer texture
+    if (m > 0) {
+        Prog *q = calloc(1, sizeof *q);
+        memcpy(q->code, keep.code, sizeof q->code);
+        memcpy(q->cmax, keep.cmax, sizeof q->cmax);
+        q->vkey = keep.vkey;
+        q->fkey = keep.fkey;
+        key_set_buf_mask(&q->fkey, (uint32_t)m);
+        atomic_fetch_add(prep_build(q) >= 0 ? &prep_buf : &prep_fail, 1);
+        free(q);
+    }
+    in_prewarm = false;
     free(p);
     atomic_fetch_add(&prep_job_ns, SDL_GetTicksNS() - t0);
     atomic_fetch_sub(&prep_left, 1);
@@ -2974,10 +3000,11 @@ void vk_prepare_shaders(const char *root) {
     int libs = 0;
     for (int i = 0; i < GPL_SH_TAB; i++)
         if (gpl_sh_tab[i] && gpl_sh_tab[i]->lib) libs++;
-    LOG("[prepare] done in %.1f s (%.1f s building, %.1f s of worker time): %d programs built, %d failed; translations "
+    LOG("[prepare] done in %.1f s (%.1f s building, %.1f s of worker time): %d programs built (and %d buffer-texture "
+        "variants), %d failed; translations "
         "%llu new, %llu cached; %d shader libraries (%llu programs shared one)\n",
         (SDL_GetTicksNS() - t0) / 1e9, (SDL_GetTicksNS() - t_scan) / 1e9, atomic_load(&prep_job_ns) / 1e9,
-        atomic_load(&prep_ok), atomic_load(&prep_fail), (unsigned long long)atomic_load(&xlat_misses),
+        atomic_load(&prep_ok), atomic_load(&prep_buf), atomic_load(&prep_fail), (unsigned long long)atomic_load(&xlat_misses),
         (unsigned long long)atomic_load(&xlat_hits), libs, (unsigned long long)atomic_load(&bt_lib_reused));
     vk_pipeline_cache_save();
 }
