@@ -547,7 +547,13 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   Seen in play: compute code addresses are all 0x100-aligned, and every constant offset is a multiple of 0x100.
 - **0100 (test):** the precompile searches past the zeros: the first spot up to 0x1000 bytes further whose code ends
   within the 0x100 bytes before the constant offset. Logs how far each was found (in 0x100 bands) and how many were
-  not found, to replace the search with the real rule. A guess: not run yet.
+  not found, to replace the search with the real rule. A guess.
+- **0100 run (RX 9070, warm):** many more compute shaders translated, but the run stopped while the files were still
+  being read (no summary lines); the last lines were two `switch loop kept: out of memory`. Some starts were 8 bytes
+  off (a scheduling word read as an instruction at 0x8 / 0x18).
+- **0101 (test):** a start must read as whole bundles (every 4th word a scheduling word with its top 5 bits clear,
+  most others instructions); compute shaders over 4,000 instructions are counted as skipped before translation (they
+  are skipped in play too); a progress line every 5 s while reading. Not run yet.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.

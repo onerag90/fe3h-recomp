@@ -2919,6 +2919,18 @@ static void prep_cs(const uint8_t *code, size_t max, const uint32_t local[3]);  
 #define PREP_CS_SEARCH 0x1000
 static int prep_cs_at[PREP_CS_SEARCH / 0x100 + 1], prep_cs_nofind, prep_cs_at_n;
 static uint32_t prep_cs_at_list[12];
+// Code read from the right start: every bundle's first word is a scheduling word (its top 5 bits clear), and the
+// other three are instructions, most of which have some of those bits set. Read 8 bytes off, the scheduling words
+// land among the instructions (seen in 0100's run: "unknown instruction 001ffc00ffe007ff").
+static bool prep_cs_bundles_ok(const uint64_t *w, size_t words) {
+    int ins = 0, high = 0;
+    for (size_t i = 0; i < words && i < 256; i++) {
+        bool top = (w[i] >> 59) != 0;
+        if (i % 4 == 0) { if (top) return false; }
+        else { ins++; high += top; }
+    }
+    return ins && high * 2 >= ins;
+}
 static size_t prep_cs_find(const uint8_t *ctrl, size_t have, uint32_t cmax) {
     if (cmax < 0x20 || cmax > PREP_MAX) return 0;
     for (size_t at = PREP_CTRL; at <= PREP_CTRL + PREP_CS_SEARCH && at + cmax <= have; at += 8) {
@@ -2926,7 +2938,7 @@ static size_t prep_cs_find(const uint8_t *ctrl, size_t have, uint32_t cmax) {
         if (!w[0] || !w[1]) continue;  // (padding; a bundle starts with its scheduling word, then an instruction)
         if (*(const uint32_t *)w == 0x98761234u) return 0;  // (the next control section: none)
         size_t n = maxwell_input_size(ctrl + at, cmax, STAGE_COMPUTE);
-        if (n && n <= cmax && n + 0x100 > cmax) return at;
+        if (n && n <= cmax && n + 0x100 > cmax && prep_cs_bundles_ok(w, n / 8)) return at;
     }
     return 0;
 }
@@ -3038,6 +3050,15 @@ static void prep_file(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return;
     prep_nfiles++;
+    {   // (while reading: a sign of life every 5 s, so a stop during the reading shows where)
+        static uint64_t last;
+        uint64_t now = SDL_GetTicksNS();
+        if (!last) last = now;
+        if (now - last > 5000000000ull) {
+            last = now;
+            LOG("[prepare] reading: %d files, %d compute shaders queued, %d jobs waiting\n", prep_nfiles, prep_ncs, atomic_load(&prep_left));
+        }
+    }
     enum { CHUNK = 64 << 20, KEEP = PREP_MAX + PREP_CTRL + PREP_CS_SEARCH + 0x40 };  // (a marker near a chunk's end: read on with the next)
     uint8_t *buf = malloc(CHUNK + KEEP);
     size_t have = 0;
@@ -4779,6 +4800,7 @@ static void prep_cs_job(void *arg) {
 static void prep_cs(const uint8_t *code, size_t max, const uint32_t local[3]) {
     size_t n = max >= 8 ? maxwell_input_size(code, max, STAGE_COMPUTE) : 0;
     if (!n) return;
+    if (n / 8 * 3 / 4 > 4000) { atomic_fetch_add(&prep_cs_big, 1); return; }  // (skipped in play too: not translated)
     uint64_t h = 0xcbf29ce484222325ull ^ STAGE_COMPUTE ^ ((uint64_t)local[0] << 8 | (uint64_t)local[1] << 24 | (uint64_t)local[2] << 40);
     for (size_t i = 0; i < n; i++) { h ^= code[i]; h *= 0x100000001B3ull; }
     if (!prep_seen_add(h)) return;
