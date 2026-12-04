@@ -436,6 +436,47 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Then:** the release (all of the above; version to decide; held at the user's request), and #20 / #21 when their
   PRs come.
 
+## Session 11 (2026-12-04): first-run shader stutter
+- **TOTK PC Recomp studied** (private mirror, MIT; its translator Ryujinx 1.3.2, MIT): at install it finds every
+  shader in the player's own RomFS, translates each one's default variant plus a shared list of variants players met
+  (MacNativeGames, ~29,600 for TotK 1.4.3), and builds each vertex / fragment shader once as a pipeline library
+  (VK_EXT_graphics_pipeline_library) only to fill the driver's disk cache; in play a new render state is a fast link,
+  replaced by a full build in the background. Survives driver crashes during preparation (journal + skip list).
+  **Decided:** no shared variant list for us (game-derived, like upstream LAS's file table we declined); our
+  translation key is small (texture types come from the shader), so a default variant should cover most.
+- **0089 (log only): where first-use build time goes.** Stats line per period (SPIR-V, modules, pipelines and how many
+  took 10 ms+, compute, prewarm apart) and `[shader] totals` every 10 s. Cold run on the RX 9070 (our cache renamed,
+  AMD's cache reset, monastery save + a battle, 193 s): translation 0.4 s, SPIR-V 2.6 s, modules 1.7 s, **353 graphics
+  pipelines 34.9 s** (216 over 10 ms; 0.25-1.2 s each), compute 19.1 s (the 3,971-instruction shaders); waited 8.8 s,
+  draws skipped: program 2,444, pipeline 6,783. Warm run: waited 0.8 s, ~325 skipped. **The driver's pipeline builds are
+  the first-run stutter.** Earlier "cold" tests had AMD's own cache warm, which hid most of it.
+- **0090 (log only): `[vk] pipeline libraries: ...` at startup.** RX 9070, RX 6800 XT, RTX 3050 Ti: pipeline libraries
+  with fast linking and independent interpolation, shader objects, EDS3 blend / write mask: yes on all three.
+- **0091: pipeline libraries behind `LARECOMP_VK_GPL=1` (=2: linked only, no full builds behind).** Per program a
+  vertex (pre-rasterization, filled, single-sampled) and a fragment library; per state small vertex-input / colour-output
+  libraries; linked on the drawing thread; recorded for the prewarm from a worker. Full builds as before for line mode,
+  multisampled targets, per-sample fragment inputs, failures. Independent review: one real finding fixed (a failed
+  background build was recorded, and the next prewarm would have left its draws skipped). Cold run (RX 9070, 156 s):
+  pipeline skips 0, 338 links in 0.04 s total, but **the shader compile moved into the program build** (614 libraries
+  33.3 s: AMD's driver compiles a library about as slowly as a pipeline): waited 5.8 s, program skips 8,455. Warm run:
+  waited 0.3 s, 83 skipped. Seen: nothing wrong on screen; character parts missing during big stutters, as before
+  (skipped draws).
+- **Shaders in the game files (local analysis, details kept out of the repo):** found by the code / control markers
+  set_shaders uses, plain in `romfs/DATA1.bin` (~1,900 code blocks, ~2,000 control sections) and the update's shader
+  packages, zlib-compressed in DLC 1's archive and one terrain file; about 1,000 distinct. Each code block follows its
+  control section; vertex and fragment shaders come in small groups (2 + 2 typical), so a precompile can pair within a
+  group (spare combinations cost a little time; a wrong guess compiles in play as now).
+- **0092: one library per shader**, shared by the programs using it (keyed by its SPIR-V; per-stage layouts with
+  independent sets, the program layout too under the switch; programs with per-sample inputs keep full builds), the
+  vertex and fragment libraries built in parallel in play (the fragment job at the head of the queue; one after the
+  other in the prewarm). A failed library is retried once. Independent review: no correctness problems; fixed the
+  queue position and the retry. "(N reused)" in the totals counts every program served by another's library, prewarm
+  included. Implemented and compile-checked, not run yet.
+- **Next:** measure 0092 (cold / warm with `LARECOMP_VK_GPL=1`, "reused" in the totals line); then 0093, the
+  precompile as a command-line switch (`--prepare-shaders`: find the shaders, translate the default variant, build the
+  libraries, log counts and time); then the start-screen option (the plan: launch straight in, or prepare all shaders
+  first; 10-15 min judged acceptable for players, the guess is 1-3).
+
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
   #13 closed), `licenses` folder (#14, 0066, 0067), Opus decoder request dropped (0063), #16 (sRGB view usage), #17

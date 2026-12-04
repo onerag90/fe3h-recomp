@@ -58,6 +58,7 @@ static __thread bool in_prewarm;
 static _Atomic uint64_t bt_mod_ns, bt_pipe_n, bt_pipe_ns, bt_pipe_slow, bt_pipe_slow_ns, bt_cs_n, bt_cs_ns, bt_warm_n, bt_warm_ns;
 // (LARECOMP_VK_GPL, "pipeline libraries" below) libraries built, pipelines linked, full builds replacing linked ones
 static _Atomic uint64_t bt_lib_n, bt_lib_ns, bt_link_n, bt_link_ns, bt_opt_n, bt_opt_ns;
+static _Atomic uint64_t bt_lib_reused;  // (0092: a program's shader library found already built for another program)
 static void bt_pipe(uint64_t ns, bool compute) {  // one pipeline built by the driver in ns
     if (in_prewarm) { atomic_fetch_add(&bt_warm_n, 1); atomic_fetch_add(&bt_warm_ns, ns); return; }
     if (compute) { atomic_fetch_add(&bt_cs_n, 1); atomic_fetch_add(&bt_cs_ns, ns); return; }
@@ -789,6 +790,21 @@ static void run_job_at(void (*fn)(void *), void *arg, bool low) {
     pthread_mutex_unlock(&jobs_lock);
 }
 static void run_job(void (*fn)(void *), void *arg) { run_job_at(fn, arg, false); }
+// At the head of the normal queue: the second half of work already under way (a program's fragment library), so it
+// doesn't wait behind every job queued since
+static void run_job_front(void (*fn)(void *), void *arg) {
+    if (sync_shaders()) { fn(arg); return; }
+    pthread_once(&workers_once, start_workers);
+    Job *j = malloc(sizeof *j);
+    j->fn = fn; j->arg = arg;
+    pthread_mutex_lock(&jobs_lock);
+    j->next = jobs_head;
+    jobs_head = j;
+    if (!jobs_tail) jobs_tail = j;
+    atomic_fetch_add(&jobs_queued, 1);
+    pthread_cond_signal(&jobs_cond);
+    pthread_mutex_unlock(&jobs_lock);
+}
 static void run_heavy_job(void (*fn)(void *), void *arg) {
     if (sync_shaders()) { fn(arg); return; }
     pthread_once(&workers_once, start_workers);
@@ -996,8 +1012,9 @@ const char *renderer_stats(void) {
                 (unsigned long long)(stat_skip_tot[SK_PROG] + stat_skip_tot[SK_PROG_MIRROR]),
                 (unsigned long long)stat_skip_tot[SK_PIPE], (unsigned long long)stat_skip_tot[SK_CS_PROG]);
             if (g_vk.gpl)
-                LOG("[shader] totals t=%.0f, pipeline libraries: %llu libraries %.1f s, %llu pipelines linked %.2f s, %llu full "
-                    "builds behind links %.1f s\n", now, (unsigned long long)T.ln, T.lns / 1e9, (unsigned long long)T.kn,
+                LOG("[shader] totals t=%.0f, pipeline libraries: %llu libraries %.1f s (%llu reused), %llu pipelines linked "
+                    "%.2f s, %llu full builds behind links %.1f s\n", now, (unsigned long long)T.ln, T.lns / 1e9,
+                    (unsigned long long)atomic_load(&bt_lib_reused), (unsigned long long)T.kn,
                     T.kns / 1e9, (unsigned long long)T.on, T.ons / 1e9);
         }
     }
@@ -1610,9 +1627,15 @@ typedef struct {
     uint64_t xh[2];     // the translations' cache hashes (cache/xlat): the program by content, 0 when not cached
     bool warm;          // prebuilt at launch (prewarm below)
     uint64_t waited_ns; // draws' time waiting for it to build (wait_built)
-    // (LARECOMP_VK_GPL) the shaders as pipeline libraries, built with the program (gpl_shader_libs): the vertex
-    // shader's pre-rasterization library (filled polygons) and the fragment shader's; NULL: full builds only
+    // (LARECOMP_VK_GPL) the shaders as pipeline libraries, built with the program (gpl_shader_lib): the vertex
+    // shader's pre-rasterization library (filled polygons) and the fragment shader's; NULL: full builds only.
+    // Shared between programs with the same shader (gpl_key: its SPIR-V); half: the per-stage layouts they are
+    // built with; gpl_pending: the program's two library builds still running (the last one makes it ready).
     VkPipeline lib_vs, lib_fs;
+    VkPipelineLayout half[2];
+    uint64_t gpl_key[2][2];
+    _Atomic int gpl_pending;
+    uint64_t gpl_t[2];  // (compile_program's start and SPIR-V times, for the finishing job's slow-build log)
     _Atomic int state;  // 0 building, 1 ready, 2 failed
 } Prog;
 
@@ -1623,7 +1646,10 @@ static VkPipelineLayout make_layout(Prog *p, int nsets, VkShaderStageFlags s0, V
     // graphics layout, so a pushed value stays valid across pipeline changes
     static const VkPushConstantRange jit = {VK_SHADER_STAGE_VERTEX_BIT, 0, 16};
     bool gfx = (s0 & VK_SHADER_STAGE_VERTEX_BIT) != 0;
-    VkPipelineLayoutCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = (uint32_t)nsets,
+    // (LARECOMP_VK_GPL: independent sets, so per-shader libraries built with per-stage layouts link into it)
+    VkPipelineLayoutCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                                     .flags = gfx && g_vk.gpl ? VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT : 0,
+                                     .setLayoutCount = (uint32_t)nsets,
                                      .pSetLayouts = p->set_layout, .pushConstantRangeCount = gfx ? 1u : 0u,
                                      .pPushConstantRanges = gfx ? &jit : NULL};
     VkPipelineLayout l;
@@ -1790,12 +1816,13 @@ static const char *glsl_override(const char *src) {
 // ================================================================== pipeline libraries (LARECOMP_VK_GPL, a test)
 // The first-run stutter is mostly the driver building whole pipelines, one per program and render state (0089: 353
 // pipelines, 34.9 s on a cold RX 9070). With VK_EXT_graphics_pipeline_library each shader is compiled once, as a
-// library built with its program (gpl_shader_libs); a pipeline is then a fast link of four libraries: those two, the
+// library built with its program (gpl_shader_lib, shared by programs with the same shader); a pipeline is then a fast link of four libraries: those two, the
 // vertex input and the colour output (small ones, per state: gpl_small_lib). The link happens on the drawing thread at
 // the first draw that needs it (gpl_link), so no draw waits for the driver; with LARECOMP_VK_GPL=1 a full build then
 // replaces the linked pipeline in the background (gpl_optimize: a linked pipeline can run slower). Not linked, built
 // in full as before: line-mode draws, fragment shaders with per-sample inputs, any library or link that fails.
-// Approach after TOTK PC Recomp's (runtime/vk_pipeline.c, MIT); libraries use the program's own layout.
+// Approach after TOTK PC Recomp's (runtime/vk_pipeline.c, MIT): per-stage layouts with independent sets, so a
+// shader's library serves every program that uses the shader (gpl_shader_lib).
 static VkPipelineDynamicStateCreateInfo gpl_dyn(void) {
     return (VkPipelineDynamicStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
                                               .dynamicStateCount = NDYN, .pDynamicStates = DYN};
@@ -1821,37 +1848,128 @@ static VkPipeline gpl_create(VkGraphicsPipelineCreateInfo *pi, VkGraphicsPipelin
     return l;
 }
 
-// The program's vertex (pre-rasterization, filled polygons) and fragment libraries, with its layout. Both or neither.
-static void gpl_shader_libs(Prog *p) {
-    if (!g_vk.gpl || !p->vs || !p->fs || !p->layout) return;
+// ---- per-shader libraries (0092): a library depends on its shader alone, so programs sharing a shader share it.
+// Each is built with a per-stage layout (the program's set for that stage, the other NULL, independent sets, the same
+// push-constant range as make_layout) and keyed by its SPIR-V: the same SPIR-V reflects the same bindings, so the set
+// layouts are identically defined. Built once by the first program that needs it; others wait for that build.
+static VkPipelineLayout gpl_half_layout(Prog *p, int frag) {
+    VkDescriptorSetLayout sets[2] = {frag ? VK_NULL_HANDLE : p->set_layout[0], frag ? p->set_layout[1] : VK_NULL_HANDLE};
+    static const VkPushConstantRange jit = {VK_SHADER_STAGE_VERTEX_BIT, 0, 16};  // (as make_layout)
+    VkPipelineLayoutCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                                     .flags = VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT, .setLayoutCount = 2,
+                                     .pSetLayouts = sets, .pushConstantRangeCount = 1, .pPushConstantRanges = &jit};
+    VkPipelineLayout l = VK_NULL_HANDLE;
+    if (vkCreatePipelineLayout(g_vk.dev, &ci, NULL, &l) != VK_SUCCESS) l = VK_NULL_HANDLE;
+    return l;
+}
+
+static void gpl_spirv_key(const uint32_t *spv, size_t nwords, int stage, uint64_t key[2]) {
+    uint64_t a = 0xcbf29ce484222325ull ^ (uint64_t)stage, b = 0x84222325cbf29ce4ull + (uint64_t)stage;
+    for (size_t i = 0; i < nwords; i++) {
+        a = (a ^ spv[i]) * 0x100000001B3ull;
+        b = (b ^ spv[i]) * 0x9E3779B97F4A7C15ull;
+        b ^= b >> 29;
+    }
+    key[0] = a ? a : 1;
+    key[1] = b ^ (uint64_t)nwords;
+}
+
+// One shader's library, built with the program's per-stage layout
+static VkPipeline gpl_build_lib(Prog *p, int frag) {
+    VkPipelineRenderingCreateInfo ri = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};  // (view mask 0)
+    VkPipelineShaderStageCreateInfo stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .pName = "main"};
+    if (!frag) {
+        stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+        stage.module = p->vs;
+        VkPipelineViewportStateCreateInfo vp = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1,
+                                                .scissorCount = 1};
+        VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                                                     .polygonMode = VK_POLYGON_MODE_FILL, .lineWidth = 1};  // (as pipe_state)
+        // (VUID ...-pRasterizationState-09039 can be read as asking for the multisample state here: single-sampled, so
+        // gpl_link links only single-sampled pipelines)
+        VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+                                                   .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+        VkGraphicsPipelineCreateInfo pv = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .stageCount = 1,
+                                           .pStages = &stage, .pViewportState = &vp, .pRasterizationState = &rs,
+                                           .pMultisampleState = &ms, .layout = p->half[0]};
+        return gpl_create(&pv, VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT, !in_prewarm);
+    }
+    stage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stage.module = p->fs;
+    VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};  // (as pipe_state: all dynamic)
+    VkGraphicsPipelineCreateInfo pf = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .stageCount = 1,
+                                       .pStages = &stage, .pDepthStencilState = &ds, .layout = p->half[1]};
+    return gpl_create(&pf, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT, !in_prewarm);
+}
+
+#define GPL_SH_TAB 16384
+typedef struct { uint64_t key[2]; VkPipeline lib; _Atomic int state; int tries; } GplShLib;  // state: 0 building, 1 done (lib NULL: failed)
+static GplShLib *gpl_sh_tab[GPL_SH_TAB];
+static pthread_mutex_t gpl_sh_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// The library of the program's vertex (frag 0) or fragment shader: from the table, or built here
+static VkPipeline gpl_shader_lib(Prog *p, int frag) {
+    const uint64_t *key = p->gpl_key[frag];
+    uint32_t s = (uint32_t)(key[0] ^ (key[0] >> 31)) & (GPL_SH_TAB - 1);
+    GplShLib *e = NULL;
+    bool mine = false;
+    pthread_mutex_lock(&gpl_sh_lock);
+    for (int probes = 0; gpl_sh_tab[s]; s = (s + 1) & (GPL_SH_TAB - 1)) {
+        if (gpl_sh_tab[s]->key[0] == key[0] && gpl_sh_tab[s]->key[1] == key[1]) { e = gpl_sh_tab[s]; break; }
+        if (++probes > 64) break;  // (crowded: built for this program alone)
+    }
+    if (e && atomic_load(&e->state) && !e->lib && e->tries < 2) {  // (failed once: this program tries again)
+        atomic_store(&e->state, 0);
+        mine = true;
+    }
+    if (!e && !gpl_sh_tab[s] && (e = calloc(1, sizeof *e))) {
+        e->key[0] = key[0];
+        e->key[1] = key[1];
+        gpl_sh_tab[s] = e;
+        mine = true;
+    }
+    if (mine) e->tries++;
+    pthread_mutex_unlock(&gpl_sh_lock);
+    if (!e) return gpl_build_lib(p, frag);
+    if (mine) {
+        e->lib = gpl_build_lib(p, frag);
+        set_state(&e->state, 1);  // (wakes programs waiting for it)
+        return e->lib;
+    }
+    // another program's job builds it: wait for that (never for a queued job: a builder builds at once and never waits,
+    // so this can't deadlock; a very slow shared shader holds its waiters' workers meanwhile)
+    pthread_mutex_lock(&built_lock);
+    while (!atomic_load(&e->state)) pthread_cond_wait(&built_cond, &built_lock);
+    pthread_mutex_unlock(&built_lock);
+    atomic_fetch_add(&bt_lib_reused, 1);
+    return e->lib;
+}
+
+// Whether the program gets libraries, and its keys and per-stage layouts if so (sv / sf: its SPIR-V)
+static bool gpl_prepare(Prog *p, const uint32_t *sv, size_t nv, const uint32_t *sf, size_t nf) {
+    if (!g_vk.gpl || !p->vs || !p->fs || !p->layout) return false;
     // per-sample fragment inputs need the multisample state in the fragment library (and then the same in the output
     // library): such programs keep full builds
-    if (p->fi && p->fi->msl && strstr(glsl_override(p->fi->msl), "gl_Sample")) return;  // (the source compile_program compiles)
-    VkPipelineRenderingCreateInfo ri = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};  // (view mask 0)
-    VkPipelineShaderStageCreateInfo vst = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                                           .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = p->vs, .pName = "main"};
-    VkPipelineViewportStateCreateInfo vp = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1,
-                                            .scissorCount = 1};
-    VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-                                                 .polygonMode = VK_POLYGON_MODE_FILL, .lineWidth = 1};  // (as pipe_create)
-    // (VUID ...-pRasterizationState-09039 can be read as asking for the multisample state here: single-sampled, so
-    // gpl_link links only single-sampled pipelines)
-    VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-                                               .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
-    VkGraphicsPipelineCreateInfo pv = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .stageCount = 1,
-                                       .pStages = &vst, .pViewportState = &vp, .pRasterizationState = &rs,
-                                       .pMultisampleState = &ms, .layout = p->layout};
-    VkPipeline lv = gpl_create(&pv, VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT, !in_prewarm);
-    if (!lv) return;
-    VkPipelineShaderStageCreateInfo fst = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                                           .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = p->fs, .pName = "main"};
-    VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};  // (as pipe_create: all dynamic)
-    VkGraphicsPipelineCreateInfo pf = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .stageCount = 1,
-                                       .pStages = &fst, .pDepthStencilState = &ds, .layout = p->layout};
-    VkPipeline lf = gpl_create(&pf, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT, !in_prewarm);
-    if (!lf) { vkDestroyPipeline(g_vk.dev, lv, NULL); return; }
-    p->lib_vs = lv;
-    p->lib_fs = lf;  // (published with the program's state: set_state after this)
+    if (p->fi && p->fi->msl && strstr(glsl_override(p->fi->msl), "gl_Sample")) return false;  // (the source compiled)
+    gpl_spirv_key(sv, nv, STAGE_VERTEX, p->gpl_key[0]);
+    gpl_spirv_key(sf, nf, STAGE_FRAGMENT, p->gpl_key[1]);
+    p->half[0] = gpl_half_layout(p, 0);
+    p->half[1] = gpl_half_layout(p, 1);
+    return p->half[0] && p->half[1];
+}
+
+static void program_done(Prog *p, uint64_t t0, uint64_t t_spirv) {
+    slow_build_log("program vs/fs", p->code[1] ? p->code[1] : p->xh[1], p->fi->num_insts, t0, t_spirv);
+    atomic_fetch_add(&stat_compiles, 1);
+    set_state(&p->state, p->vs && p->fs ? 1 : 2);
+}
+
+// The fragment library on its own worker, beside compile_program's vertex library; the last of the two finishes the
+// program (with compile_program's times, gpl_t)
+static void gpl_lib_fs_job(void *arg) {
+    Prog *p = arg;
+    p->lib_fs = gpl_shader_lib(p, 1);
+    if (atomic_fetch_sub(&p->gpl_pending, 1) == 1) program_done(p, p->gpl_t[0], p->gpl_t[1]);
 }
 
 static void compile_program(void *arg) {
@@ -1866,14 +1984,26 @@ static void compile_program(void *arg) {
     p->nbinds += vk_reflect(sf, nf, p->binds + p->nbinds, MAX_BIND - p->nbinds);
     p->vs = vk_module(sv, nv);
     p->fs = vk_module(sf, nf);
+    p->layout = make_layout(p, 2, VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT);
+    bool gpl = gpl_prepare(p, sv, nv, sf, nf);  // (LARECOMP_VK_GPL: the shaders as pipeline libraries; timed apart)
     free(sv);
     free(sf);
-    p->layout = make_layout(p, 2, VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT);
     if (!in_prewarm) atomic_fetch_add(&bt_mod_ns, SDL_GetTicksNS() - t_spirv);
-    if (p->vs && p->fs) gpl_shader_libs(p);  // (LARECOMP_VK_GPL: the shaders as pipeline libraries; timed apart)
-    slow_build_log("program vs/fs", p->code[1] ? p->code[1] : p->xh[1], p->fi->num_insts, t0, t_spirv);
-    atomic_fetch_add(&stat_compiles, 1);
-    set_state(&p->state, p->vs && p->fs ? 1 : 2);
+    if (gpl && !in_prewarm && !sync_shaders()) {
+        // the two libraries in parallel: the fragment one on another worker; the last to finish makes the program ready
+        p->gpl_t[0] = t0;
+        p->gpl_t[1] = t_spirv;
+        atomic_store(&p->gpl_pending, 2);
+        run_job_front(gpl_lib_fs_job, p);
+        p->lib_vs = gpl_shader_lib(p, 0);
+        if (atomic_fetch_sub(&p->gpl_pending, 1) == 1) program_done(p, t0, t_spirv);
+        return;
+    }
+    if (gpl) {  // (the prewarm builds the program's pipelines right after this returns: both libraries here first)
+        p->lib_vs = gpl_shader_lib(p, 0);
+        p->lib_fs = gpl_shader_lib(p, 1);
+    }
+    program_done(p, t0, t_spirv);
 }
 
 static void translate_program(void *arg) {
@@ -2273,7 +2403,7 @@ static void build_pipeline(void *arg) {
     set_state(&pp->state, r == VK_SUCCESS ? 1 : 2);
 }
 
-// ---- pipeline libraries, continued (see gpl_shader_libs): the vertex-input and colour-output libraries, the link
+// ---- pipeline libraries, continued (see gpl_shader_lib): the vertex-input and colour-output libraries, the link
 // The small libraries are keyed by their part of the PipeKey (zeroed padding: compared whole) and kept for the
 // process. Drawing thread only (gpl_link, from get_pipe), so the tables need no lock.
 typedef struct {
