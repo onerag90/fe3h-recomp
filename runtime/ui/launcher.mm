@@ -1767,8 +1767,9 @@ extern "C" void launcher_run(const char *root) {
                 }
                 if (menu_tip()) play = true;
 #ifndef __APPLE__
-                // Prepare Shaders (test: shown with pipeline libraries on, LARECOMP_VK_GPL=1): every shader in the
-                // game files built now, before playing - or play straight away and they're built as they come up
+                // Prepare Shaders (test: shown with LARECOMP_PREPARE=1, or pipeline libraries on, LARECOMP_VK_GPL=1):
+                // every shader in the game files built now, before playing - or play straight away and they're built
+                // as they come up
                 if (status.empty() && !busy && vk_prepare_available()) {
                     ImGui::SetCursorPosX(x0);
                     if (menu_item("Prepare Shaders (experimental)", true)) vk_prepare_start(g_root.c_str());

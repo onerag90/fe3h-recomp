@@ -427,8 +427,8 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   - Not tested: Steam Deck / Linux with #29's spatial modes.
 - **Test note:** `[vk] pipeline cache: saved ...` after `window closed` appears only when the cache grew during the
   session. A missing line doesn't mean an unclean exit (checked in device.c, `sz != pcache_saved`).
-- **Next session: start here. Shader compile stutter on first sight (new players stutter through their whole first
-  run; prewarm only covers what this PC has seen).** Look at how TOTK Recomp builds shaders at install (private
+- **Next session (done in session 11, below): shader compile stutter on first sight (new players stutter through
+  their whole first run; prewarm only covers what this PC has seen).** Look at how TOTK Recomp builds shaders at install (private
   mirror `mirrors/totk-pc-recomp`, cloned read-only to `C:\fe3h\ref\totk-pc-recomp`; other recomps do the same, names
   to collect). Questions: where its shaders come from at install time; full pipelines or only shader modules; how it
   handles render state not known in advance (graphics pipeline library / shader objects?); time and size of the
@@ -645,6 +645,33 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   3050 Ti test; on the RX 6800 XT a plain cold run (pipeline build cost against raw inputs) and the save check (try
   English UK); the battle-effect layer (the 3971-instruction compute shader rebuilds for 10+ s every session; the
   larger ones stay skipped) separately.
+- **Decided (2026-12-04): preparation moves to plain mode** (full pipelines, no pipeline libraries), even if preparing
+  takes longer, once it is confirmed to avoid the black start screen.
+- **The catch:** a full pipeline bakes in state the game files don't hold (vertex formats and layout, render-target
+  formats, blending; `PipeKey`), and play looks pipelines up by their real state. So preparing builds each program
+  with a guessed state, and it only pays if the driver reuses its compile when the same shaders come back with
+  another state. Unknown for AMD's driver; measured by 0113's probe. The prewarm record (`cache-hang/warm-raw.bin`,
+  35 pipelines, start screen and title) only showed the kind of states: RGBA8 + D32S8 with blending most, then
+  B10G11R11 / R32F / RGBA16F targets without depth; raw vertex inputs as 32-bit uint formats of 1-4 components.
+- **0113 (test): Prepare Shaders in plain mode, `LARECOMP_PREPARE=1`** (pipeline libraries off). The same reading,
+  pairing and translation as before; per program one full pipeline with a guessed state (`prep_guess_key`: every
+  vertex input the shader reads as 4 x 32 bits, float, or uint with raw inputs, interleaved in stream 0; every target
+  the fragment shader writes as RGBA8 with its channels, no blending; play's depth24-stencil8 format, D32S8 on AMD;
+  single-sampled filled triangles), destroyed at once: what stays is in `cache/vk_pipelines.bin` (the plain file,
+  0110b) and the driver's cache. Not recorded for the prewarm (a guess). The program's layouts are freed after.
+  `cache/prepared` now names the mode too (`gpl 0/1`). **`LARECOMP_PREP_PROBE=1`:** every 8th program also built with
+  other vertex formats and layout (2 x 16 bits, packed) and with RGBA16F targets, right after the guess; the log's
+  `[prepare] probe, ...` lines give each variant's count, time and how many took 10 ms or more. Compile-checked (clang,
+  no new warnings). Independent review: no correctness problems (guessed keys valid in raw and float modes; layouts
+  freed in a valid order; GPL mode unchanged). To watch: every guessed pipeline lands in `cache/vk_pipelines.bin`,
+  which can grow a lot for entries play may never use (note its size after the prepare). Not run yet.
+  - **Test 1 (black screen):** plain mode, `cache` moved away and AMD's cache reset; start screen, Prepare Shaders,
+    Quit, start again: the start screen must show (not black), then Play.
+  - **Test 2 (reuse, the probe):** if the other-state variants average a few ms (against the guess's 250-1200 ms),
+    the driver reuses compiles and a guessed state is enough; if they cost as much as the guess, it rarely helps and
+    the next step is different (fewer baked states: dynamic vertex input / colour state, a bigger change to play).
+  - **Test 3 (play):** after the prepare, the 0089 route (monastery + a battle) with AMD's cache kept; compare the
+    `[shader] totals` pipelines (count, time, 10 ms+) with 0089's cold run (353 pipelines 34.9 s, 216 over 10 ms).
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,

@@ -195,7 +195,7 @@ int main(int argc, char **argv) {
     }
     rt_paths_init();  // the data root becomes the working directory (runtime/paths.h)
 #ifndef __APPLE__
-    // --prepare-shaders (test, with LARECOMP_VK_GPL=1): build the game's shaders from the game files, then exit
+    // --prepare-shaders (test, with LARECOMP_PREPARE=1 or LARECOMP_VK_GPL=1): build the game's shaders from the game files, then exit
     // (runtime/nvn/vulkan/exec.c vk_prepare_shaders). The window stays hidden; progress goes to the log.
     if (prepare) {
         extern void ui_window_init(void);
