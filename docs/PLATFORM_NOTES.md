@@ -581,7 +581,13 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   battle's shaders; the prewarm covers them from the second time on.
 - **0105:** programs with a BRX are cached, keyed on their code plus the jump-table entries the translator reads
   (maxwell_brx_input); so prewarmed too. The precompile still skips them (it doesn't copy the constants). New
-  TRANSLATOR_ID: every cache rebuilt once. Not run yet.
+  TRANSLATOR_ID: every cache rebuilt once.
+- **0105 run (RX 9070, second play after precompile + one play):** 0 translations and 0 libraries built in the whole
+  session, waited 0.1 s; the user saw 58 fps at the arrow hit (47 before) and the spell (53 before). The two frames
+  left (75 / 70 ms) are each ~50 ms of waiting for the 3971-instruction compute shader, which still builds for 10+ s
+  every session on the large-shader thread (not served by the prewarm or the driver's cache: unknown why).
+- **0106:** compute shaders over 2,000 instructions aren't waited for: skipped until built, as they were after the
+  wait anyway. Not run yet.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.

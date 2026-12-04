@@ -4764,6 +4764,13 @@ static void prep_cs(const uint8_t *code, size_t max, const uint32_t local[3]) {
     run_job_at(prep_cs_job, j, true);
 }
 
+// Built, waiting a little for it as for other programs - except a large one (on the thread for large shaders, 10+ s
+// on AMD's driver): waiting for it only cost the frame ~50 ms (0105 run, RX 9070) before skipping anyway
+static bool cs_ready(CsProg *cp) {
+    if (cp->si && cp->si->num_insts > 2000) return atomic_load(&cp->p.state) == 1;
+    return wait_built(&cp->p.state, &cp->p.waited_ns);
+}
+
 static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     ups_ui_access(NULL, "compute dispatch after output UI");
     snap_reason = "compute"; snapshots_invalidate(NULL);
@@ -4772,13 +4779,13 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     // the same compute shader again for every graphics combination)
     NvnProgram *csp = st.stage_prog[5] ? st.stage_prog[5] : st.program;
     CsProg *cp = compute_program(csp, 0);
-    if (!cp || !wait_built(&cp->p.state, &cp->p.waited_ns))
+    if (!cp || !cs_ready(cp))
         SKIP(SK_CS_PROG, "compute code %llx state %d\n", (unsigned long long)st.program->stages[5].code_addr, cp ? atomic_load(&cp->p.state) : -1);
     {
         uint32_t m = buffer_texture_mask(5, cp->si);
         if (m) {
             cp = compute_program(csp, m);
-            if (!cp || !wait_built(&cp->p.state, &cp->p.waited_ns)) SKIP(SK_CS_PROG, "buffer-texture compute variant building\n");
+            if (!cp || !cs_ready(cp)) SKIP(SK_CS_PROG, "buffer-texture compute variant building\n");
         }
     }
     {   // LARECOMP_SKIP_CS=<code address hex> (debug): skip that compute shader's dispatches, to see what it does
