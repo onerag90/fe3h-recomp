@@ -2123,13 +2123,6 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     }
     p->vkey = *vkey;
     p->fkey = *fkey;
-    {   // (test, 0099) the same for graphics shaders (expected: 0x850 = 2128)
-        static int nlog;
-        if (np->stages[0].control && np->stages[1].control && nlog++ < 10)
-            LOG("[shader] code starts %lld / %lld bytes after its control section (vs / fs)\n",
-                (long long)(np->stages[0].code_addr - (uint64_t)(uintptr_t)np->stages[0].control),
-                (long long)(np->stages[1].code_addr - (uint64_t)(uintptr_t)np->stages[1].control));
-    }
     run_translate(translate_program, p);
     return p;
 }
@@ -2911,6 +2904,68 @@ static bool prep_ctrl_ok(const uint8_t *ctrl) {
 }
 static void prep_cs(const uint8_t *code, size_t max, const uint32_t local[3]);  // (compute: below, beside build_compute)
 
+// (test, LARECOMP_CS_PROBE) the shaders play noted, looked for while reading: control sections by hash, code by
+// its first 32 bytes; found at (file number, offset), the first time only
+typedef struct { uint64_t ctrl_h; uint32_t cmax, pad; uint8_t code[32]; } PrepProbe;  // (as CsProbe, below)
+static PrepProbe *prep_probe;
+static int prep_nprobe;
+static struct { int cfile, xfile; int64_t coff, xoff; uint32_t ccmax; } prep_probe_at[64];
+static uint8_t prep_probe_bits[8192];  // (a filter on a code start's first 8 bytes)
+static unsigned prep_probe_key(uint64_t v) { return (unsigned)((v * 0x9E3779B97F4A7C15ull) >> 48); }
+static void prep_probe_load(void) {
+    FILE *f = fopen("cache/cs-probe.bin", "rb");
+    if (!f) return;
+    prep_probe = calloc(64, sizeof *prep_probe);
+    prep_nprobe = (int)fread(prep_probe, sizeof *prep_probe, 64, f);
+    fclose(f);
+    for (int i = 0; i < prep_nprobe; i++) {
+        uint64_t v; memcpy(&v, prep_probe[i].code, 8);
+        unsigned k = prep_probe_key(v);
+        prep_probe_bits[k >> 3] |= 1u << (k & 7);
+        prep_probe_at[i].cfile = prep_probe_at[i].xfile = -1;
+    }
+    LOG("[probe] looking for %d compute shaders noted in play\n", prep_nprobe);
+}
+static void prep_probe_ctrl(const uint8_t *ctrl, uint64_t off) {
+    if (!prep_nprobe) return;
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (int i = 0; i < 0x700; i++) { h ^= ctrl[i]; h *= 0x100000001B3ull; }
+    for (int i = 0; i < prep_nprobe; i++)
+        if (prep_probe[i].ctrl_h == h && prep_probe_at[i].cfile < 0) {
+            prep_probe_at[i].cfile = prep_nfiles; prep_probe_at[i].coff = (int64_t)off;
+            prep_probe_at[i].ccmax = *(const uint32_t *)(ctrl + 0x700);
+        }
+}
+static void prep_probe_code(const uint8_t *buf, size_t from, size_t to, uint64_t base) {  // (to + 32 <= bytes in buf)
+    if (!prep_nprobe) return;
+    for (size_t p = from; p < to; p++) {
+        uint64_t v; memcpy(&v, buf + p, 8);
+        unsigned k = prep_probe_key(v);
+        if (!(prep_probe_bits[k >> 3] & (1u << (k & 7)))) continue;
+        for (int i = 0; i < prep_nprobe; i++)
+            if (prep_probe_at[i].xfile < 0 && !memcmp(buf + p, prep_probe[i].code, 32)) {
+                prep_probe_at[i].xfile = prep_nfiles; prep_probe_at[i].xoff = (int64_t)(base + p);
+            }
+    }
+}
+static void prep_probe_report(void) {
+    int both = 0, ctrl_only = 0, code_only = 0, none = 0;
+    for (int i = 0; i < prep_nprobe; i++) {
+        bool c = prep_probe_at[i].cfile >= 0, x = prep_probe_at[i].xfile >= 0;
+        both += c && x; ctrl_only += c && !x; code_only += !c && x; none += !c && !x;
+        if (c && x && prep_probe_at[i].cfile == prep_probe_at[i].xfile)
+            LOG("[probe] shader %d (constant offset %#x): code %+lld bytes from its control section (control at file offset mod 0x100 %#llx, code %#llx)\n",
+                i + 1, prep_probe[i].cmax, (long long)(prep_probe_at[i].xoff - prep_probe_at[i].coff),
+                (unsigned long long)(prep_probe_at[i].coff & 0xff), (unsigned long long)(prep_probe_at[i].xoff & 0xff));
+        else
+            LOG("[probe] shader %d (constant offset %#x): control section %s, code %s%s\n", i + 1, prep_probe[i].cmax,
+                c ? "found" : "not found", x ? "found" : "not found",
+                c && x ? " (in different files)" : "");
+    }
+    if (prep_nprobe)
+        LOG("[probe] %d shaders: both found %d, control section only %d, code only %d, neither %d\n", prep_nprobe, both, ctrl_only, code_only, none);
+}
+
 // Compute code doesn't sit right after its control section in the game's files: zeros come first (padding, so the
 // code starts at a round position). Searched for: the first spot after the control section (up to PREP_CS_SEARCH
 // bytes further) whose code, read up to its end, ends within the 0x100 bytes before the constant offset (where play
@@ -3106,6 +3161,7 @@ static void prep_file(const char *path) {
             if (!q) break;
             p = (size_t)(q - buf);
             if (p + PREP_CTRL + 8 > have || !prep_ctrl_ok(q)) continue;
+            prep_probe_ctrl(q, base + p);
             if (*(const uint32_t *)(q + PREP_CTRL) == 0x12345678u) continue;  // (graphics: above)
             uint32_t cmax = *(const uint32_t *)(q + 0x700), local[3];
             for (int k = 0; k < 3; k++) { local[k] = *(const uint32_t *)(q + 0x748 + 4 * k); if (!local[k]) local[k] = 1; }
@@ -3121,6 +3177,7 @@ static void prep_file(const char *path) {
             prep_cs(q + at, max, local);
             p += PREP_CTRL - 1;
         }
+        prep_probe_code(buf, start, lim < 32 ? 0 : (eof ? lim - 32 : lim), base);
         if (!eof) { memmove(buf, buf + lim - PREP_CTRL, have - lim + PREP_CTRL); base += lim - PREP_CTRL; have -= lim - PREP_CTRL; start = PREP_CTRL; }
     }
     free(buf);
@@ -3153,6 +3210,7 @@ void vk_prepare_shaders(const char *root) {
     }
     uint64_t t0 = SDL_GetTicksNS();
     prep_seen = calloc(prep_seen_cap, sizeof *prep_seen);
+    prep_probe_load();
     const char *sub[2] = {"romfs", "dlc"};
     for (int i = 0; i < 2; i++) {
         char dir[1024];
@@ -3191,6 +3249,7 @@ void vk_prepare_shaders(const char *root) {
         LOG("[prepare] compute code found 0x850 + 0x000, 0x100, ... 0x1000 bytes after its control section:%s; not found %d\n", b, prep_cs_nofind);
         o = 0;
         for (int i = 0; i < prep_cs_at_n; i++) o += snprintf(b + o, sizeof b - o, " %#x", prep_cs_at_list[i]);
+        prep_probe_report();
         LOG("[prepare] the first distances:%s\n", b);
         for (int k = 1; k >= 0; k--) {
             o = 0;
@@ -4671,6 +4730,31 @@ static CsProg *warm_cs_find(uint64_t xh, const uint32_t local[3]) {
     return w->cp;
 }
 
+// (test, LARECOMP_CS_PROBE=1) where the game's files keep compute shaders: play notes each new one in
+// cache/cs-probe.bin (a hash of its control section, its constant offset, its code's first 32 bytes: game code, so
+// the file stays in this PC's cache folder like the translations, never shared); --prepare-shaders then looks for
+// both in the files and logs only where they sit. Delete cache/cs-probe.bin afterwards.
+typedef struct { uint64_t ctrl_h; uint32_t cmax, pad; uint8_t code[32]; } CsProbe;
+static uint64_t cs_probe_ctrl_hash(const uint8_t *ctrl) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (int i = 0; i < 0x700; i++) { h ^= ctrl[i]; h *= 0x100000001B3ull; }
+    return h;
+}
+static void cs_probe_record(const uint8_t *ctrl, const uint8_t *code, uint32_t cmax) {
+    static int on = -1, n;
+    static uint64_t seen[64];
+    if (on < 0) { const char *e = getenv("LARECOMP_CS_PROBE"); on = e && *e == '1'; }
+    if (!on || n >= 64 || *(const uint32_t *)ctrl != 0x98761234u) return;
+    CsProbe r = {cs_probe_ctrl_hash(ctrl), cmax, 0, {0}};
+    memcpy(r.code, code, 32);
+    for (int i = 0; i < n; i++) if (seen[i] == r.ctrl_h) return;
+    seen[n++] = r.ctrl_h;
+    mkdir("cache", 0755);
+    FILE *f = fopen("cache/cs-probe.bin", "ab");
+    if (f) { fwrite(&r, sizeof r, 1, f); fclose(f); }
+    LOG("[probe] compute shader %d noted (constant offset %#x)\n", n, cmax);
+}
+
 static struct CsEnt { uint64_t addr; uint32_t bufmask; CsProg *cp; } g_cs_tab[256];  // compute programs by code address
 
 // bufmask: texture slots bound to buffer textures (a variant reading them from the heap, see buffer_texture_mask)
@@ -4687,14 +4771,7 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
     ShaderKey k = {0};
     k.glsl = 1;
     key_set_buf_mask(&k, bufmask);
-    {   // (test, 0099) where the game keeps a compute shader's code relative to its control section: --prepare-shaders
-        // looks for it right after (0x850 bytes on), which holds for graphics shaders but found almost no compute ones
-        static int nlog;
-        if (ss->control && nlog++ < 40)
-            LOG("[compute] code %llx: starts %lld bytes after its control section (constant offset %#x)\n",
-                (unsigned long long)ss->code_addr, (long long)(ss->code_addr - (uint64_t)(uintptr_t)ss->control),
-                ss->const_offset);
-    }
+    if (ss->control) cs_probe_record(ss->control, (const uint8_t *)(uintptr_t)ss->code_addr, ss->const_offset);
     cp->si = translate_cached((const uint8_t *)(uintptr_t)ss->code_addr, ss->const_offset ? ss->const_offset : 0x10000,
                               STAGE_COMPUTE, &k, &cp->p.xh[0]);
     cp->p.vi = cp->si;

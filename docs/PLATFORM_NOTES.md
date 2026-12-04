@@ -559,6 +559,12 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   section, both 8 past a multiple of 0x20.
 - **0102 (log only):** candidates found by 0100's test are logged by file offset mod 0x100, split by whether the
   bundle check passes; only those that pass are built. Aim: a fixed alignment rule instead of the guesses.
+- **0102 run (RX 9070, warm):** no alignment rule: the found starts spread evenly over all offsets mod 0x100, and most
+  fail the bundle check, so the search is mostly finding things that aren't compute code. 21 of 28 built.
+- **0103 (test, LARECOMP_CS_PROBE=1):** stop guessing. Play notes each new compute shader in cache/cs-probe.bin
+  (a hash of its control section, its constant offset and its code's first 32 bytes: game code, local cache only,
+  deleted after); the precompile looks for both in the files and logs only where they sit. The 0099 play logging
+  (meaningless offsets) is removed.
 - **Battle-effect layer (large compute shaders):** not touched by 0093. A precompile could build them on AMD before
   play (fresh builds took 75 s each on 26.11.2, then loaded from the driver's cache in 0.0 s), but a variant built in
   play still took 10+ s, NVIDIA's memory grew while building them and RADV took 10+ s: a separate, AMD-only test later.
