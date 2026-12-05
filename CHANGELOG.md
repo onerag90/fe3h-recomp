@@ -4,6 +4,9 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ## Unreleased
 
+- Setting up the game files can no longer damage your own copy of the game when one of its files is open in
+  another program: setup stops with an error instead.
+
 ## 0.2.10 (2026-12-05)
 
 ### Settings

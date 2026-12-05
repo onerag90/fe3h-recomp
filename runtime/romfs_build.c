@@ -9,6 +9,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -364,6 +365,20 @@ void romfs_layout_free(RomfsLayout *l) {
 }
 
 // ------------------------------------------------------------------ copying the player's folder
+// A new file to write, never an existing one (NULL, errno EEXIST). The files set up here can be hard links to the
+// player's own game files, and fopen(dst, "wb") on a name whose remove() failed (Windows: held open by another
+// program) would truncate the player's file through the link. Upstream LAS Recomp ffabf28.
+static FILE *create_new(const char *path) {
+#ifdef O_BINARY
+    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY | O_BINARY, 0644);
+#else
+    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0644);
+#endif
+    FILE *f = fd >= 0 ? fdopen(fd, "wb") : NULL;
+    if (fd >= 0 && !f) close(fd);
+    return f;
+}
+
 static bool copy_file(const char *src, const char *dst, uint64_t size, uint64_t *done, uint64_t total,
                       void (*progress)(uint64_t, uint64_t)) {
     remove(dst);
@@ -376,7 +391,9 @@ static bool copy_file(const char *src, const char *dst, uint64_t size, uint64_t 
     if (link(src, dst) == 0) goto linked;  // (same volume: a hard link)
 #endif
     {
-        FILE *in = fopen(src, "rb"), *out = in ? fopen(dst, "wb") : NULL;
+        // (dst is gone - removed above - unless that failed: then it may still be a link to the player's file, and
+        // this fails rather than write into it)
+        FILE *in = fopen(src, "rb"), *out = in ? create_new(dst) : NULL;
         bool ok = in && out;
         static uint8_t buf[1 << 20];
         while (ok) {
@@ -400,7 +417,7 @@ linked:
 static bool join_parts(const Dir *d, const char *dst, uint64_t *done, uint64_t total,
                        void (*progress)(uint64_t, uint64_t)) {
     remove(dst);
-    FILE *out = fopen(dst, "wb");
+    FILE *out = create_new(dst);  // (likewise: never into a name that's still there)
     bool ok = out != NULL;
     uint64_t want = 0, wrote = 0;
     static uint8_t buf[1 << 20];
