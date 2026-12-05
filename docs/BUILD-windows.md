@@ -64,4 +64,5 @@ with `extracted/` in the starting folder keeps using that folder instead.
   lanes together (the `[scf] cs` lines say which). Off by default while it's tested.
 - `LARECOMP_SCF_BRX=1`: shaders with jump tables (`BRX`) are structured too, where every table was read: the jump
   becomes a chain of tests on its target (`[scf]` lines say `with BRX`). Off by default while it's tested.
+  `LARECOMP_SCF_BRX=<hash>[,<hash>...]` (the `[scf]` lines' hashes): only those shaders.
 - Run test windows directly, not under MSYS `timeout` (it stalls the window).

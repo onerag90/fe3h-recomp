@@ -2749,9 +2749,15 @@ static int64_t brx_entry(const uint8_t *tab, int k, size_t i, int64_t imm, size_
     if ((size_t)(t / 8) >= end) return -1;
     return t;
 }
-// *targets: the distinct targets its table names (0 when none); *why / *back: as brx_table_offset
+// *targets: the distinct targets its table names (0 when none); *why / *back: as brx_table_offset; *ends (may be
+// NULL): why the table ended where it did, *read: the entries read (for LARECOMP_BRX_LOG)
 static bool brx_table_labels(const uint8_t *code, size_t i, size_t end, const uint8_t *blob, size_t const_offset, uint8_t *label,
-                             int *targets, const char **why, int *back) {
+                             int *targets, const char **why, int *back, const char **ends, int *read) {
+    const char *ends_ = "-";
+    int read_ = 0;
+    if (!ends) ends = &ends_;
+    if (!read) read = &read_;
+    *ends = "-", *read = 0;
     static int all = -1;
     if (all < 0) { const char *e = getenv("LARECOMP_BRX_ALL_LABELS"); all = e && atoi(e) != 0; }
     *targets = 0;
@@ -2763,12 +2769,14 @@ static bool brx_table_labels(const uint8_t *code, size_t i, size_t end, const ui
     int64_t limit = brx_table_limit(code, i, end, const_offset, table);
     uint8_t *mark = calloc(end + 4, 1);
     int n = 0;
+    *ends = (limit - table) / 4 < 256 ? "at the next table" : "at 256 entries";
     for (int k = 0; k < (limit - table) / 4 && k < 256; k++) {
         int64_t t = brx_entry(tab, k, i, imm, end);
-        if (t < 0) break;
+        if (t < 0) { *ends = "at an entry that isn't an instruction of this program"; break; }
         mark[t / 8] = 1;
         n++;
     }
+    *read = n;
     if (n) for (size_t k = 0; k < end; k++) label[k] |= mark[k];
     for (size_t k = 0; k < end; k++) *targets += mark[k];
     free(mark);
@@ -2954,7 +2962,9 @@ static bool scf_translate(Ctx *c, const uint64_t *code, size_t end, const uint8_
     ScfBrx *brx = NULL;
     uint32_t *tbuf = NULL;
     int nbrx = 0;
-    if (scf_brx) {
+    bool brx_want = scf_brx && scf_brx_nonly == 0;
+    for (int k = 0; scf_brx && k < scf_brx_nonly; k++) brx_want |= scf_brx_only[k] == info->scf_hash;
+    if (brx_want) {
         int cap = 0;
         for (size_t i = 0; i < end; i++)
             if (i % 4 && (code[i] & 0xfff0000000000020ull) == 0xe250000000000000ull) cap++;
@@ -3093,13 +3103,14 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
         }
         if ((w & 0xfff0000000000000ull) == 0xe250000000000000ull) {  // BRX: its jump table's targets, else any instruction
             any_branch = true;
-            int ents = 0, back = 0;
-            const char *why = "MSL";
-            if (!c->glsl || !brx_table_labels(code, i, end, blob, max_size, label, &ents, &why, &back)) memset(label, 1, end);
+            int ents = 0, back = 0, read = 0;
+            const char *why = "MSL", *ends = "-";
+            if (!c->glsl || !brx_table_labels(code, i, end, blob, max_size, label, &ents, &why, &back, &ends, &read))
+                memset(label, 1, end);
             if (brx_log && c->glsl) {
                 if (!nbrx++) brx_hash = scf_hash_of(blob, max_size, stage);
-                LOG("[brx] %s %016llx: BRX at %#x: %s%s, %d targets\n", sname, (unsigned long long)brx_hash, pc, why,
-                    back > 32 ? " (more than 32 back)" : "", ents);
+                LOG("[brx] %s %016llx: BRX at %#x: %s%s, %d targets (%d entries, table ends %s)\n", sname,
+                    (unsigned long long)brx_hash, pc, why, back > 32 ? " (more than 32 back)" : "", ents, read, ends);
             }
         }
         if ((w & 0xfff8000000000000ull) == 0xf0a8000000000000ull && i + 1 < end) {  // BAR: the next instruction resumes

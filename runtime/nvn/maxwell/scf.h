@@ -50,6 +50,9 @@ extern bool scf_bar;
 // (test, LARECOMP_SCF_BRX=1) BRX jump tables: the translator passes each BRX whose table it read
 // (translate.c brx_targets) to scf_build_cfg_brx.
 extern bool scf_brx;
+// (LARECOMP_SCF_BRX=<hash>[,<hash>...]) only these shaders (their [scf] hash); none listed: every shader
+extern uint64_t scf_brx_only[16];
+extern int scf_brx_nonly;
 // A BRX at instruction index `at` and the distinct targets its jump table names (pcs, as the BRX goes there at run
 // time: a scheduling word already moved on to the next slot). A BRX of the program not listed keeps the switch loop.
 typedef struct { uint32_t at; int n; const uint32_t *targets; } ScfBrx;

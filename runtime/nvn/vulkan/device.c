@@ -489,10 +489,22 @@ static void create_device(void) {
             if (scf_bar) LOG("[scf] barriers: structured where every lane reaches them together (LARECOMP_SCF_BAR=1)\n");
         }
         {   // (test) LARECOMP_SCF_BRX=1: programs with BRX jump tables can be structured too (maxwell/scf.h scf_brx)
+            // LARECOMP_SCF_BRX=<hash>[,<hash>...]: only those shaders (finding which one goes wrong)
             extern bool scf_brx;
+            extern uint64_t scf_brx_only[16];
+            extern int scf_brx_nonly;
             const char *sx = getenv("LARECOMP_SCF_BRX");
-            scf_brx = maxwell_scf && sx && atoi(sx) != 0;
-            if (scf_brx) LOG("[scf] BRX: structured where its jump table was read (LARECOMP_SCF_BRX=1)\n");
+            bool list = sx && strlen(sx) > 2;
+            scf_brx = maxwell_scf && sx && (list || atoi(sx) != 0);
+            for (const char *q = list ? sx : NULL; q && *q && scf_brx_nonly < 16;) {
+                const char *start = q;
+                uint64_t hv = strtoull(q, (char **)&q, 16);
+                if (q == start) break;
+                scf_brx_only[scf_brx_nonly++] = hv;
+                while (*q == ',' || *q == ' ') q++;
+            }
+            if (scf_brx) LOG("[scf] BRX: structured where its jump table was read, in %s (LARECOMP_SCF_BRX)\n",
+                             scf_brx_nonly ? "the listed shaders" : "every shader");
         }
         LOG("[vk] subgroups: %u lanes (%u..%u)%s\n", p11.subgroupSize, p13.minSubgroupSize, p13.maxSubgroupSize,
             g_vk.cs_subgroup32 ? ", compute at 32" : maxwell_glsl_warp64 ? ", compute as two 32-lane warps per subgroup" : "");

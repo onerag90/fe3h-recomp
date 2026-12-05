@@ -16,6 +16,8 @@
 
 bool scf_bar;
 bool scf_brx;
+uint64_t scf_brx_only[16];
+int scf_brx_nonly;
 
 typedef enum {
     OP_PLAIN,  // not a flow instruction (or one that never runs)
