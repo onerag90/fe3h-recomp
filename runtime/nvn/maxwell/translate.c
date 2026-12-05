@@ -2687,7 +2687,10 @@ static int64_t brx_table_offset(const uint8_t *code, size_t i, size_t end, size_
     const char *why_ = "", **w_ = why ? why : &why_;
     int back_ = 0, *b_ = back ? back : &back_;
     *b_ = 0;
-    if (const_offset >= 0x10000 || const_offset < 0x80) { *w_ = "no constants known"; return -1; }  // (0x10000: unknown)
+    // (exactly 0x10000: the renderer's "no constant offset known". Larger is a real offset: a compute program over
+    // 64 KB of code - FE3H's battle-effect shaders of 6,574-17,905 instructions - whose tables were never read, so
+    // every one of their instructions was a case of the state machine.)
+    if (const_offset == 0x10000 || const_offset < 0x80) { *w_ = "no constants known"; return -1; }
     uint64_t brx = ((const uint64_t *)code)[i];
     int ra = (int)bits(brx, 8, 8);
     if (ra == RZ) { *w_ = "BRX on RZ"; return -1; }

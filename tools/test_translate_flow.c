@@ -51,7 +51,7 @@ static uint64_t ldc1(int rd, int ra, uint32_t off) {
 // BRX Ra, imm (relative: pc + 8 + Ra + imm)
 static uint64_t brx(int ra, int32_t imm) { return 0xe25ull << 52 | (uint64_t)(imm & 0xffffff) << 20 | (uint64_t)ra << 8 | 7ull << 16 | 0xf; }
 
-#define WORDS 128
+#define WORDS 8448  // (up to 0x10800 bytes of code: the program over 64 KB)
 typedef struct {
     const char *name;
     uint64_t code[WORDS];  // from code address 0; scheduling words (0x00, 0x20, ...) are 0, gaps NOP
@@ -132,6 +132,18 @@ static int cases(Case *cs) {
         c->cb1[0] = one - (b + 8), c->cb1[1] = zero - (b + 8), c->ncb1 = 2;
         c->max_labels = 4;  // (8, the two targets, END and the default)
     }
+    {   // a program over 64 KB of code (FE3H's large battle-effect compute shaders): its constants start past 0x10000
+        Case *c = &cs[n++];
+        *c = (Case){.name = "BRX in a program over 64 KB"};
+        prologue(c);
+        const uint32_t END = 0x10408;
+        uint32_t b, one, zero;
+        brx_switch(c, 0x38, 0, 0, &b, &one, &zero, END);
+        put(c, END, exit_());
+        put(c, next(END), bra(next(END), next(END), PT, false));
+        c->cb1[0] = one - (b + 8), c->cb1[1] = zero - (b + 8), c->ncb1 = 2;
+        c->max_labels = 4;
+    }
     {   // two switches with their tables back to back: the first table ends where the second starts
         Case *c = &cs[n++];
         *c = (Case){.name = "two BRX, tables back to back"};
@@ -193,7 +205,7 @@ int main(int argc, char **argv) {
     FILE *o = fopen(argv[2], "w");
     if (!o) { perror(argv[2]); return 2; }
     fputs(prelude, o);
-    Case cs[8];
+    static Case cs[8];
     int n = cases(cs), bad = 0;
     for (int i = 0; i < n; i++) {
         static uint8_t b[0x80 + WORDS * 8 + 0x1000];  // (constants: a table is read up to 1 KB)
