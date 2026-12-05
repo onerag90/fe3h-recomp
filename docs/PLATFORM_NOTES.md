@@ -130,318 +130,71 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
-## 0.2.4 (2026-11-14): what went in
-- Open from 0.2.3 (below): the Steam Deck with the new UI sizes; NVIDIA without resizable BAR; quick taps confirmed
-  by players; Linux write tracking (opt-in).
-- **Settings window spacing** (1440p screenshots, 2026-11-13, 0.2.3): implemented in 0026 (page panel margin
-  16 x 12 scaled, panel into half the bottom padding, Controls headings as opt_section). Seen at 1440p on the
-  RX 9070: "much better".
-  - Was: rows, section labels and the Game Files buttons flush on the panel's left edge; panel ending ~20 px above
-    the window's edge; bindings table up to the scrollbar; Controls (Bindings, Menu) in large gold headings while
-    other tabs use small grey capitals.
-- **Batch 3** (session 05, patches 0020-0025, 0028-0029; implemented and compile-checked):
-  - Validated on the RX 9070 PC (XInput controller, 1440p, 2026-11-13): rumble works; crash dialog with
-    `LARECOMP_TEST_CRASH` (segv, fatal; 0028 shows it with a console too); a 90 s run with a battle, 59.8 fps,
-    commit ~7.2 GB. The dialog came up behind the fullscreen game: 0029 minimizes our fullscreen windows first and
-    makes the box topmost (not seen yet).
-  - Not validated: several controllers (no second one here), saves failing (rare), movies' memory (no measurement).
-  - Movies ac3db2c + 7a6eb6e: extractor packet / decoder buffers freed (movie.c not compiled here: no ffmpeg headers).
-  - nfp:user 340031b: minimal amiibo service, "no tag".
-  - Saves 366d6a7: a failed open / write / flush / resize / commit drops that save, keeps the committed one, warns once
-    (plat_notice). Scratch copy outside the save folder when the working copy can't be made.
-  - Crash dialog: runtime/crash_explain.c (cases: another version, get_terminate, GPU driver, Vulkan, out of memory,
-    game code). Test: `LARECOMP_TEST_CRASH=<frame>:<segv|terminate|fatal>`.
-  - Rumble 5a01c37 a9efd75 72eda9e 72b2df9 d7ef1d9: HID 201/202/204/205/206/211, native handle layout, UI-thread
-    poll (250 ms effects renewed every 100 ms while frames come), off with the menu open / unfocused / host tests.
-    Setting `rumble`, `rumble_strength`. The kernel prerequisite (upstream #88, timed condvar wait returns without
-    the mutex) we have already.
-  - Several gamepads 8a0797f without its LED code: all opened, a button press switches, an axis past 24000 switches
-    only while the current pad is at rest, removal falls back.
-  - Independent review (session 05): no serious bugs. Fixed: a file held open across a Commit could mark a later
-    save failed (commit generation); fsync EINVAL / ENOTSUP counts as done; crash dialog matches driver names on the
-    module's file name only (a user folder like Sigdel contains "igd"); start screen opens each pad once; Windows
-    scratch temp file removed if it can't be opened. Known limits, left as upstream: a failed file in a multi-file
-    Commit doesn't drop the others; more than 16 files between Commits go to scratch (lost, with the warning); a
-    scratch-copied file reads back the old committed one; Handheld (0x20) vibration handles are not mounted; Linux
-    plat_notice shows its SDL box off the main thread.
-  - **Deferred:** upstream's confirm / back button convention (needs pad_nav, and the Deck is where it matters: no
-    Deck tester). Only as an opt-in if ever.
-- **Temporal upscalers** (Jack's PR, merged session 06; follow-up 0031-0032): FSR 3 / FSR 4 / DLSS, default stays
-  FSR 1. Follow-up (implemented, compile- and link-checked here, not run): Hookshot's model for vendor files - AMD's MIT
-  API headers vendored (third_party/fidelityfx), AMD's DLL and NVIDIA's SDK fetched by tools/fetch_*_sdk.sh after
-  their licence is accepted, never committed or shipped; make dist builds DLSS=0 and checks for NVIDIA symbols and
-  vendor files. DLSS now through NVIDIA's nvsdk_ngx_d.lib (not the driver's exports) with
-  runtime/platform/ngx_msvc_shim.c (13 MSVC runtime symbols, weak) and empty libmsvcprt.a / libOLDNAMES.a stand-ins
-  (build/ngx-stub). Linux build fixed (guarded runs were outside _WIN32). Jack's own test: RTX 4090, direct-call DLSS.
-  - Validated on the RX 9070 (26.8.1, 1440p, 2026-11-14): AMD's DLL offers FSR 4.1.2 / 3.1.6 / 2.3.4; FSR 4 and FSR 3
-    run at every quality level, 60 fps. A quality change crashed inside AMD's DLL (caught: FSR 1 for the rest of the
-    run) until 0035 (new context per render size): fixed there, cycled both ways several times. The build without SDKs
-    and the menu messages (0033) work; the DLL copy step needed 0034. FSR 4 Native adds ~1 GB commit.
-  - Known: the game's UI is drawn at the render size, so below Native menus and text are soft (0036 says so in the
-    menu). Drawing the UI at the output size is the real fix: to discuss with Jack, not for the first release.
-  - DLSS through NVIDIA's library validated on the RTX 3050 Ti laptop (driver 621.01, 1080p, 2026-11-14): super
-    sampling available, every quality level and DLAA, quality changes, ~3.5 min without a fault. Needed 0039: MinGW's
-    CFG dispatch pointer pointed into .rdata (fault "executing" during Init_with_ProjectID; 0038 logs where a caught
-    fault happened). The first DLSS frame stalls ~6.5 s (feature creation / model load).
-  - To validate: RX 6800 XT (FSR 4 -> FSR 3 fallback); the MSYS2 link with the SDK (guess: msvcprt / oldnames are the only missing default libs there);
-    UI sharpness on Performance (the UI is drawn at the render size, then composited); a build without SDKs; Linux.
-  - Get AMD FSR / Get NVIDIA DLSS (0041-0044). Validated 2026-11-14 from release folders: Get AMD FSR on the RX 9070
-    (FSR 4.1.2 without a restart); Get NVIDIA DLSS on the RTX 3050 Ti laptop (bridge built there, DLSS after a
-    restart). The first laptop try faulted (0xC000001D, illegal instruction) inside the bridge: tools/zig_slim.sh had
-    built the shipped zig's runtime for the desktop's CPU (no -mcpu on the probe link). 0044 builds it for the game's
-    CPU and stops make dist on AVX-512 in it. A fresh game-code build from a 0044 release worked on the RX 9070
-    desktop and on the Ryzen 7 5800X (no AVX-512) + RX 6800 XT. That PC (driver 26.10.1) also gets FSR 4.1.2 from AMD's
-    DLL: no FSR 3 fallback there; the menu no longer says "RX 9000". Design: Settings > Video rows under
-    the Upscaler (runtime/addons.c, menu.mm addon_rows). Licence first (downloaded, shown, or opened in a browser),
-    then the pinned files from raw.githubusercontent.com with curl.exe, each checked by size + SHA-256. AMD's DLL is
-    used without a restart (ffx_retry_check). DLSS: the exe no longer links NGX at all; runtime/dlss/ is our bridge
-    (fe3h-dlss.dll, plain-C API, FE3H_DLSS_API_VERSION 1), built on the player's PC with the shipped zig (dlss-src/ in
-    the release; zig_slim.sh keeps the headers runtime/dlss/sys.h names) and by make where the SDK was fetched; used
-    from the next start. Cross-linked here with zig 0.17 (x86_64-windows-gnu): links once the objects and NVIDIA's lib
-    come before the runtime (else __local_stdio_printf_options clashes) and MSVCRT / OLDNAMES / msvcprt / uuid.lib
-    are -NODEFAULTLIB. To validate: make (MSYS2 clang bridge) on the RTX 3050 Ti; make dist (zig_slim.sh links the
-    bridge too where the SDK is); Get AMD FSR on the RX 9070 from a release folder; Get NVIDIA DLSS on the laptop
-    from a release folder (zig's runtime: are the CFG pointers there, and fine?); Cancel; offline; read-only folder.
-- d92cc2a (BRX jump-table targets) as a single test for the hung AMD compute
-  shaders (translator change: every shader rebuilds once).
-- Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
-  the temporal upscalers (asked 2026-11-13: full source, SDK versions, how DLSS reaches the driver, licence).
+## Session 13 (2026-12-05): PR queue reviewed, testing moves to contributors
+- **Decided: testing comes with the PR, not from the family's PCs.** Opt-in changes: merged on review plus the
+  author's own test. Changes every player gets by default: AMD and NVIDIA, covered by the contributors testing each
+  other's PRs (MilqueAndToast: RX 9070 XT; kajerwhom: RTX 3080, Ryzen 7 5800X3D) or by a test build. Linux-only:
+  code review only (community-maintained). Maintainer: the release smoke test only. Written into CONTRIBUTING.md
+  ("Pull requests and testing") and the PR template (0122). Gaps this leaves: older AMD, Intel, laptops; they come in
+  as player reports, and a regression is reverted first.
+- **Merged (merge commits, not squash: #34 contains #33's commit):** #33 (buffer textures, NVN target 10, get no
+  attachment usage; clears VUID 00964 on the 32768-wide Prologue image), #35 (the Linux AppImage picks v2 or v3 game
+  code; on Windows `select_game_cpu` only moved to `x86_v2.h`, unchanged). Build check passed.
+- **Sent back, comments posted:**
+  - #38 Monastery NPC mesh detail (kajerwhom): off by default, Windows only, gated on the 1.2.0 build id;
+    `tools/patches.py` is in GAMELIB_SRCS, so players' game code rebuilds by itself. Asked: add to `PATCHES` instead
+    of replacing it; FPS on vs off in a crowded Monastery (about 12 `ReadProcessMemory` calls per LOD check); the
+    credit name ("by Curtis" vs the handle); rebase. Covers the mesh part of #21.
+  - #37 borderless fullscreen (MilqueAndToast): reaches every Windows player (surface capabilities 2, exclusive
+    fullscreen disallowed on every swapchain, Automatic included). Asked kajerwhom for an RTX 3080 test; a CHANGELOG
+    line (it undoes 0.2.10's display-mode switch for fixed fullscreen sizes); rebase.
+  - #34 Linux FSR3/4 (MilqueAndToast): stays a draft until ffx-vk-linux PR #1 is merged and pinned. Asked to split the
+    Windows-touching parts (`addons.c`, the Get AMD FSR rows in `menu.mm`, `tools/fetch_ffx_sdk.sh`) for a Windows
+    retest; load the bridge only when FSR is selected; re-check hashes at load; retry after a transient failure;
+    credits. Open: whether AMD's licence allows its DLLs to run on Linux through a loader; out of the official
+    AppImage until that's clear.
+  - #39 debug overlay and hitch capture (kajerwhom; +9,851, two thirds vendored PresentMon, MIT): asked to split it
+    (overlay + F8 report / Windows telemetry). The ETW session is stopped only by `atexit`, so a crash leaves it
+    running until reboot; `debug_presentmon` is saved; reports go to a relative `build/`; the Makefile adds PresentMon
+    on every platform; THIRD-PARTY-NOTICES, `Debug.cpp`, `nvmlShutdown`, tests; rebase.
+  - #40 frame-rate modes (kajerwhom): **decided: split off the 40 fps option** (display only, no `tools/patches.py`,
+    the default 60 path untouched). **90 / 120 / Unlimited stay parked** as his draft; he has a test list (30 and 60
+    unchanged; an hour or more at 120 and Unlimited against 60: battles, EXP, ranks, combat arts, gambits, Divine
+    Pulse, cutscene sync, Monastery activities, supports, menus, camera; dips below 60; another GPU vendor; logs and
+    clips). Its generator patches must fall back instead of `assert`. Conflicts: #37 (`vk_present_draw`), #38
+    (`PATCHES`).
+- **Next merges:** #38 once fixed, #37 after the NVIDIA test; the others when reworked.
+- **Still open from session 12:** the upstream LAS sweep; closing issues 0.2.10 answers; #27, #2, the Linux
+  `extracted` detection, #20 / #21; pipeline libraries (test only); the battle-effect shader.
+- Patch numbering continues at 0123.
 
-## Session 08 (2026-11-21)
-- **#12 FFmpeg Opus decoder (0063):** the Windows deps recipe asked for `opus` in `--enable-decoder` but builds without
-  swresample, so it was never built (configure warning; LAS maintainer: leftover, LASRecomp#867). Removed from the
-  decoder list, parser kept. Validated: deps rebuilt without the warning, the opening movie plays with sound (RX 9070).
-  Not in the CHANGELOG (no difference for players). macOS deps script not checked.
-- **#13 "game code didn't build" (RX 5500 XT, 0.2.7):** the log says `the game code builder is missing` (find_tools:
-  lasgen, zig, gamelib-src or fe3hrecomp.dll.a not found); the 0.2.7 zip has them all, so the player's copy is
-  incomplete (guess: antivirus quarantine or a bad extraction). Asked them to check the files, Protection history, and
-  re-extract. To do: the start screen shows "about 2 GB free" for every failure; when the builder is missing it should
-  say so, and the log should name the missing file. (`gamelib-src/hle_symbols.txt` is 0 bytes: normal, empty in the
-  source too.)
-- **PR #11 (draft, MilqueAndToast): x86-64-v2 build for CPUs without AVX2 (#2).** Software FMA from musl (MIT +
-  FreeBSD notice; compatible), matches hardware FMA on 72,000 cases, 6-8% more CPU per frame on a modern CPU. Asked for
-  one package instead of a separate download (the updater always fetches the standard zip): pick the target by CPU at
-  game-code build time, AVX2 path unchanged (same GAMELIB_ID), both zig runtimes shipped (`zig/rt`, `zig/rt-v2`), the
-  exe / DLLs checked to run on v2, a logged env var to force v2, runtime objects depending on the target only (not
-  `.gamelib-id`). Then SDE, then a pre-release for Barthomero (i5-2400). Waiting on their reply.
-- #9 (DLSS edge shimmer): theirs to investigate; traced to the game's low-resolution stencil. Nothing for us yet.
-
-## Session 09 (2026-11-25)
-- **PR #11 (non-AVX2), validated on the RX 9070 PC (Ryzen with AVX2) from a release folder:** installed over 0.2.8
-  without a rebuild (`[cpu] game code x86-64-v3 (automatic)`); `LARECOMP_FORCE_X86_64_V2=1` built
-  `extracted/.gamebuild-v2` -> `fe3hgame-v2.dll` in 353 s and played ~2.5 min with battle effects at 59.8-59.9 fps;
-  back to automatic: the old `fe3hgame.dll` loaded, no rebuild (both builds are kept). The v2 CPU cost can't show here
-  (60 fps cap). **Pre-release v0.2.9-test1** (tag on 5653d8b, the pr11 package renamed; it still reports 0.2.8) for
-  Barthomero (#2). Merge once it's confirmed on a CPU without AVX2.
-- **PR #18 (Intel XeSS) squash-merged (0b0104e)**, with 5b19a22 (vertical jitter handed over unflipped, as for FSR /
-  DLSS) and 87395a6 (Sharp menus and text before the first 3D scene for XeSS and FSR 3: `ui_seen_scene`, reset on
-  reboot via `ups_ui_new_guest_boot`; FSR 4 left out on purpose: AMD's DLL doesn't prove FSR 4 runs). Validated on the
-  RX 9070 (26.11.2, 1440p): Get Intel XeSS, every quality level incl. Native, switching XeSS <-> FSR 4 in play, a
-  battle, Quit to Start Screen + Play, title screen sharp from a cold start with XeSS and FSR 3; no shimmer difference
-  from FSR 4 by eye; Intel's DLL not loaded unless XeSS is chosen. Author's test: RTX 3070 (fresh release, download,
-  XeSS after restart). `libxess.dll` reports XeSS-SR 2.0.2 (SDK 3.0.2). Not tested: RX 6800 XT, Intel Arc. Asked the
-  author about the same cold-start handling for FSR 4 (its title screen stays soft, as in 0.2.8).
-- **Start screen, Game Files (launcher.mm), two bugs found, not fixed yet:**
-  - `find_game` takes the first folder holding `nx` in sorted order, so `mods/` comes before `romfs/` (Fodlan Reborn
-    has `romfs/mods/nx`): a folder with mods inside gets "Only the update's files". Fix: look for exefs/ + romfs/
-    directly in the picked folder first; never search inside mods/ or dlc/.
-  - Picking the program's own `extracted` folder is refused on purpose (setup deletes it first) but says "No game
-    files found in that folder". Fix: say it's FE3H Recomp's own copy and no folder is needed.
-  - Note for tests: to rebuild only the game code, don't pick a folder; Set up game files with none picked builds.
-- **Large compute shaders on AMD 26.11.2:** 72b9c85b00 / 72b9c90800 (3,971 instructions, just under the 4,000 limit)
-  took 75-76 s each to build fresh (commit +0.9-1.3 GB), and each was built a second time; the next session loaded
-  them from the cache in 0.0 s, but a "buffer-texture compute variant" then took over 10 s. Same scenes log
-  `[output-ui] legacy fallback: compute dispatch after output UI` (x12, x3), as seen once in the 0.2.8 test.
-
-## Session 09, later (2026-11-25)
-- **Game Files fixes, validated (RX 9070, release folders):** 0073 (exefs/ + romfs/ side by side first; never search
-  inside mods/ or dlc/; own copy picked: used as it is, else "That's FE3H Recomp's own copy"), 0074 (#25: only the data
-  root's own exefs / romfs / dlc count as the own copy, so a dump in `extracted/<name>/` is copied; DLC found before the
-  old copy is removed). Seen: a dump folder with mods inside sets up; the own copy builds only; a dump in
-  `extracted/My dump/` sets up and stays untouched.
-- **#25 (Linux AppImage):** the reporter's dump was in `extracted/Fire Emblem Files/` next to the program. linux.c treats
-  an `extracted` folder next to the program as a developer setup (data root there, and no log file): a folder name
-  players pick. For the Linux contributor. "??????": the start screen's font ranges were Latin only (0x20-0xFF); the
-  name entry's too (the Russian translation's default name). 0075: Cyrillic in the name entry / overlay fonts (system
-  fonts, GetGlyphRangesCyrillic) and merged into the start screen's Baloo 2 from a system font (Segoe UI, Tahoma,
-  Helvetica, DejaVu Sans, Noto Sans; logged `[launcher] Cyrillic:`). Not covered: the Settings window's Baloo 2 font,
-  the controller's on-screen keyboard. Under Proton: only if the prefix has Segoe UI or Tahoma (guess).
-- **PR #24 (Integer Scaling), validated on the RX 9070 (1440p, fullscreen and windowed):** exact 4x / 2x / 1x with
-  centred borders (Internal resolution is a share of the window: 50% of a 1662x1008 window is 831x467, 2x fills the
-  width), Match display unchanged, Dynamic / 150% / 200% smooth, live resize, restart, window screenshots match the
-  screen. Waiting on a menu-text change (the "does nothing at Match display" hint), then squash-merge.
-- **PR #23 (FSR 3 when FSR 4 is unavailable), reviewed:** the bug is real (after the first frame neither FSR 4 nor
-  FSR 3 ran: bilinear); fix checked against fault / missing DLL / mid-session Get AMD FSR. Asked to keep the "needs a
-  supported AMD Radeon GPU" status line. To test: RTX 3050 Ti with FSR 4 chosen.
-- **PR #22 (character-edge shimmer), reviewed, not tested:** delays the cut for depth/stencil-tested scene draws after
-  a good frame with output UI. Concerns: per-draw eligibility vs. per-frame draw order (the old soft/sharp overlay
-  flicker), output-UI fallback frames (battle effects) switching it off for the next frame, only with Sharp menus on.
-  To do: RX 9070 test (Prologue heel, large battle with moving cursor, spell effects), then independent review.
-- **Issues:** #20 ultrawide and #21 monastery draw distance: game-side, long-term; asked #21 about an existing emulator
-  mod or cheat (romfs mods and Atmosphere cheats work here).
-- **Evening:** #11 accepted (Barthomero, i5-2400: the v0.2.9-test1 pre-release builds and plays, 23 fps in battle at
-  30 fps / Match display 1366x768 / Bilinear / SMAA, "a bit worse than Eden"; logs asked for, to see whether it's
-  CPU-bound) and squash-merged (faba4aa); #24 squash-merged (26743d5) with the restored "do nothing at Match display"
-  hints (text only, the RX 9070 test stands). #23 `fba419b`: the supported-Radeon line again when AMD's DLL lists all
-  its providers and none is 4.x; still to test on the RTX 3050 Ti. #22 reworked (`91cb1e7`, `197ce27`): no longer tied
-  to Sharp menus; author traced 6,802 Rivalry frames (12-22 draws kept before the cut, none eligible after it) and
-  forced output-UI / XeSS failures (one frame on the old cut after a failure); still to test on the RX 9070 (native
-  FSR 4), then an independent review. #20: 5120x1440 shows 16:9 with bars; lustrousdragon offers to test.
-
-## Session 09, end (2026-11-26): 0.2.9
-- **#26 (FAT32-split dump), fixed by 0078, validated on the RX 9070:** NXDumpTool stores files over 4 GB as a folder
-  of parts (`DATA1.bin/00`, `01`, 4,294,901,760 bytes each). romfs_build.c joins a folder whose name has a dot and
-  whose files are exactly `00`, `01`, ... (no subfolders), checks the joined length, and logs `[romfs] joined a split
-  file`; romfs_check_clean flags a romfs that still has such a folder. Seen: 2 parts joined to 6,936,719,456 bytes,
-  no dirty warning, title screen and a save load. Reporter confirmed the cause and closed the issue.
-- **#2 (Barthomero, GT 1030 2 GB, i5-2400, 1366x768, v2 game code):** GPU-bound, not CPU-bound: monastery 30 fps with
-  `wait` 7-10 ms per 2 s; battle 21-25 fps with `wait` 1,000-1,250 ms per 2 s (`wait` = time in vkWaitSemaphores).
-  Suggested Internal resolution 75% + FSR 1, Anti-aliasing off, Smooth portrait edges off.
-- **PR #22 (world-overlay shimmer) merged (750d211)** after `fca4efe`: `LARECOMP_UPS_LATE_CUT=0` (logged once)
-  restores the old cut; the FSR 4 -> FSR 3 fallback now qualifies (requested upscaler stored); `LARECOMP_UPS_TRACE=1`
-  logs `[ups] late cut frame N active A kept K jittered J eligible_after E` and warns once per frame on a qualifying
-  draw after the cut. Validated on the RX 9070 (native FSR 4 Ultra Performance, 1440p): shimmer gone, no overlay
-  flicker with Sharp menus off and on; trace over the monastery, a cutscene and the Prologue: active on all but the
-  first frames after a load, 141,507 kept draws all jittered, 0 eligible after the cut, no warning; with the switch
-  off the log line shows and the shimmer is back. Independent review before the revision: no correctness problems.
-  NVIDIA: RTX 3050 Ti with FSR 4 chosen (FSR 3 running) kept the rings steady.
-- **PR #27 (#15, Linux Steam Game Mode crackling) merged (14bab41):** PulseAudio for the first stream when
-  `SteamGamepadUI=1` and `GAMESCOPE_WAYLAND_DISPLAY` is set and no `SDL_AUDIO_DRIVER` is given; falls back to SDL's
-  default if it fails; logs `[audio] SDL audio driver:`. Tested by MakaiHanta (OneXFly F1 Pro); Windows unchanged
-  (RX 9070). **Not tested on the Steam Deck**, which also matches both signals; way back:
-  `SDL_AUDIO_DRIVER=pipewire %command%`. MakaiHanta also saw the game code rebuilt in Game Mode after a Desktop Mode
-  build: probably a different start folder (the `extracted`-next-to-the-program developer setup), not this PR.
-- **PR #23 (FSR 3 when FSR 4 is unavailable) merged (72187cd)**, validated on the RTX 3050 Ti (621.01, 1080p): with
-  FSR 4 chosen the log shows `no FSR 4 provider in the DLL` / `FSR 4 unavailable: FSR 3 instead`, FSR 3 ran through
-  the opening, name entry and the Prologue, the Settings line shows; DLSS afterwards fine.
-- **PR #28 (FSR 4 title screen sharp from a cold start) merged**, validated on the RX 9070: with FSR 4 + Sharp menus on,
-  the cold title logs `[output-ui] menu: scene 1707x960, UI attachment 2560x1440` before any provider check and is
-  sharp; FSR 4 then runs natively in play; Sharp menus off: the title is soft at the render size as before. Author's
-  test: RTX 3070.
-- **PR #29 (Sharp menus for FSR 1 / Bilinear / Integer Scaling) held for after 0.2.9:** stacked on #28; its main
-  commit (05917f5, 684 lines) reworks the shared output-UI path the temporal upscalers use. Needs an independent review
-  and AMD + NVIDIA tests with each scaler (and temporal ones for regressions).
-- **0.2.9 released 2026-11-26:** XeSS (#18), older CPUs (#11), Integer Scaling (#24), #22, #23, #27, #28, Game Files
-  fixes (#25), Cyrillic (#25), split dumps (#26). The v0.2.9-test1 pre-release and its tag are deleted. Release notes
-  in the 0.2.6-0.2.8 format (intro, Updating, a section per feature, Upscalers, Fixes, thanks, the slow-development
-  line, Known issues, Reporting a problem). Release steps: `make -j$(nproc)`, `make dist`, push, tag, release page;
-  `make deps-windows`, `tools/fetch_zig.sh` and `make gen-helper` are one-time setup, only rerun if `make dist` asks.
-- **README updated after the release (0082):** tested hardware (RTX 3050 Ti, CPUs without AVX2, handhelds), the
-  skipped large battle-effect shaders are on every GPU (not only NVIDIA / Deck), Frame rate, Integer Scaling, Sharp
-  menus and text, FAT32-split dumps, credits for MilqueAndToast and the Baloo 2 font.
-- **Open after 0.2.9:**
-  - #29 (Sharp menus for FSR 1 / Bilinear / Integer Scaling): independent review, then AMD + NVIDIA tests with each
-    scaler and the temporal upscalers for regressions.
-  - #27 on the Steam Deck in Game Mode: wait for reports (way back: `SDL_AUDIO_DRIVER=pipewire %command%`).
-  - #2: Barthomero to try Internal resolution 75% + FSR 1, AA off, Smooth portrait edges off on the GT 1030.
-  - Linux: an `extracted` folder next to the program is still taken as a developer setup (#25, and likely
-    MakaiHanta's rebuild in Game Mode): raise with the Linux contributor.
-  - Licences: #11 added `third_party/musl-fma`, but `third_party/notices/README.txt` doesn't list musl; check whether
-    it ships in the zip and list it before the next release.
-  - #15 and #25 to close with the release link; #20, #21 waiting on reporters.
-
-## Session 10 (2026-12-02)
-- **Licences (0083):** licenses/README.txt now lists musl's software FMA (tools/gamelib_fma.c, from #11; musl MIT +
-  FreeBSD BSD 2-clause). Its licence text already shipped as gamelib-src/MUSL-FMA-LICENSE.txt; only the overview
-  lacked it. Closes the licence item in "Open after 0.2.9".
-- **PR #29 (Sharp menus for FSR 1 / Bilinear / Integer Scaling): reviewed and validated on AMD and NVIDIA
-  (2026-12-03, `46ace4e`, rebased onto `1634e91`).** At the cut the scene is seeded into the output-size attachment
-  through SMAA / FSR 1 EASU / RCAS (or nearest for Integer Scaling), then UI draws at output size; cold-start menu
-  gating simplified (no 3D camera this frame = pure menu, any upscaler). Review follow-ups done: 16 post_pipeline
-  slots with an overflow log, 1 px tolerance in `ui_enlarges`, guarded fitted-crop divisions, a log line per
-  promotion kind with the guest format. Kept on purpose: the colour copy back on a fallback after seeding (the cut
-  draw and clears can write the attachment without counting as draws).
-  - **Correction:** our review point "clears don't mark the frame dirty" was wrong: CMD_CLEAR_COLOR / CLEAR_TEXTURE /
-    CLEAR_DEPTH_STENCIL already call `ups_ui_touch()` (also in 0.2.9); only the internal `clear()` doesn't.
-  - RX 9070 (26.11.2, 1440p): FSR 1, Bilinear, Integer Scaling at 50% with Sharp menus: text and HUD sharp; SMAA
-    and Sharpening change the scene's edges only; a battle with spell effects without soft frames or `legacy
-    fallback`; FSR 4 / FSR 3 unchanged. Every promotion (menu, spatial, temporal) logged guest VkFormat 37
-    (R8G8B8A8_UNORM), so the own-view / raw-view difference can't change colours.
-  - RTX 3050 Ti (621.01, 1080p, D24_UNORM_S8_UINT: blit depth path): DLSS Quality and FSR 1 at 50%, title,
-    monastery, battle: text sharp. 12 x `legacy fallback: 3D camera appeared after menu draws` around a battle
-    transition under DLSS (same check as 0.2.9; nothing visible).
-  - Test note: Sharp menus only engages when the image is enlarged; at Internal resolution 100% or above nothing is
-    promoted, and SMAA / sharpening differences are hard to see on a supersampled image.
-  - Merge after #32 and #31 (may need a small rebase).
-- **PR #32 (mip LOD bias for temporal upscalers + Anisotropic Filtering setting): validated.** Bias log2(render /
-  output) on jittered scene draws only (sampler variants cached, max 448 extra); Anisotropic Filtering Off / 2x-16x,
-  live, default Off; also adds the missing samplerAnisotropy feature check.
-  - RX 9070 (26.11.2, 1440p): FSR 4 and FSR 3 at Quality / Balanced / Performance, XeSS Quality; no new shimmer
-    (monastery courtyard, battle map), 59.8-59.9 fps, commit flat 7.1-8.1 GB.
-  - RTX 3050 Ti laptop (621.01, 1080p, make-dist test build): DLSS Quality, same; Anisotropic Filtering very visible
-    with FSR 1, subtle under DLSS (the bias already samples sharper mips).
-  - Asked for `LARECOMP_MIP_BIAS=0` (the bias is always on with temporal upscalers) and CHANGELOG entries; merge
-    after a quick check that the switch turns it off.
-  - Test note: Intel's DLL loads only if XeSS is chosen at startup; switching to XeSS mid-session runs FSR 1
-    (`fallback: AMD FSR 1 (6 chosen, ...)`), easy to mistake for a XeSS test.
-- **PR #31 (live output resolution, Windows): reviewed and tested on the RX 9070 (26.11.2, 1440p).** Settings > Video
-  Output resolution (Automatic or a display mode, then Apply); in a window it sizes the window, in fullscreen it is
-  exclusive fullscreen at that mode (refresh nearest the desktop's); rollback on failure; `output_resolution` in the ini.
-  Also: Windows startup goes through window_output_apply (same result with `auto`), the F1 menu is refitted by
-  fractions on every display change (all platforms; touches #5's move/resize code), choice-row arrows step only on
-  mouse release.
-  - Works: windowed sizes, Automatic, the size across Quit to Start Screen + Play, XeSS / FSR 4 and Sharp menus
-    following each change (one ~115 ms frame).
-  - **Exclusive fullscreen drops to the desktop every few seconds, at any size** (also 2560x1440; borderless is
-    fine): SDL minimizes exclusive-fullscreen windows on focus loss by default, and something on the desktop takes
-    focus briefly (not identified). Log signs: pairs of `vk acquire blocked` when a mode change is involved,
-    otherwise `wait` dropping to ~3 ms per 2 s while minimized. `SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS=0`: no drop-outs
-    (85 s at 1920x1080). Asked for `SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0")` on Windows.
-  - The native size in a window can't fit (title bar): 2560x1440 windowed became 2576x1449 / 2519x1417.
-  - Asked also: label in capitals, CHANGELOG + README in the players' section, a log line for each successful apply
-    with its reason. To test on the next revision: Alt+Tab in exclusive fullscreen with the hint, the F1 menu refit.
-  - Merge order agreed in the PRs: #32, then #31, then #29 rebased onto both.
-- **Issues:**
-  - #20 ultrawide: MilqueAndToast's WIP branch `codex/issue20-widescreen-hud` (21:9, 32:9, 16:10; edge-anchored HUD
-    at 1:1; Prologue to Chapter 2 tested). No PR yet.
-  - #21 draw distance: MilqueAndToast's pop-in fix in a PR on their own fork; new contributor kajerwhom plans a PR
-    against 0.2.9 (NPC retention, full NPC mesh detail, vegetation retention, model-detail distance; all off by
-    default). #20 and #21 change the game's rendering (camera, culling, LOD): check their PRs for anything derived
-    from game code.
-  - #30 HDR: a question; kajerwhom posted a long-term plan (lighting first). Nothing for us.
-- **Test builds for the laptop (no build environment):** `make dist` on the desktop from the PR branch, extract the
-  zip over the laptop's release folder (game files, game code and the DLSS bridge stay; same game-code ID, no
-  rebuild), back with the 0.2.9 zip.
-
-## Session 10, later (2026-12-03): #32, #31, #29 merged
-- **Merged on `fe3h`, in the agreed order:** #32 (`603a0ff`, after the `LARECOMP_MIP_BIAS=0` line was confirmed in
-  the log), 0087 (`0275988`), #31 (`217098c`), #29 (`2a870ad`). All by MilqueAndToast, squash-merged with a
-  Co-authored-by line. Not released yet: the CHANGELOG's Unreleased section has all four player-facing entries.
-- **Inherited 30 fps pacing fallback removed (0087):** `vk_pace_frame`, the stretched GPU timings, the pace part of the
-  stats line, `LARECOMP_PACE` and `LARECOMP_LOG_PACE`. The game now always gets the real GPU times (it doesn't use
-  them for its frame rate, session 08). RX 9070: no `[pace]` lines; 59.8-59.9 fps at normal settings; 150-300%
-  only as slow as the load (300% at 1440p: ~22 fps), back to 60 at once.
-- **Held: `[fp16snap]` zero hash (0088).** Computes the hash for every fragment shader (branchless ones never got
-  one). The generated GLSL doesn't change, but any translate.c change changes TRANSLATOR_ID, so every player's
-  cache/xlat is rebuilt once (stutter on the first run): ship it with the next translator change, like the held-back
-  Batch 1 item. The patch file stays in the project folder.
-- **#31 retested on `944211c`, then rebased (`f85ed6a`):** exclusive fullscreen at 1920x1080 without drop-outs
-  (~100 s; `SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS` = 0 on Windows); 2560x1440 no longer offered in a window;
-  `[display] Output applied (...)` per change; the F1 menu keeps its position after a change.
-  - Accepted side effect: in exclusive fullscreen the desktop stays at the game's mode while Alt+Tabbed. The Output
-    resolution description says so; Automatic avoids it.
-  - Tested on the RX 9070 only (the author: RTX 3070). Windows only; not tried with several monitors.
-- **#29 rebased onto #31 (`8952930`):** the same change set as the tested `46ace4e` (all 703 added / removed lines
-  identical). Tested together with #31 on the RX 9070: FSR 1 at 50% with Sharp menus, then exclusive 1920x1080 and
-  back to Automatic during a battle: the UI followed at once (scene 960x540, UI 1920x1080), text sharp, the unit
-  card visible throughout (#31's description had it vanish for a frame without #29).
-  - One-time: 65 draws skipped for ~1 s as the battle loaded (`[skip] program` / `pipeline`; a short stutter).
-    Likely the first build of pipelines only #29 makes (battle UI at output size with FSR 1). Should not come back;
-    look again if it does.
-  - Not tested: Steam Deck / Linux with #29's spatial modes.
-- **Test note:** `[vk] pipeline cache: saved ...` after `window closed` appears only when the cache grew during the
-  session. A missing line doesn't mean an unclean exit (checked in device.c, `sz != pcache_saved`).
-- **Next session (done in session 11, below): shader compile stutter on first sight (new players stutter through
-  their whole first run; prewarm only covers what this PC has seen).** Look at how TOTK Recomp builds shaders at install (private
-  mirror `mirrors/totk-pc-recomp`, cloned read-only to `C:\fe3h\ref\totk-pc-recomp`; other recomps do the same, names
-  to collect). Questions: where its shaders come from at install time; full pipelines or only shader modules; how it
-  handles render state not known in advance (graphics pipeline library / shader objects?); time and size of the
-  step; its licence (check before borrowing anything). For FE3H, first find out whether its shaders can be found in
-  the game files ahead of time (format notes stay out of the repo). A pipeline list recorded from the game may count
-  as game-derived: decide before relying on one. Outcome wanted: the approach that fits and a first small, testable
-  step.
-- **Then:** the release (all of the above; version to decide; held at the user's request), and #20 / #21 when their
-  PRs come.
+## Session 12, end (2026-12-05): 0.2.10 released, open queue
+- **Decided (session 12): pipeline libraries stay a hidden test switch** (option 3 of three: per-driver defaults, a
+  `VK_EXT_shader_object` path, or keep as is). Kept on the default path: the prewarm, 0105 (BRX programs cached and
+  prewarmed) and 0106 (no wait for large compute shaders). Maybe revisited later; not before the open PRs.
+- **0.2.10 released 2026-12-05** (tag `v0.2.10`, release page with notes, zip and `.sha256`): Output resolution (#31),
+  Anisotropic Filtering and mip bias (#32), Sharp menus for FSR 1 / Bilinear / Integer Scaling (#29), all by
+  MilqueAndToast; smoother repeat battles (0105 / 0106); one shader rebuild after updating (0105 and 0119 / 0120
+  change TRANSLATOR_ID together, so once); upstream `ed211a7` (0120); musl's FMA in `licenses/README.txt` (1634e91,
+  closes the licence item in "Open after 0.2.9"); the `[pace]` removal (0087); `[fp16snap]` names every shader (0119).
+  Release notes in the usual format (`C:\fe3h\release-notes\release-notes-0.2.10.md`); the slow-development line
+  kept. Prepare Shaders and pipeline libraries not mentioned.
+- **Before a release, check merges:** `git --no-pager log --oneline vX.Y.Z..HEAD` against the CHANGELOG (found the
+  licences commit missing this time).
+- **Folders cleaned (2026-12-05):** patches 0083-0121 archived to `C:\fe3h\patches-archive\2026-12`, the first
+  sessions' `fe3h-patches` to `patches-archive\early`; old logs, cache copies, `hang-stacks.txt`, the 0.2.9-test1 zip
+  and the 2026-11-13 upstream sweep deleted. Kept: `test-gpl.bat` (project folder), `ref/totk-pc-recomp`,
+  `make-update-test.sh`. Patch numbering continues at 0122.
+- **Open after 0.2.10:**
+  - The open PRs on the repo: reviewed in session 13 (see below).
+  - A fresh upstream LAS sweep (the last one was 2026-11-13).
+  - Issues that 0.2.10 answers: close them with the release link.
+  - From "Open after 0.2.9", still open unless the PR queue says otherwise: #27 on the Steam Deck (waiting for
+    reports), #2 on the GT 1030, the Linux `extracted` developer-setup detection, #20 / #21 (waiting on reporters).
+  - Pipeline libraries (test only): `LARECOMP_VK_GPL=2` on the RX 9070 for the title-card freeze; the cross-mode
+    hang; per-driver defaults or `VK_EXT_shader_object` if it's picked up again.
+  - The battle-effect layer: the 3,971-instruction compute shader rebuilds 10+ s every session on the RX 9070 (from the
+    cache at once on NVIDIA and the 6800 XT); the largest ones are still skipped on every GPU.
 
 ## Session 11 (2026-12-04): first-run shader stutter
 - **TOTK PC Recomp studied** (private mirror, MIT; its translator Ryujinx 1.3.2, MIT): at install it finds every
@@ -770,71 +523,222 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   - Released as 0.2.10. Pipeline libraries and Prepare Shaders stay test-only.
 - **Next:** see "Session 12, end" below.
 
-## Session 12, end (2026-12-05): 0.2.10 released, open queue
-- **Decided (session 12): pipeline libraries stay a hidden test switch** (option 3 of three: per-driver defaults, a
-  `VK_EXT_shader_object` path, or keep as is). Kept on the default path: the prewarm, 0105 (BRX programs cached and
-  prewarmed) and 0106 (no wait for large compute shaders). Maybe revisited later; not before the open PRs.
-- **0.2.10 released 2026-12-05** (tag `v0.2.10`, release page with notes, zip and `.sha256`): Output resolution (#31),
-  Anisotropic Filtering and mip bias (#32), Sharp menus for FSR 1 / Bilinear / Integer Scaling (#29), all by
-  MilqueAndToast; smoother repeat battles (0105 / 0106); one shader rebuild after updating (0105 and 0119 / 0120
-  change TRANSLATOR_ID together, so once); upstream `ed211a7` (0120); musl's FMA in `licenses/README.txt` (1634e91,
-  closes the licence item in "Open after 0.2.9"); the `[pace]` removal (0087); `[fp16snap]` names every shader (0119).
-  Release notes in the usual format (`C:\fe3h\release-notes\release-notes-0.2.10.md`); the slow-development line
-  kept. Prepare Shaders and pipeline libraries not mentioned.
-- **Before a release, check merges:** `git --no-pager log --oneline vX.Y.Z..HEAD` against the CHANGELOG (found the
-  licences commit missing this time).
-- **Folders cleaned (2026-12-05):** patches 0083-0121 archived to `C:\fe3h\patches-archive\2026-12`, the first
-  sessions' `fe3h-patches` to `patches-archive\early`; old logs, cache copies, `hang-stacks.txt`, the 0.2.9-test1 zip
-  and the 2026-11-13 upstream sweep deleted. Kept: `test-gpl.bat` (project folder), `ref/totk-pc-recomp`,
-  `make-update-test.sh`. Patch numbering continues at 0122.
-- **Open after 0.2.10:**
-  - The open PRs on the repo: reviewed in session 13 (see below).
-  - A fresh upstream LAS sweep (the last one was 2026-11-13).
-  - Issues that 0.2.10 answers: close them with the release link.
-  - From "Open after 0.2.9", still open unless the PR queue says otherwise: #27 on the Steam Deck (waiting for
-    reports), #2 on the GT 1030, the Linux `extracted` developer-setup detection, #20 / #21 (waiting on reporters).
-  - Pipeline libraries (test only): `LARECOMP_VK_GPL=2` on the RX 9070 for the title-card freeze; the cross-mode
-    hang; per-driver defaults or `VK_EXT_shader_object` if it's picked up again.
-  - The battle-effect layer: the 3,971-instruction compute shader rebuilds 10+ s every session on the RX 9070 (from the
-    cache at once on NVIDIA and the 6800 XT); the largest ones are still skipped on every GPU.
+## Session 10, later (2026-12-03): #32, #31, #29 merged
+- **Merged on `fe3h`, in the agreed order:** #32 (`603a0ff`, after the `LARECOMP_MIP_BIAS=0` line was confirmed in
+  the log), 0087 (`0275988`), #31 (`217098c`), #29 (`2a870ad`). All by MilqueAndToast, squash-merged with a
+  Co-authored-by line. Not released yet: the CHANGELOG's Unreleased section has all four player-facing entries.
+- **Inherited 30 fps pacing fallback removed (0087):** `vk_pace_frame`, the stretched GPU timings, the pace part of the
+  stats line, `LARECOMP_PACE` and `LARECOMP_LOG_PACE`. The game now always gets the real GPU times (it doesn't use
+  them for its frame rate, session 08). RX 9070: no `[pace]` lines; 59.8-59.9 fps at normal settings; 150-300%
+  only as slow as the load (300% at 1440p: ~22 fps), back to 60 at once.
+- **Held: `[fp16snap]` zero hash (0088).** Computes the hash for every fragment shader (branchless ones never got
+  one). The generated GLSL doesn't change, but any translate.c change changes TRANSLATOR_ID, so every player's
+  cache/xlat is rebuilt once (stutter on the first run): ship it with the next translator change, like the held-back
+  Batch 1 item. The patch file stays in the project folder.
+- **#31 retested on `944211c`, then rebased (`f85ed6a`):** exclusive fullscreen at 1920x1080 without drop-outs
+  (~100 s; `SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS` = 0 on Windows); 2560x1440 no longer offered in a window;
+  `[display] Output applied (...)` per change; the F1 menu keeps its position after a change.
+  - Accepted side effect: in exclusive fullscreen the desktop stays at the game's mode while Alt+Tabbed. The Output
+    resolution description says so; Automatic avoids it.
+  - Tested on the RX 9070 only (the author: RTX 3070). Windows only; not tried with several monitors.
+- **#29 rebased onto #31 (`8952930`):** the same change set as the tested `46ace4e` (all 703 added / removed lines
+  identical). Tested together with #31 on the RX 9070: FSR 1 at 50% with Sharp menus, then exclusive 1920x1080 and
+  back to Automatic during a battle: the UI followed at once (scene 960x540, UI 1920x1080), text sharp, the unit
+  card visible throughout (#31's description had it vanish for a frame without #29).
+  - One-time: 65 draws skipped for ~1 s as the battle loaded (`[skip] program` / `pipeline`; a short stutter).
+    Likely the first build of pipelines only #29 makes (battle UI at output size with FSR 1). Should not come back;
+    look again if it does.
+  - Not tested: Steam Deck / Linux with #29's spatial modes.
+- **Test note:** `[vk] pipeline cache: saved ...` after `window closed` appears only when the cache grew during the
+  session. A missing line doesn't mean an unclean exit (checked in device.c, `sz != pcache_saved`).
+- **Next session (done in session 11, below): shader compile stutter on first sight (new players stutter through
+  their whole first run; prewarm only covers what this PC has seen).** Look at how TOTK Recomp builds shaders at install (private
+  mirror `mirrors/totk-pc-recomp`, cloned read-only to `C:\fe3h\ref\totk-pc-recomp`; other recomps do the same, names
+  to collect). Questions: where its shaders come from at install time; full pipelines or only shader modules; how it
+  handles render state not known in advance (graphics pipeline library / shader objects?); time and size of the
+  step; its licence (check before borrowing anything). For FE3H, first find out whether its shaders can be found in
+  the game files ahead of time (format notes stay out of the repo). A pipeline list recorded from the game may count
+  as game-derived: decide before relying on one. Outcome wanted: the approach that fits and a first small, testable
+  step.
+- **Then:** the release (all of the above; version to decide; held at the user's request), and #20 / #21 when their
+  PRs come.
 
-## Session 13 (2026-12-05): PR queue reviewed, testing moves to contributors
-- **Decided: testing comes with the PR, not from the family's PCs.** Opt-in changes: merged on review plus the
-  author's own test. Changes every player gets by default: AMD and NVIDIA, covered by the contributors testing each
-  other's PRs (MilqueAndToast: RX 9070 XT; kajerwhom: RTX 3080, Ryzen 7 5800X3D) or by a test build. Linux-only:
-  code review only (community-maintained). Maintainer: the release smoke test only. Written into CONTRIBUTING.md
-  ("Pull requests and testing") and the PR template (0122). Gaps this leaves: older AMD, Intel, laptops; they come in
-  as player reports, and a regression is reverted first.
-- **Merged (merge commits, not squash: #34 contains #33's commit):** #33 (buffer textures, NVN target 10, get no
-  attachment usage; clears VUID 00964 on the 32768-wide Prologue image), #35 (the Linux AppImage picks v2 or v3 game
-  code; on Windows `select_game_cpu` only moved to `x86_v2.h`, unchanged). Build check passed.
-- **Sent back, comments posted:**
-  - #38 Monastery NPC mesh detail (kajerwhom): off by default, Windows only, gated on the 1.2.0 build id;
-    `tools/patches.py` is in GAMELIB_SRCS, so players' game code rebuilds by itself. Asked: add to `PATCHES` instead
-    of replacing it; FPS on vs off in a crowded Monastery (about 12 `ReadProcessMemory` calls per LOD check); the
-    credit name ("by Curtis" vs the handle); rebase. Covers the mesh part of #21.
-  - #37 borderless fullscreen (MilqueAndToast): reaches every Windows player (surface capabilities 2, exclusive
-    fullscreen disallowed on every swapchain, Automatic included). Asked kajerwhom for an RTX 3080 test; a CHANGELOG
-    line (it undoes 0.2.10's display-mode switch for fixed fullscreen sizes); rebase.
-  - #34 Linux FSR3/4 (MilqueAndToast): stays a draft until ffx-vk-linux PR #1 is merged and pinned. Asked to split the
-    Windows-touching parts (`addons.c`, the Get AMD FSR rows in `menu.mm`, `tools/fetch_ffx_sdk.sh`) for a Windows
-    retest; load the bridge only when FSR is selected; re-check hashes at load; retry after a transient failure;
-    credits. Open: whether AMD's licence allows its DLLs to run on Linux through a loader; out of the official
-    AppImage until that's clear.
-  - #39 debug overlay and hitch capture (kajerwhom; +9,851, two thirds vendored PresentMon, MIT): asked to split it
-    (overlay + F8 report / Windows telemetry). The ETW session is stopped only by `atexit`, so a crash leaves it
-    running until reboot; `debug_presentmon` is saved; reports go to a relative `build/`; the Makefile adds PresentMon
-    on every platform; THIRD-PARTY-NOTICES, `Debug.cpp`, `nvmlShutdown`, tests; rebase.
-  - #40 frame-rate modes (kajerwhom): **decided: split off the 40 fps option** (display only, no `tools/patches.py`,
-    the default 60 path untouched). **90 / 120 / Unlimited stay parked** as his draft; he has a test list (30 and 60
-    unchanged; an hour or more at 120 and Unlimited against 60: battles, EXP, ranks, combat arts, gambits, Divine
-    Pulse, cutscene sync, Monastery activities, supports, menus, camera; dips below 60; another GPU vendor; logs and
-    clips). Its generator patches must fall back instead of `assert`. Conflicts: #37 (`vk_present_draw`), #38
-    (`PATCHES`).
-- **Next merges:** #38 once fixed, #37 after the NVIDIA test; the others when reworked.
-- **Still open from session 12:** the upstream LAS sweep; closing issues 0.2.10 answers; #27, #2, the Linux
-  `extracted` detection, #20 / #21; pipeline libraries (test only); the battle-effect shader.
-- Patch numbering continues at 0123.
+## Session 10 (2026-12-02)
+- **Licences (0083):** licenses/README.txt now lists musl's software FMA (tools/gamelib_fma.c, from #11; musl MIT +
+  FreeBSD BSD 2-clause). Its licence text already shipped as gamelib-src/MUSL-FMA-LICENSE.txt; only the overview
+  lacked it. Closes the licence item in "Open after 0.2.9".
+- **PR #29 (Sharp menus for FSR 1 / Bilinear / Integer Scaling): reviewed and validated on AMD and NVIDIA
+  (2026-12-03, `46ace4e`, rebased onto `1634e91`).** At the cut the scene is seeded into the output-size attachment
+  through SMAA / FSR 1 EASU / RCAS (or nearest for Integer Scaling), then UI draws at output size; cold-start menu
+  gating simplified (no 3D camera this frame = pure menu, any upscaler). Review follow-ups done: 16 post_pipeline
+  slots with an overflow log, 1 px tolerance in `ui_enlarges`, guarded fitted-crop divisions, a log line per
+  promotion kind with the guest format. Kept on purpose: the colour copy back on a fallback after seeding (the cut
+  draw and clears can write the attachment without counting as draws).
+  - **Correction:** our review point "clears don't mark the frame dirty" was wrong: CMD_CLEAR_COLOR / CLEAR_TEXTURE /
+    CLEAR_DEPTH_STENCIL already call `ups_ui_touch()` (also in 0.2.9); only the internal `clear()` doesn't.
+  - RX 9070 (26.11.2, 1440p): FSR 1, Bilinear, Integer Scaling at 50% with Sharp menus: text and HUD sharp; SMAA
+    and Sharpening change the scene's edges only; a battle with spell effects without soft frames or `legacy
+    fallback`; FSR 4 / FSR 3 unchanged. Every promotion (menu, spatial, temporal) logged guest VkFormat 37
+    (R8G8B8A8_UNORM), so the own-view / raw-view difference can't change colours.
+  - RTX 3050 Ti (621.01, 1080p, D24_UNORM_S8_UINT: blit depth path): DLSS Quality and FSR 1 at 50%, title,
+    monastery, battle: text sharp. 12 x `legacy fallback: 3D camera appeared after menu draws` around a battle
+    transition under DLSS (same check as 0.2.9; nothing visible).
+  - Test note: Sharp menus only engages when the image is enlarged; at Internal resolution 100% or above nothing is
+    promoted, and SMAA / sharpening differences are hard to see on a supersampled image.
+  - Merge after #32 and #31 (may need a small rebase).
+- **PR #32 (mip LOD bias for temporal upscalers + Anisotropic Filtering setting): validated.** Bias log2(render /
+  output) on jittered scene draws only (sampler variants cached, max 448 extra); Anisotropic Filtering Off / 2x-16x,
+  live, default Off; also adds the missing samplerAnisotropy feature check.
+  - RX 9070 (26.11.2, 1440p): FSR 4 and FSR 3 at Quality / Balanced / Performance, XeSS Quality; no new shimmer
+    (monastery courtyard, battle map), 59.8-59.9 fps, commit flat 7.1-8.1 GB.
+  - RTX 3050 Ti laptop (621.01, 1080p, make-dist test build): DLSS Quality, same; Anisotropic Filtering very visible
+    with FSR 1, subtle under DLSS (the bias already samples sharper mips).
+  - Asked for `LARECOMP_MIP_BIAS=0` (the bias is always on with temporal upscalers) and CHANGELOG entries; merge
+    after a quick check that the switch turns it off.
+  - Test note: Intel's DLL loads only if XeSS is chosen at startup; switching to XeSS mid-session runs FSR 1
+    (`fallback: AMD FSR 1 (6 chosen, ...)`), easy to mistake for a XeSS test.
+- **PR #31 (live output resolution, Windows): reviewed and tested on the RX 9070 (26.11.2, 1440p).** Settings > Video
+  Output resolution (Automatic or a display mode, then Apply); in a window it sizes the window, in fullscreen it is
+  exclusive fullscreen at that mode (refresh nearest the desktop's); rollback on failure; `output_resolution` in the ini.
+  Also: Windows startup goes through window_output_apply (same result with `auto`), the F1 menu is refitted by
+  fractions on every display change (all platforms; touches #5's move/resize code), choice-row arrows step only on
+  mouse release.
+  - Works: windowed sizes, Automatic, the size across Quit to Start Screen + Play, XeSS / FSR 4 and Sharp menus
+    following each change (one ~115 ms frame).
+  - **Exclusive fullscreen drops to the desktop every few seconds, at any size** (also 2560x1440; borderless is
+    fine): SDL minimizes exclusive-fullscreen windows on focus loss by default, and something on the desktop takes
+    focus briefly (not identified). Log signs: pairs of `vk acquire blocked` when a mode change is involved,
+    otherwise `wait` dropping to ~3 ms per 2 s while minimized. `SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS=0`: no drop-outs
+    (85 s at 1920x1080). Asked for `SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0")` on Windows.
+  - The native size in a window can't fit (title bar): 2560x1440 windowed became 2576x1449 / 2519x1417.
+  - Asked also: label in capitals, CHANGELOG + README in the players' section, a log line for each successful apply
+    with its reason. To test on the next revision: Alt+Tab in exclusive fullscreen with the hint, the F1 menu refit.
+  - Merge order agreed in the PRs: #32, then #31, then #29 rebased onto both.
+- **Issues:**
+  - #20 ultrawide: MilqueAndToast's WIP branch `codex/issue20-widescreen-hud` (21:9, 32:9, 16:10; edge-anchored HUD
+    at 1:1; Prologue to Chapter 2 tested). No PR yet.
+  - #21 draw distance: MilqueAndToast's pop-in fix in a PR on their own fork; new contributor kajerwhom plans a PR
+    against 0.2.9 (NPC retention, full NPC mesh detail, vegetation retention, model-detail distance; all off by
+    default). #20 and #21 change the game's rendering (camera, culling, LOD): check their PRs for anything derived
+    from game code.
+  - #30 HDR: a question; kajerwhom posted a long-term plan (lighting first). Nothing for us.
+- **Test builds for the laptop (no build environment):** `make dist` on the desktop from the PR branch, extract the
+  zip over the laptop's release folder (game files, game code and the DLSS bridge stay; same game-code ID, no
+  rebuild), back with the 0.2.9 zip.
+
+## Session 09, end (2026-11-26): 0.2.9
+- **#26 (FAT32-split dump), fixed by 0078, validated on the RX 9070:** NXDumpTool stores files over 4 GB as a folder
+  of parts (`DATA1.bin/00`, `01`, 4,294,901,760 bytes each). romfs_build.c joins a folder whose name has a dot and
+  whose files are exactly `00`, `01`, ... (no subfolders), checks the joined length, and logs `[romfs] joined a split
+  file`; romfs_check_clean flags a romfs that still has such a folder. Seen: 2 parts joined to 6,936,719,456 bytes,
+  no dirty warning, title screen and a save load. Reporter confirmed the cause and closed the issue.
+- **#2 (Barthomero, GT 1030 2 GB, i5-2400, 1366x768, v2 game code):** GPU-bound, not CPU-bound: monastery 30 fps with
+  `wait` 7-10 ms per 2 s; battle 21-25 fps with `wait` 1,000-1,250 ms per 2 s (`wait` = time in vkWaitSemaphores).
+  Suggested Internal resolution 75% + FSR 1, Anti-aliasing off, Smooth portrait edges off.
+- **PR #22 (world-overlay shimmer) merged (750d211)** after `fca4efe`: `LARECOMP_UPS_LATE_CUT=0` (logged once)
+  restores the old cut; the FSR 4 -> FSR 3 fallback now qualifies (requested upscaler stored); `LARECOMP_UPS_TRACE=1`
+  logs `[ups] late cut frame N active A kept K jittered J eligible_after E` and warns once per frame on a qualifying
+  draw after the cut. Validated on the RX 9070 (native FSR 4 Ultra Performance, 1440p): shimmer gone, no overlay
+  flicker with Sharp menus off and on; trace over the monastery, a cutscene and the Prologue: active on all but the
+  first frames after a load, 141,507 kept draws all jittered, 0 eligible after the cut, no warning; with the switch
+  off the log line shows and the shimmer is back. Independent review before the revision: no correctness problems.
+  NVIDIA: RTX 3050 Ti with FSR 4 chosen (FSR 3 running) kept the rings steady.
+- **PR #27 (#15, Linux Steam Game Mode crackling) merged (14bab41):** PulseAudio for the first stream when
+  `SteamGamepadUI=1` and `GAMESCOPE_WAYLAND_DISPLAY` is set and no `SDL_AUDIO_DRIVER` is given; falls back to SDL's
+  default if it fails; logs `[audio] SDL audio driver:`. Tested by MakaiHanta (OneXFly F1 Pro); Windows unchanged
+  (RX 9070). **Not tested on the Steam Deck**, which also matches both signals; way back:
+  `SDL_AUDIO_DRIVER=pipewire %command%`. MakaiHanta also saw the game code rebuilt in Game Mode after a Desktop Mode
+  build: probably a different start folder (the `extracted`-next-to-the-program developer setup), not this PR.
+- **PR #23 (FSR 3 when FSR 4 is unavailable) merged (72187cd)**, validated on the RTX 3050 Ti (621.01, 1080p): with
+  FSR 4 chosen the log shows `no FSR 4 provider in the DLL` / `FSR 4 unavailable: FSR 3 instead`, FSR 3 ran through
+  the opening, name entry and the Prologue, the Settings line shows; DLSS afterwards fine.
+- **PR #28 (FSR 4 title screen sharp from a cold start) merged**, validated on the RX 9070: with FSR 4 + Sharp menus on,
+  the cold title logs `[output-ui] menu: scene 1707x960, UI attachment 2560x1440` before any provider check and is
+  sharp; FSR 4 then runs natively in play; Sharp menus off: the title is soft at the render size as before. Author's
+  test: RTX 3070.
+- **PR #29 (Sharp menus for FSR 1 / Bilinear / Integer Scaling) held for after 0.2.9:** stacked on #28; its main
+  commit (05917f5, 684 lines) reworks the shared output-UI path the temporal upscalers use. Needs an independent review
+  and AMD + NVIDIA tests with each scaler (and temporal ones for regressions).
+- **0.2.9 released 2026-11-26:** XeSS (#18), older CPUs (#11), Integer Scaling (#24), #22, #23, #27, #28, Game Files
+  fixes (#25), Cyrillic (#25), split dumps (#26). The v0.2.9-test1 pre-release and its tag are deleted. Release notes
+  in the 0.2.6-0.2.8 format (intro, Updating, a section per feature, Upscalers, Fixes, thanks, the slow-development
+  line, Known issues, Reporting a problem). Release steps: `make -j$(nproc)`, `make dist`, push, tag, release page;
+  `make deps-windows`, `tools/fetch_zig.sh` and `make gen-helper` are one-time setup, only rerun if `make dist` asks.
+- **README updated after the release (0082):** tested hardware (RTX 3050 Ti, CPUs without AVX2, handhelds), the
+  skipped large battle-effect shaders are on every GPU (not only NVIDIA / Deck), Frame rate, Integer Scaling, Sharp
+  menus and text, FAT32-split dumps, credits for MilqueAndToast and the Baloo 2 font.
+- **Open after 0.2.9:**
+  - #29 (Sharp menus for FSR 1 / Bilinear / Integer Scaling): independent review, then AMD + NVIDIA tests with each
+    scaler and the temporal upscalers for regressions.
+  - #27 on the Steam Deck in Game Mode: wait for reports (way back: `SDL_AUDIO_DRIVER=pipewire %command%`).
+  - #2: Barthomero to try Internal resolution 75% + FSR 1, AA off, Smooth portrait edges off on the GT 1030.
+  - Linux: an `extracted` folder next to the program is still taken as a developer setup (#25, and likely
+    MakaiHanta's rebuild in Game Mode): raise with the Linux contributor.
+  - Licences: #11 added `third_party/musl-fma`, but `third_party/notices/README.txt` doesn't list musl; check whether
+    it ships in the zip and list it before the next release.
+  - #15 and #25 to close with the release link; #20, #21 waiting on reporters.
+
+## Session 09, later (2026-11-25)
+- **Game Files fixes, validated (RX 9070, release folders):** 0073 (exefs/ + romfs/ side by side first; never search
+  inside mods/ or dlc/; own copy picked: used as it is, else "That's FE3H Recomp's own copy"), 0074 (#25: only the data
+  root's own exefs / romfs / dlc count as the own copy, so a dump in `extracted/<name>/` is copied; DLC found before the
+  old copy is removed). Seen: a dump folder with mods inside sets up; the own copy builds only; a dump in
+  `extracted/My dump/` sets up and stays untouched.
+- **#25 (Linux AppImage):** the reporter's dump was in `extracted/Fire Emblem Files/` next to the program. linux.c treats
+  an `extracted` folder next to the program as a developer setup (data root there, and no log file): a folder name
+  players pick. For the Linux contributor. "??????": the start screen's font ranges were Latin only (0x20-0xFF); the
+  name entry's too (the Russian translation's default name). 0075: Cyrillic in the name entry / overlay fonts (system
+  fonts, GetGlyphRangesCyrillic) and merged into the start screen's Baloo 2 from a system font (Segoe UI, Tahoma,
+  Helvetica, DejaVu Sans, Noto Sans; logged `[launcher] Cyrillic:`). Not covered: the Settings window's Baloo 2 font,
+  the controller's on-screen keyboard. Under Proton: only if the prefix has Segoe UI or Tahoma (guess).
+- **PR #24 (Integer Scaling), validated on the RX 9070 (1440p, fullscreen and windowed):** exact 4x / 2x / 1x with
+  centred borders (Internal resolution is a share of the window: 50% of a 1662x1008 window is 831x467, 2x fills the
+  width), Match display unchanged, Dynamic / 150% / 200% smooth, live resize, restart, window screenshots match the
+  screen. Waiting on a menu-text change (the "does nothing at Match display" hint), then squash-merge.
+- **PR #23 (FSR 3 when FSR 4 is unavailable), reviewed:** the bug is real (after the first frame neither FSR 4 nor
+  FSR 3 ran: bilinear); fix checked against fault / missing DLL / mid-session Get AMD FSR. Asked to keep the "needs a
+  supported AMD Radeon GPU" status line. To test: RTX 3050 Ti with FSR 4 chosen.
+- **PR #22 (character-edge shimmer), reviewed, not tested:** delays the cut for depth/stencil-tested scene draws after
+  a good frame with output UI. Concerns: per-draw eligibility vs. per-frame draw order (the old soft/sharp overlay
+  flicker), output-UI fallback frames (battle effects) switching it off for the next frame, only with Sharp menus on.
+  To do: RX 9070 test (Prologue heel, large battle with moving cursor, spell effects), then independent review.
+- **Issues:** #20 ultrawide and #21 monastery draw distance: game-side, long-term; asked #21 about an existing emulator
+  mod or cheat (romfs mods and Atmosphere cheats work here).
+- **Evening:** #11 accepted (Barthomero, i5-2400: the v0.2.9-test1 pre-release builds and plays, 23 fps in battle at
+  30 fps / Match display 1366x768 / Bilinear / SMAA, "a bit worse than Eden"; logs asked for, to see whether it's
+  CPU-bound) and squash-merged (faba4aa); #24 squash-merged (26743d5) with the restored "do nothing at Match display"
+  hints (text only, the RX 9070 test stands). #23 `fba419b`: the supported-Radeon line again when AMD's DLL lists all
+  its providers and none is 4.x; still to test on the RTX 3050 Ti. #22 reworked (`91cb1e7`, `197ce27`): no longer tied
+  to Sharp menus; author traced 6,802 Rivalry frames (12-22 draws kept before the cut, none eligible after it) and
+  forced output-UI / XeSS failures (one frame on the old cut after a failure); still to test on the RX 9070 (native
+  FSR 4), then an independent review. #20: 5120x1440 shows 16:9 with bars; lustrousdragon offers to test.
+
+## Session 09 (2026-11-25)
+- **PR #11 (non-AVX2), validated on the RX 9070 PC (Ryzen with AVX2) from a release folder:** installed over 0.2.8
+  without a rebuild (`[cpu] game code x86-64-v3 (automatic)`); `LARECOMP_FORCE_X86_64_V2=1` built
+  `extracted/.gamebuild-v2` -> `fe3hgame-v2.dll` in 353 s and played ~2.5 min with battle effects at 59.8-59.9 fps;
+  back to automatic: the old `fe3hgame.dll` loaded, no rebuild (both builds are kept). The v2 CPU cost can't show here
+  (60 fps cap). **Pre-release v0.2.9-test1** (tag on 5653d8b, the pr11 package renamed; it still reports 0.2.8) for
+  Barthomero (#2). Merge once it's confirmed on a CPU without AVX2.
+- **PR #18 (Intel XeSS) squash-merged (0b0104e)**, with 5b19a22 (vertical jitter handed over unflipped, as for FSR /
+  DLSS) and 87395a6 (Sharp menus and text before the first 3D scene for XeSS and FSR 3: `ui_seen_scene`, reset on
+  reboot via `ups_ui_new_guest_boot`; FSR 4 left out on purpose: AMD's DLL doesn't prove FSR 4 runs). Validated on the
+  RX 9070 (26.11.2, 1440p): Get Intel XeSS, every quality level incl. Native, switching XeSS <-> FSR 4 in play, a
+  battle, Quit to Start Screen + Play, title screen sharp from a cold start with XeSS and FSR 3; no shimmer difference
+  from FSR 4 by eye; Intel's DLL not loaded unless XeSS is chosen. Author's test: RTX 3070 (fresh release, download,
+  XeSS after restart). `libxess.dll` reports XeSS-SR 2.0.2 (SDK 3.0.2). Not tested: RX 6800 XT, Intel Arc. Asked the
+  author about the same cold-start handling for FSR 4 (its title screen stays soft, as in 0.2.8).
+- **Start screen, Game Files (launcher.mm), two bugs found, not fixed yet:**
+  - `find_game` takes the first folder holding `nx` in sorted order, so `mods/` comes before `romfs/` (Fodlan Reborn
+    has `romfs/mods/nx`): a folder with mods inside gets "Only the update's files". Fix: look for exefs/ + romfs/
+    directly in the picked folder first; never search inside mods/ or dlc/.
+  - Picking the program's own `extracted` folder is refused on purpose (setup deletes it first) but says "No game
+    files found in that folder". Fix: say it's FE3H Recomp's own copy and no folder is needed.
+  - Note for tests: to rebuild only the game code, don't pick a folder; Set up game files with none picked builds.
+- **Large compute shaders on AMD 26.11.2:** 72b9c85b00 / 72b9c90800 (3,971 instructions, just under the 4,000 limit)
+  took 75-76 s each to build fresh (commit +0.9-1.3 GB), and each was built a second time; the next session loaded
+  them from the cache in 0.0 s, but a "buffer-texture compute variant" then took over 10 s. Same scenes log
+  `[output-ui] legacy fallback: compute dispatch after output UI` (x12, x3), as seen once in the 0.2.8 test.
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
@@ -892,6 +796,25 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     switch for its target and the same speed checks; watch for other 60 fps assumptions.
 - Open on the repo: #13 (30 fps answer pending a release), #9 (MilqueAndToast investigating), PR #11 (waiting on
   changes), #2 (waiting on #11).
+
+## Session 08 (2026-11-21)
+- **#12 FFmpeg Opus decoder (0063):** the Windows deps recipe asked for `opus` in `--enable-decoder` but builds without
+  swresample, so it was never built (configure warning; LAS maintainer: leftover, LASRecomp#867). Removed from the
+  decoder list, parser kept. Validated: deps rebuilt without the warning, the opening movie plays with sound (RX 9070).
+  Not in the CHANGELOG (no difference for players). macOS deps script not checked.
+- **#13 "game code didn't build" (RX 5500 XT, 0.2.7):** the log says `the game code builder is missing` (find_tools:
+  lasgen, zig, gamelib-src or fe3hrecomp.dll.a not found); the 0.2.7 zip has them all, so the player's copy is
+  incomplete (guess: antivirus quarantine or a bad extraction). Asked them to check the files, Protection history, and
+  re-extract. To do: the start screen shows "about 2 GB free" for every failure; when the builder is missing it should
+  say so, and the log should name the missing file. (`gamelib-src/hle_symbols.txt` is 0 bytes: normal, empty in the
+  source too.)
+- **PR #11 (draft, MilqueAndToast): x86-64-v2 build for CPUs without AVX2 (#2).** Software FMA from musl (MIT +
+  FreeBSD notice; compatible), matches hardware FMA on 72,000 cases, 6-8% more CPU per frame on a modern CPU. Asked for
+  one package instead of a separate download (the updater always fetches the standard zip): pick the target by CPU at
+  game-code build time, AVX2 path unchanged (same GAMELIB_ID), both zig runtimes shipped (`zig/rt`, `zig/rt-v2`), the
+  exe / DLLs checked to run on v2, a logged env var to force v2, runtime objects depending on the target only (not
+  `.gamelib-id`). Then SDE, then a pre-release for Barthomero (i5-2400). Waiting on their reply.
+- #9 (DLSS edge shimmer): theirs to investigate; traced to the game's low-resolution stencil. Nothing for us yet.
 
 ## Current state (2026-11-21, session 07)
 **Released 0.2.6 and 0.2.7 (2026-11-21)**; 0.2.7 only adds the Sharp menus and text setting (0062). Development slows down for a few weeks (noted in the changelog and release notes).
@@ -951,6 +874,83 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   file is the lead (a guess). Asked them for a `LARECOMP_LOG_FILES=1` log and how they dumped / extracted; compare
   with our own run (`LARECOMP_LOG_FILES=1 ./build/fe3hrecomp.exe --play > run-files.log 2>&1`). Their log also showed
   `[boot] started again (try 1)` (something in our address range): routine retry, set aside for now.
+
+## 0.2.4 (2026-11-14): what went in
+- Open from 0.2.3 (below): the Steam Deck with the new UI sizes; NVIDIA without resizable BAR; quick taps confirmed
+  by players; Linux write tracking (opt-in).
+- **Settings window spacing** (1440p screenshots, 2026-11-13, 0.2.3): implemented in 0026 (page panel margin
+  16 x 12 scaled, panel into half the bottom padding, Controls headings as opt_section). Seen at 1440p on the
+  RX 9070: "much better".
+  - Was: rows, section labels and the Game Files buttons flush on the panel's left edge; panel ending ~20 px above
+    the window's edge; bindings table up to the scrollbar; Controls (Bindings, Menu) in large gold headings while
+    other tabs use small grey capitals.
+- **Batch 3** (session 05, patches 0020-0025, 0028-0029; implemented and compile-checked):
+  - Validated on the RX 9070 PC (XInput controller, 1440p, 2026-11-13): rumble works; crash dialog with
+    `LARECOMP_TEST_CRASH` (segv, fatal; 0028 shows it with a console too); a 90 s run with a battle, 59.8 fps,
+    commit ~7.2 GB. The dialog came up behind the fullscreen game: 0029 minimizes our fullscreen windows first and
+    makes the box topmost (not seen yet).
+  - Not validated: several controllers (no second one here), saves failing (rare), movies' memory (no measurement).
+  - Movies ac3db2c + 7a6eb6e: extractor packet / decoder buffers freed (movie.c not compiled here: no ffmpeg headers).
+  - nfp:user 340031b: minimal amiibo service, "no tag".
+  - Saves 366d6a7: a failed open / write / flush / resize / commit drops that save, keeps the committed one, warns once
+    (plat_notice). Scratch copy outside the save folder when the working copy can't be made.
+  - Crash dialog: runtime/crash_explain.c (cases: another version, get_terminate, GPU driver, Vulkan, out of memory,
+    game code). Test: `LARECOMP_TEST_CRASH=<frame>:<segv|terminate|fatal>`.
+  - Rumble 5a01c37 a9efd75 72eda9e 72b2df9 d7ef1d9: HID 201/202/204/205/206/211, native handle layout, UI-thread
+    poll (250 ms effects renewed every 100 ms while frames come), off with the menu open / unfocused / host tests.
+    Setting `rumble`, `rumble_strength`. The kernel prerequisite (upstream #88, timed condvar wait returns without
+    the mutex) we have already.
+  - Several gamepads 8a0797f without its LED code: all opened, a button press switches, an axis past 24000 switches
+    only while the current pad is at rest, removal falls back.
+  - Independent review (session 05): no serious bugs. Fixed: a file held open across a Commit could mark a later
+    save failed (commit generation); fsync EINVAL / ENOTSUP counts as done; crash dialog matches driver names on the
+    module's file name only (a user folder like Sigdel contains "igd"); start screen opens each pad once; Windows
+    scratch temp file removed if it can't be opened. Known limits, left as upstream: a failed file in a multi-file
+    Commit doesn't drop the others; more than 16 files between Commits go to scratch (lost, with the warning); a
+    scratch-copied file reads back the old committed one; Handheld (0x20) vibration handles are not mounted; Linux
+    plat_notice shows its SDL box off the main thread.
+  - **Deferred:** upstream's confirm / back button convention (needs pad_nav, and the Deck is where it matters: no
+    Deck tester). Only as an opt-in if ever.
+- **Temporal upscalers** (Jack's PR, merged session 06; follow-up 0031-0032): FSR 3 / FSR 4 / DLSS, default stays
+  FSR 1. Follow-up (implemented, compile- and link-checked here, not run): Hookshot's model for vendor files - AMD's MIT
+  API headers vendored (third_party/fidelityfx), AMD's DLL and NVIDIA's SDK fetched by tools/fetch_*_sdk.sh after
+  their licence is accepted, never committed or shipped; make dist builds DLSS=0 and checks for NVIDIA symbols and
+  vendor files. DLSS now through NVIDIA's nvsdk_ngx_d.lib (not the driver's exports) with
+  runtime/platform/ngx_msvc_shim.c (13 MSVC runtime symbols, weak) and empty libmsvcprt.a / libOLDNAMES.a stand-ins
+  (build/ngx-stub). Linux build fixed (guarded runs were outside _WIN32). Jack's own test: RTX 4090, direct-call DLSS.
+  - Validated on the RX 9070 (26.8.1, 1440p, 2026-11-14): AMD's DLL offers FSR 4.1.2 / 3.1.6 / 2.3.4; FSR 4 and FSR 3
+    run at every quality level, 60 fps. A quality change crashed inside AMD's DLL (caught: FSR 1 for the rest of the
+    run) until 0035 (new context per render size): fixed there, cycled both ways several times. The build without SDKs
+    and the menu messages (0033) work; the DLL copy step needed 0034. FSR 4 Native adds ~1 GB commit.
+  - Known: the game's UI is drawn at the render size, so below Native menus and text are soft (0036 says so in the
+    menu). Drawing the UI at the output size is the real fix: to discuss with Jack, not for the first release.
+  - DLSS through NVIDIA's library validated on the RTX 3050 Ti laptop (driver 621.01, 1080p, 2026-11-14): super
+    sampling available, every quality level and DLAA, quality changes, ~3.5 min without a fault. Needed 0039: MinGW's
+    CFG dispatch pointer pointed into .rdata (fault "executing" during Init_with_ProjectID; 0038 logs where a caught
+    fault happened). The first DLSS frame stalls ~6.5 s (feature creation / model load).
+  - To validate: RX 6800 XT (FSR 4 -> FSR 3 fallback); the MSYS2 link with the SDK (guess: msvcprt / oldnames are the only missing default libs there);
+    UI sharpness on Performance (the UI is drawn at the render size, then composited); a build without SDKs; Linux.
+  - Get AMD FSR / Get NVIDIA DLSS (0041-0044). Validated 2026-11-14 from release folders: Get AMD FSR on the RX 9070
+    (FSR 4.1.2 without a restart); Get NVIDIA DLSS on the RTX 3050 Ti laptop (bridge built there, DLSS after a
+    restart). The first laptop try faulted (0xC000001D, illegal instruction) inside the bridge: tools/zig_slim.sh had
+    built the shipped zig's runtime for the desktop's CPU (no -mcpu on the probe link). 0044 builds it for the game's
+    CPU and stops make dist on AVX-512 in it. A fresh game-code build from a 0044 release worked on the RX 9070
+    desktop and on the Ryzen 7 5800X (no AVX-512) + RX 6800 XT. That PC (driver 26.10.1) also gets FSR 4.1.2 from AMD's
+    DLL: no FSR 3 fallback there; the menu no longer says "RX 9000". Design: Settings > Video rows under
+    the Upscaler (runtime/addons.c, menu.mm addon_rows). Licence first (downloaded, shown, or opened in a browser),
+    then the pinned files from raw.githubusercontent.com with curl.exe, each checked by size + SHA-256. AMD's DLL is
+    used without a restart (ffx_retry_check). DLSS: the exe no longer links NGX at all; runtime/dlss/ is our bridge
+    (fe3h-dlss.dll, plain-C API, FE3H_DLSS_API_VERSION 1), built on the player's PC with the shipped zig (dlss-src/ in
+    the release; zig_slim.sh keeps the headers runtime/dlss/sys.h names) and by make where the SDK was fetched; used
+    from the next start. Cross-linked here with zig 0.17 (x86_64-windows-gnu): links once the objects and NVIDIA's lib
+    come before the runtime (else __local_stdio_printf_options clashes) and MSVCRT / OLDNAMES / msvcprt / uuid.lib
+    are -NODEFAULTLIB. To validate: make (MSYS2 clang bridge) on the RTX 3050 Ti; make dist (zig_slim.sh links the
+    bridge too where the SDK is); Get AMD FSR on the RX 9070 from a release folder; Get NVIDIA DLSS on the laptop
+    from a release folder (zig's runtime: are the CFG pointers there, and fine?); Cancel; offline; read-only folder.
+- d92cc2a (BRX jump-table targets) as a single test for the hung AMD compute
+  shaders (translator change: every shader rebuilds once).
+- Waiting on others: the 16 GB player's confirmation of the 0xC000012D fix; ImJacksLackOfBeetus's pull request for
+  the temporal upscalers (asked 2026-11-13: full source, SDK versions, how DLSS reaches the driver, licence).
 
 ## Session 05 (2026-11-14)
 - **0.2.4 (2026-11-14):** Batch 3 (0020-0030) and the upscalers (Jack's PR + 0031-0046: Get AMD FSR / Get NVIDIA
