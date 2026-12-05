@@ -739,8 +739,28 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   - `cache/vk_pipelines-gpl.bin` ~200 MB here (RX 9070: ~51 MB): NVIDIA keeps more per pipeline.
   - **Accepted on the RTX 3050 Ti with pipeline libraries on**, as on the RX 9070: start screen, a first play with
     the known first-battle cost, a steady second play.
-- **Next:** the RX 6800 XT with 0115 (pipeline libraries on, after an AMD cache reset): start screen, Prepare Shaders,
-  the route twice; the cross-mode hang (captures); the battle-effect layer.
+- **RX 6800 XT (26.11.2, "AMD proprietary shader compiler", not LLPC; no Resizable BAR: 256 MB host-visible VRAM;
+  `make dist` build with 0115), in this order:**
+  - Plain start, cold (`cache` renamed, AMD's reset): character selection, opening battle, a bit of the monastery.
+    Played; first-time pipelines very slow on this compiler (521 s of build time in total, single pipelines tens of
+    seconds; 82 pipelines 184 s at one point; battle compute 140 s), two freezes (9.3 s at t~55, 6.9 s), mostly
+    objects missing while they build. The 0105/0106 default path in plain mode on AMD: works (first run only).
+  - Pipeline libraries (`test-gpl.bat`), run 1: start screen drawn (0115), **Prepare Shaders 1,391 s (~23 min**;
+    RX 9070 133 s, RTX 3050 Ti 365 s), then the route: a 9.7 s freeze entering the first battle (2,554 draws skipped).
+  - Run 2: battle steady at 60 fps, worst logged frame 450 ms; the 3971-instruction compute shader came from the cache
+    at once (RX 9070: 10+ s every session). **But a frozen picture for several seconds on the battle's title card**
+    while the dialogue audio played and the game kept producing frames (not in the log as a long frame; nothing built
+    then). Not seen in the plain run. Guess: some fast-linked pipelines draw wrong on AMD (as ImGui's did, 0115) and
+    the picture stays stale until the full build behind the link lands, which takes seconds on this compiler (well
+    under 1 s on the RX 9070). Test: `LARECOMP_VK_GPL=2` (links only) on the RX 9070, where it would then never clear.
+  - Then two plain starts: both hung black (with our cache, and with it emptied), AMD's cache not reset. **After
+    resetting AMD's cache (and ours): the start screen came up.** So the cross-mode hang comes from AMD's own shader
+    cache, on both AMD cards (RDNA 2 and 4): something a libraries-on session leaves there hangs a plain one.
+  - Pipeline libraries stay a test switch: the cross-mode hang, the title-card freeze, and a 23-minute prepare on this
+    card all stand in the way of a default.
+- **Next:** release checks in plain mode (the default path with 0105/0106): the RX 9070 (AMD's cache reset first) and
+  the RTX 3050 Ti, the route twice each; 0088 and `ed211a7` (held for this translator change); `LARECOMP_VK_GPL=2` on
+  the RX 9070 for the title-card freeze; the battle-effect layer.
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
