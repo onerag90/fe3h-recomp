@@ -2,6 +2,7 @@
 
 The FE3H-specific companion to the general recomp playbook (kept separately). This covers what's particular to this
 project: Nintendo Switch, the LAS Recomp base, and the drivers we've met. No analysis of the game's own code goes here.
+Reference sections first; then the sessions and releases, newest first.
 
 ## Base and workflow
 - **Base:** a fork of LAS Recomp (branch `fe3h`; upstream: github.com/peiikai/LASRecomp). It has
@@ -164,9 +165,46 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     clips). Its generator patches must fall back instead of `assert`. Conflicts: #37 (`vk_present_draw`), #38
     (`PATCHES`).
 - **Next merges:** #38 once fixed, #37 after the NVIDIA test; the others when reworked.
-- **Still open from session 12:** the upstream LAS sweep; closing issues 0.2.10 answers; #27, #2, the Linux
-  `extracted` detection, #20 / #21; pipeline libraries (test only); the battle-effect shader.
-- Patch numbering continues at 0123.
+- **Upstream LAS sweep (done):** 579fdad (the 2026-11-13 fetch) .. 68fae10: 747 commits without merges, about 540
+  in shared code, sorted by two helper reviews (renderer / the rest) and checked against our code. The sorted list:
+  `C:\fe3h\upstream-sweep-2026-12\upstream-sweep-2026-12.md` (outside the repo). Don't copy upstream's `licenses/`
+  or `tools/notices.py` wholesale: its new GPL / LGPL texts belong to the randomizer's seed generator.
+- **Batch A (0123-0130), validated on the RX 9070 with the XInput pad; no game-code or shader rebuild:**
+  - 0123: setup never writes through a link to the player's game files (O_EXCL; upstream ffabf28). Error path by
+    review only (a file held open is hard to set up).
+  - 0124 / 0125: menus: the F1 menu's left stick steps the cursor like the D-pad (it scrolled the list), one direction
+    at a time, slower repeat (0.4 s, then 8 a second), everything released when the menu opens / closes and when a
+    rebind starts / ends; the game re-reads the pad after the menu (upstream 619deb9, 2f33c27, 99831c7;
+    `runtime/ui/pad_nav.h`). All menu tests good.
+  - 0126 / 0127: the FFmpeg LGPL check greps the DLL / .so (the .pc never matched); fetch_zig downloads to `.part`.
+  - 0128: `LARECOMP_VK_PIPELINE_CACHE=0` (empty driver cache), `LARECOMP_VK_SHADER_STATS=1` (driver statistics per
+    pipeline, uncached), the refused program id logged. Both switches in `docs/BUILD-windows.md`.
+  - 0129: log probes for NVN's copy mirror flag (never seen) and SetDepthClamp.
+  - 0130: the generator starts with user shadow stacks off too, falling back to CFG off alone (upstream b8d35b2,
+    without its gen.py lines: they'd change the game-code id). Implemented, not validated (upstream saw the crash on
+    Windows on ARM only).
+  - Independent review: fixed stale stick axes after the menu closed and a release race (the reset now happens on the
+    event thread), `input_pad_poll` in the event loop too, the FFmpeg check failing open when no library is found.
+- **Depth clamp:** FE3H calls SetDepthClamp(1) once, at the title, and never changes it (0131 logs changes).
+  `LARECOMP_DEPTH_CLAMP=1` (0132) turns clamping on for the game's pipelines: no visible difference in the monastery
+  courtyard (shadows compared side by side). Kept as a test switch, off by default; for a report of cut shadows or
+  geometry cut open near the camera.
+- **Buffer textures:** `LARECOMP_BUFTEX_LOG=1` (0133, start line 0134) found nothing read a buffer texture other than
+  through bfetch (monastery + battle). The "over the GPU's limits" / "type mismatch ... target 10" lines came from an
+  unused stand-in image, no longer made (0135). The `8x8x1 target 1` mismatch lines remain (a small 2D texture bound
+  where a shader wants 1D / cube, most likely the game's placeholder; not looked into).
+- **Battle-effect shaders, correction:** the two 3,971-instruction compute shaders took 76 s and 100 s each to build
+  the first time on the RX 9070 (2026-12-05, commit +0.9-1.1 GB each), then came from the cache at once the next
+  session (`large shader built in 0.0 s`). Expensive once per driver cache, not every session. The 6,500-17,900
+  instruction ones are still skipped everywhere: the target of Batch B.
+- **Testing in the build environment:** give MSYS2 commands with the switches
+  (`LARECOMP_X=1 ./build/fe3hrecomp.exe > run-x.log 2>&1`), not batch files (they fail with DLL errors outside MSYS2).
+  Batch files are for testers with a release zip. Every test switch logs a line when it's on.
+- **Next:** Batch B (translator: BRX table reader c77520a / 1028efb, compute local memory 3aa1c02, then BRX inside
+  our structurer for the battle-effect shaders; one shader rebuild; contributors test); Batch A goes out with the next
+  release. Still open from session 12: closing issues 0.2.10 answers; #27, #2, the Linux `extracted` detection,
+  #20 / #21; pipeline libraries (test only).
+- Patch numbering continues at 0138 (0136 / 0137: these notes).
 
 ## Session 12, end (2026-12-05): 0.2.10 released, open queue
 - **Decided (session 12): pipeline libraries stay a hidden test switch** (option 3 of three: per-driver defaults, a
@@ -186,7 +224,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   and the 2026-11-13 upstream sweep deleted. Kept: `test-gpl.bat` (project folder), `ref/totk-pc-recomp`,
   `make-update-test.sh`. Patch numbering continues at 0122.
 - **Open after 0.2.10:**
-  - The open PRs on the repo: reviewed in session 13 (see below).
+  - The open PRs on the repo: reviewed in session 13.
   - A fresh upstream LAS sweep (the last one was 2026-11-13).
   - Issues that 0.2.10 answers: close them with the release link.
   - From "Open after 0.2.9", still open unless the PR queue says otherwise: #27 on the Steam Deck (waiting for
@@ -521,7 +559,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     pipelines (3.6 s, all at the first battle's cutscene), then 59.8 fps with worst frames ~20 ms.
   - RTX 3050 Ti (`make dist` zip) and RX 6800 XT: the same picture (no logs kept).
   - Released as 0.2.10. Pipeline libraries and Prepare Shaders stay test-only.
-- **Next:** see "Session 12, end" below.
+- **Next:** see "Session 12, end".
 
 ## Session 10, later (2026-12-03): #32, #31, #29 merged
 - **Merged on `fe3h`, in the agreed order:** #32 (`603a0ff`, after the `LARECOMP_MIP_BIAS=0` line was confirmed in
@@ -551,7 +589,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   - Not tested: Steam Deck / Linux with #29's spatial modes.
 - **Test note:** `[vk] pipeline cache: saved ...` after `window closed` appears only when the cache grew during the
   session. A missing line doesn't mean an unclean exit (checked in device.c, `sz != pcache_saved`).
-- **Next session (done in session 11, below): shader compile stutter on first sight (new players stutter through
+- **Next session (done in session 11): shader compile stutter on first sight (new players stutter through
   their whole first run; prewarm only covers what this PC has seen).** Look at how TOTK Recomp builds shaders at install (private
   mirror `mirrors/totk-pc-recomp`, cloned read-only to `C:\fe3h\ref\totk-pc-recomp`; other recomps do the same, names
   to collect). Questions: where its shaders come from at install time; full pipelines or only shader modules; how it
