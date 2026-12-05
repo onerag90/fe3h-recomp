@@ -787,6 +787,11 @@ static const VkComponentMapping IDENTITY = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_CO
 // render: attachment view (one level, one layer). Otherwise a sampled view of type want_textype (TEXTYPE_*),
 // with the NVN component swizzle, converting between compatible types the way renderer.m does.
 VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool render, int want_textype) {
+    // A buffer texture (target 10) sampled as 1D: fragment and compute shaders read it from the guest heap (bfetch,
+    // translate.c), so its descriptor is never read - no stand-in image for it. That image (clamped to the GPU's 1D
+    // limit for the 1052640-texel light index list) only put "over the GPU's limits" and "type mismatch" lines in
+    // every log. LARECOMP_BUFTEX_LOG=1 showed no vertex shader or other slot reading one (monastery + battle).
+    if (!render && t->target == 10 && want_textype == TEXTYPE_1D) return vk_dummy_view(TEXTYPE_1D);
     TexBackend *b = vk_tex(t, render);
     if (!render) { TexBackend *ui = ups_ui_sample(t); if (ui) b = ui; }
     if (!has_view) v = NULL;
