@@ -4,18 +4,42 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ## Unreleased
 
-- **Sharper textures** at lower render resolutions with AMD FSR3/4, NVIDIA DLSS and Intel XeSS.
-  If fine patterns shimmer in motion, launch with `LARECOMP_MIP_BIAS=0`. (by MilqueAndToast)
-- Adjust **Anisotropic Filtering** in Settings > Video while you play to keep paths and floors clearer
-  at shallow viewing angles. (by MilqueAndToast)
+## 0.2.10 (2026-12-05)
+
+### Settings
 - On Windows, choose an **Output resolution** in Settings > Video and select **Apply resolution**.
   Choose **Automatic** for a resizable window or borderless fullscreen. In fullscreen with a chosen size, the
   display keeps that resolution while you Alt+Tab. (by MilqueAndToast)
+- Adjust **Anisotropic Filtering** in Settings > Video while you play to keep paths and floors clearer
+  at shallow viewing angles. (by MilqueAndToast)
+
+### Upscalers
+- **Sharper textures** at lower render resolutions with AMD FSR3/4, NVIDIA DLSS and Intel XeSS.
+  If fine patterns shimmer in motion, launch with `LARECOMP_MIP_BIAS=0`. (by MilqueAndToast)
 - **Sharp menus and text** now also works with AMD FSR 1, None - Bilinear and Integer Scaling: menus, dialogue
   and the HUD are drawn at your display's resolution whenever the game image is enlarged, and SMAA and Sharpening
   apply only to the game image. (by MilqueAndToast)
+
+### Performance
+- **Smoother battles from the second time on:** the battle-effect shaders that weren't kept before are now saved in
+  the shader cache and built in advance at the next start, like the rest. Large effect shaders no longer hold up the
+  frame for a moment while they're built. Tested on an AMD RX 9070, an RX 6800 XT and an NVIDIA RTX 3050 Ti.
+- **The shaders are rebuilt once after updating**, so the first start stutters more than usual until they're done;
+  it's back to normal from the second start. On some AMD cards this first time is much slower (on an RX 6800 XT,
+  objects were missing for a while and the game paused for several seconds twice).
+
+### Fixes
+- From the base project, LAS Recomp: when a draw writes to game memory, copies of that memory kept for vertex data
+  are now refreshed instead of going stale. No visible problem from this is known in FE3H.
+
+### Download
+- **Licences:** `licenses/README.txt` now also lists musl's software FMA, which the build for CPUs without AVX2
+  includes.
+
+### Log
 - The log no longer shows `[pace] ... the game's 30 fps mode` lines: that leftover from the base project did nothing
   in FE3H and has been removed, with its `LARECOMP_PACE` and `LARECOMP_LOG_PACE` switches.
+- `[fp16snap]` lines now name each fragment shader by its hash.
 
 ## 0.2.9 (2026-11-26)
 

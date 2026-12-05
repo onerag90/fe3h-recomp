@@ -758,9 +758,14 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     cache, on both AMD cards (RDNA 2 and 4): something a libraries-on session leaves there hangs a plain one.
   - Pipeline libraries stay a test switch: the cross-mode hang, the title-card freeze, and a 23-minute prepare on this
     card all stand in the way of a default.
-- **Next:** release checks in plain mode (the default path with 0105/0106): the RX 9070 (AMD's cache reset first) and
-  the RTX 3050 Ti, the route twice each; 0088 and `ed211a7` (held for this translator change); `LARECOMP_VK_GPL=2` on
-  the RX 9070 for the title-card freeze; the battle-effect layer.
+- **Release checks, plain mode, with 0119 (the held 0088) and 0120 (upstream `ed211a7`), passed:**
+  - RX 9070, AMD's cache reset, `cache` renamed: run 1 builds 160 pipelines in play (22.5 s), the usual first-run
+    stutter, steady at 59.8 fps after about a minute. Run 2: prewarm 93 programs / 146 pipelines in 0.0 s, 12 new
+    pipelines (3.6 s, all at the first battle's cutscene), then 59.8 fps with worst frames ~20 ms.
+  - RTX 3050 Ti (`make dist` zip) and RX 6800 XT: the same picture (no logs kept).
+  - Released as 0.2.10. Pipeline libraries and Prepare Shaders stay test-only.
+- **Next:** the open PRs on the repo; `LARECOMP_VK_GPL=2` on the RX 9070 for the title-card freeze; the battle-effect
+  layer; maybe later, pipeline libraries per driver or `VK_EXT_shader_object`.
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
