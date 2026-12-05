@@ -62,4 +62,6 @@ with `extracted/` in the starting folder keeps using that folder instead.
 - `LARECOMP_CS_LMEM=0`: compute shaders' local memory array at 1 KB, as in 0.2.10.
 - `LARECOMP_SCF_BAR=1`: compute shaders with barriers (`BAR`) are structured too, where every barrier is reached by all
   lanes together (the `[scf] cs` lines say which). Off by default while it's tested.
+- `LARECOMP_SCF_BRX=1`: shaders with jump tables (`BRX`) are structured too, where every table was read: the jump
+  becomes a chain of tests on its target (`[scf]` lines say `with BRX`). Off by default while it's tested.
 - Run test windows directly, not under MSYS `timeout` (it stalls the window).

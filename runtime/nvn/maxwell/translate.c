@@ -2776,6 +2776,30 @@ static bool brx_table_labels(const uint8_t *code, size_t i, size_t end, const ui
     return n > 0;
 }
 
+// (LARECOMP_SCF_BRX) The distinct targets of the BRX at i's jump table, in table order, into out[256]: their count, 0
+// when its table wasn't found (as brx_table_labels: then the program keeps the switch loop).
+static int brx_targets(const uint8_t *code, size_t i, size_t end, const uint8_t *blob, size_t const_offset, uint32_t *out) {
+    static int all = -1;
+    if (all < 0) { const char *e = getenv("LARECOMP_BRX_ALL_LABELS"); all = e && atoi(e) != 0; }
+    if (all) return 0;
+    const char *why;
+    int back;
+    int64_t table = brx_table_offset(code, i, end, const_offset, &why, &back);
+    if (table < 0) return 0;
+    int64_t imm = sbits(((const uint64_t *)code)[i], 20, 24);
+    const uint8_t *tab = blob + const_offset + table;
+    int64_t limit = brx_table_limit(code, i, end, const_offset, table);
+    int n = 0;
+    for (int k = 0; k < (limit - table) / 4 && k < 256; k++) {
+        int64_t t = brx_entry(tab, k, i, imm, end);
+        if (t < 0) break;
+        bool dup = false;
+        for (int j = 0; j < n && !dup; j++) dup = out[j] == (uint32_t)t;
+        if (!dup) out[n++] = (uint32_t)t;
+    }
+    return n;
+}
+
 // ------------------------------------------------------------------ structured control flow (scf.h)
 // The structured program printed as GLSL. Every LOOP is a `for (;;) { ... break; }` and every BLOCK a
 // `do { ... } while (false)`, so GLSL's break always leaves the innermost construct and continue restarts it when that is
@@ -2828,6 +2852,18 @@ static void scf_emit(Emit *e, const ScfNode *n) {
         const ScfBlock *b = &e->g->b[n->block];
         for (uint32_t i = b->first; i <= b->last && !c->fail; i++) {
             if (i % 4 == 0) continue;
+            uint64_t w = e->code[i];
+            if (b->last == i && (w & 0xfff0000000000020ull) == 0xe250000000000000ull && b->term == SCF_GOTO &&
+                b->succ[0] >= 0 && e->g->b[b->succ[0]].brx_pc) {  // BRX: where it goes, for the tests after it
+                int p = (int)((w >> 16) & 7);
+                bool ng = (w >> 19) & 1;
+                uint32_t pc = i * 8, fall = (i + 1) % 4 ? pc + 8 : pc + 16;
+                if (p != 7 || ng) sp(&c->body, "  brx_t = %uu;\n  if (%s)\n", fall, P(p, ng));
+                sp(&c->body, "  { uint t = %uu + %s + 0x%08xu; if (((t >> 3) & 3u) == 0u) t += 8u; brx_t = t; }\n", pc + 8,
+                   R((int)bits(w, 8, 8)), (uint32_t)sbits(w, 20, 24));
+                if (c->stats_on) c->st_branches++;
+                continue;
+            }
             if (scf_insn_is_flow(e->code[i])) {  // (printed as if/for/break: no insn, but a branch for the stats)
                 if (c->stats_on && st_is_branch(e->code[i])) c->st_branches++;
                 continue;
@@ -2839,7 +2875,8 @@ static void scf_emit(Emit *e, const ScfNode *n) {
     }
     case SCF_N_IF: {
         const ScfBlock *b = &e->g->b[n->block];
-        sp(&c->body, "  if (%s) {\n", P(b->pred, b->pred_neg));
+        if (b->brx_pc) sp(&c->body, "  if (brx_t == %uu) {\n", b->brx_pc);
+        else sp(&c->body, "  if (%s) {\n", P(b->pred, b->pred_neg));
         scf_emit(e, n->a);
         if (n->b) { sp(&c->body, "  } else {\n"); scf_emit(e, n->b); }
         sp(&c->body, "  }\n");
@@ -2909,11 +2946,33 @@ static void audit_report(Ctx *c, const uint8_t *blob, size_t max_size, int stage
 
 // Translate the body as a structured program. False (with the reason in scf_note): nothing was emitted, the caller
 // goes on with the switch loop.
-static bool scf_translate(Ctx *c, const uint64_t *code, size_t end) {
+static bool scf_translate(Ctx *c, const uint64_t *code, size_t end, const uint8_t *blob, size_t max_size) {
     ShaderInfo *info = c->info;
     ScfCfg g;
     char why[80];
-    if (!scf_build_cfg(code, end, &g, why, sizeof why)) {
+    // (LARECOMP_SCF_BRX) each BRX whose jump table was read, with its targets
+    ScfBrx *brx = NULL;
+    uint32_t *tbuf = NULL;
+    int nbrx = 0;
+    if (scf_brx) {
+        int cap = 0;
+        for (size_t i = 0; i < end; i++)
+            if (i % 4 && (code[i] & 0xfff0000000000020ull) == 0xe250000000000000ull) cap++;
+        if (cap) {
+            brx = calloc((size_t)cap, sizeof *brx);
+            tbuf = calloc((size_t)cap * 256, sizeof *tbuf);
+        }
+        for (size_t i = 0; brx && tbuf && i < end; i++) {
+            if (!(i % 4 && (code[i] & 0xfff0000000000020ull) == 0xe250000000000000ull)) continue;
+            uint32_t *t = tbuf + (size_t)nbrx * 256;
+            int n = brx_targets((const uint8_t *)code, i, end, blob, max_size, t);
+            if (n) brx[nbrx++] = (ScfBrx){.at = (uint32_t)i, .n = n, .targets = t};
+        }
+    }
+    bool built = scf_build_cfg_brx(code, end, brx, nbrx, &g, why, sizeof why);
+    free(brx);
+    free(tbuf);
+    if (!built) {
         snprintf(info->scf_note, sizeof info->scf_note, "switch loop kept: %s", why);
         return false;
     }
@@ -2930,11 +2989,15 @@ static bool scf_translate(Ctx *c, const uint64_t *code, size_t end) {
         else {
             scf_mark(&e, root);
             if (e.jmp_used) sp(&c->body, "  uint jmp_ = 0u;\n");
+            int ntests = 0;
+            for (int i = 0; i < g.n; i++) ntests += g.b[i].brx_pc != 0;
+            if (ntests) sp(&c->body, "  uint brx_t = 0u;\n");
             scf_emit(&e, root);
             free(e.pass);
             int loops = 0;
             for (int i = 0; i < g.n; i++) loops += d.loop_header[i];
-            snprintf(info->scf_note, sizeof info->scf_note, "structured (%d blocks, %d loops)", d.nreach, loops);
+            snprintf(info->scf_note, sizeof info->scf_note, "structured (%d blocks, %d loops%s)", d.nreach, loops,
+                     ntests ? ", with BRX" : "");
         }
     }
     free(pool);
@@ -3092,7 +3155,7 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
         info->scf_hash = scf_hash_of(blob, max_size, stage);
         bool want = maxwell_scf_nonly == 0;
         for (int k = 0; k < maxwell_scf_nonly; k++) want |= maxwell_scf_only[k] == info->scf_hash;
-        if (want && scf_translate(c, (const uint64_t *)code, end)) {
+        if (want && scf_translate(c, (const uint64_t *)code, end, blob, max_size)) {
             free(label);
             free(st_loop);
             c->st_loop = NULL;

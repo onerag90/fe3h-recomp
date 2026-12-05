@@ -15,10 +15,12 @@
 #define STK 16  // the switch loop's stack size (deeper isn't handled)
 
 bool scf_bar;
+bool scf_brx;
 
 typedef enum {
     OP_PLAIN,  // not a flow instruction (or one that never runs)
     OP_BRA, OP_SSY, OP_PBK, OP_PCNT, OP_PRET, OP_CAL, OP_SYNC, OP_BRK, OP_CONT, OP_RET, OP_EXIT,
+    OP_BRX,    // (scf_brx) an indirect jump whose targets the translator read from its jump table
     OP_BAR,    // (scf_bar) a barrier, translated as an instruction where every lane gets to it together
     OP_UNSUPPORTED,
 } Op;
@@ -88,6 +90,7 @@ typedef struct {
     bool *seen;
     bool *leader;
     int *taken;      // per instruction: the instruction its jump goes to (-1: exit), for jumps
+    const ScfBrx **bx;  // per instruction: its BRX's targets (scf_build_cfg_brx), else NULL
     size_t *work;
     size_t nwork;
     char *why;
@@ -120,6 +123,10 @@ static bool push(B *b, Stacks *s, int k, uint32_t v, size_t i) {
 }
 
 bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_t whylen) {
+    return scf_build_cfg_brx(code, end, NULL, 0, g, why, whylen);
+}
+
+bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int nbrx, ScfCfg *g, char *why, size_t whylen) {
     memset(g, 0, sizeof *g);
     if (whylen) why[0] = 0;
     if (end < 2) { snprintf(why, whylen, "empty"); return false; }
@@ -133,9 +140,12 @@ bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_
     b.leader = calloc(end + 1, 1);
     b.taken = calloc(end, sizeof *b.taken);
     b.work = calloc(end, sizeof *b.work);
+    b.bx = calloc(end, sizeof *b.bx);
     int *blk = calloc(end, sizeof *blk);
-    bool ok = b.op && b.tgt && b.pr && b.ng && b.st && b.seen && b.leader && b.taken && b.work && blk;
+    bool ok = b.op && b.tgt && b.pr && b.ng && b.st && b.seen && b.leader && b.taken && b.work && b.bx && blk;
     if (!ok) snprintf(why, whylen, "out of memory");
+    for (int k = 0; ok && k < nbrx; k++)
+        if (brx[k].at < end && brx[k].at % 4 && brx[k].n > 0) b.bx[brx[k].at] = &brx[k];
     {   // every unsupported flow instruction, counted by kind, in the note (what structuring this program would need)
         static const char *const kind[5] = {"BRX", "BAR", "JMP/JMX", ".CC branch", "other"};
         int count[5] = {0};
@@ -143,6 +153,7 @@ bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_
         for (size_t i = 0; ok && i < end; i++) {
             if (i % 4 == 0) continue;
             b.op[i] = decode(code[i], (uint32_t)(i * 8), &b.tgt[i], &b.pr[i], &b.ng[i]);
+            if (b.op[i] == OP_UNSUPPORTED && b.bx[i] && unsupported_kind(code[i]) == 0 && !(code[i] & 0x20)) b.op[i] = OP_BRX;
             if (b.op[i] != OP_UNSUPPORTED) continue;
             if (!first) first = i;
             count[unsupported_kind(code[i])]++;
@@ -166,6 +177,14 @@ bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_
         int64_t to = -2;  // the jump's destination: an instruction, -1 exit, -2 no jump
         switch (b.op[i]) {
         case OP_PLAIN: break;
+        case OP_BRX: {  // every target of its table, and the next instruction when it's predicated
+            const ScfBrx *x = b.bx[i];
+            b.taken[i] = -1;
+            for (int k = 0; ok && k < x->n; k++) ok = reach(&b, x->targets[k] / 8, &s);
+            if (ok && guarded) ok = reach(&b, fall, &s);
+            if (!ok) break;
+            continue;
+        }
         case OP_BAR:
             // barrier() only where the lanes are together: not predicated, and no SSY pending (a branch that may
             // split the lanes and hasn't joined yet). PBK / PCNT loops are allowed: their trip count is the program's
@@ -215,8 +234,13 @@ bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_
         bool jump = b.op[i] == OP_BRA || b.op[i] == OP_EXIT || b.op[i] == OP_CAL || b.op[i] == OP_SYNC ||
                     b.op[i] == OP_BRK || b.op[i] == OP_CONT || b.op[i] == OP_RET;
         if (!any) { b.leader[i] = true; any = true; }
-        if (jump) {
+        if (b.op[i] == OP_BRX) {
+            for (int k = 0; k < b.bx[i]->n; k++) b.leader[b.bx[i]->targets[k] / 8] = true;
+            jump = true;
+        } else if (jump) {
             if (b.taken[i] >= 0) b.leader[b.taken[i]] = true;
+        }
+        if (jump) {
             size_t f = next_insn(i);
             if (f < end) b.leader[f] = true;
         }
@@ -226,13 +250,16 @@ bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_
         if (!b.seen[i]) { b.leader[i] = false; size_t f = next_insn(i); if (f < end && b.seen[f]) b.leader[f] = true; }
     int n = 0;
     for (size_t i = 1; ok && i < end; i = next_insn(i)) blk[i] = b.seen[i] && b.leader[i] ? n++ : -1;
+    int m = 0;  // (the BRX tests, after the program's own blocks)
+    for (size_t i = 1; ok && i < end; i = next_insn(i))
+        if (b.seen[i] && b.op[i] == OP_BRX) m += b.bx[i]->n + !(b.pr[i] == 7 && !b.ng[i]);
     if (ok) {
-        g->b = calloc((size_t)n, sizeof *g->b);
+        g->b = calloc((size_t)(n + m), sizeof *g->b);
         if (!g->b) ok = fail(&b, "out of memory", 0);
     }
     if (ok) {
-        g->n = n;
-        int cur = -1;
+        g->n = n + m;
+        int cur = -1, nd = n;
         for (size_t i = 1; i < end; i = next_insn(i)) {
             if (!b.seen[i]) continue;
             if (blk[i] >= 0) { cur = blk[i]; g->b[cur].first = (uint32_t)i; }
@@ -241,9 +268,25 @@ bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_
             size_t f = next_insn(i);
             bool ends = f >= end || !b.seen[f] || blk[f] >= 0;
             bool jump = b.op[i] == OP_BRA || b.op[i] == OP_EXIT || b.op[i] == OP_CAL || b.op[i] == OP_SYNC ||
-                        b.op[i] == OP_BRK || b.op[i] == OP_CONT || b.op[i] == OP_RET;
+                        b.op[i] == OP_BRK || b.op[i] == OP_CONT || b.op[i] == OP_RET || b.op[i] == OP_BRX;
             if (!jump && !ends) continue;
             int fs = f < end && b.seen[f] ? blk[f] : SCF_EXIT;
+            if (b.op[i] == OP_BRX) {  // a GOTO to its tests: target 0? target 1? ... (fall-through pc?) else exit
+                const ScfBrx *x = b.bx[i];
+                bool guarded = !(b.pr[i] == 7 && !b.ng[i]);
+                int nt = x->n + guarded;
+                k->term = SCF_GOTO;
+                k->succ[0] = nd;
+                for (int t = 0; t < nt; t++, nd++) {
+                    ScfBlock *d = &g->b[nd];
+                    d->first = 1, d->last = 0;  // (no instructions)
+                    d->term = SCF_COND;
+                    d->brx_pc = t < x->n ? x->targets[t] : (uint32_t)(f * 8);
+                    d->succ[0] = t < x->n ? blk[x->targets[t] / 8] : fs;
+                    d->succ[1] = t + 1 < nt ? nd + 1 : SCF_EXIT;
+                }
+                continue;
+            }
             if (!jump) { k->term = SCF_GOTO; k->succ[0] = fs; continue; }
             int ts = b.taken[i] >= 0 ? blk[b.taken[i]] : SCF_EXIT;
             bool guarded = !(b.pr[i] == 7 && !b.ng[i]);
@@ -256,7 +299,7 @@ bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_
         }
     }
     free(b.op); free(b.tgt); free(b.pr); free(b.ng); free(b.st); free(b.seen); free(b.leader); free(b.taken);
-    free(b.work); free(blk);
+    free(b.work); free(b.bx); free(blk);
     if (!ok) { free(g->b); memset(g, 0, sizeof *g); }
     return ok;
 }

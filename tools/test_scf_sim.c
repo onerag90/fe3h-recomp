@@ -26,8 +26,8 @@ static ScfNode *nd(ScfKind k, int block, int depth, ScfNode *a, ScfNode *b) {
 #define CONT(d) nd(SCF_N_CONTINUE, 0, d, NULL, NULL)
 #define EXITN() nd(SCF_N_EXIT, 0, 0, NULL, NULL)
 
-static ScfBlock G(int s) { return (ScfBlock){0, 0, SCF_GOTO, {s, 0}, 0, false}; }
-static ScfBlock C(int t, int f) { return (ScfBlock){0, 0, SCF_COND, {t, f}, 0, false}; }
+static ScfBlock G(int s) { return (ScfBlock){0, 0, SCF_GOTO, {s, 0}, 0, false, 0}; }
+static ScfBlock C(int t, int f) { return (ScfBlock){0, 0, SCF_COND, {t, f}, 0, false, 0}; }
 
 static int ntests;
 

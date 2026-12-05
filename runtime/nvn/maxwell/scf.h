@@ -30,6 +30,9 @@ typedef struct {
     int succ[2];
     int pred;       // COND: predicate register 0..6 (7 is PT and never makes a COND)
     bool pred_neg;  // COND: the condition is !P
+    // COND made for a BRX (scf_build_cfg_brx): the condition is "the BRX went to pc brx_pc" (pred unused). These
+    // blocks hold no instructions (first > last); a BRX block's GOTO leads to a chain of them, one per target.
+    uint32_t brx_pc;
 } ScfBlock;
 
 typedef struct {
@@ -44,6 +47,16 @@ bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_
 // (test, LARECOMP_SCF_BAR=1) A BAR is an instruction (barrier()) rather than unsupported, where it isn't predicated
 // and no SSY is pending; scf_build_cfg fails on any other BAR. Off: every BAR keeps the switch loop.
 extern bool scf_bar;
+// (test, LARECOMP_SCF_BRX=1) BRX jump tables: the translator passes each BRX whose table it read
+// (translate.c brx_targets) to scf_build_cfg_brx.
+extern bool scf_brx;
+// A BRX at instruction index `at` and the distinct targets its jump table names (pcs, as the BRX goes there at run
+// time: a scheduling word already moved on to the next slot). A BRX of the program not listed keeps the switch loop.
+typedef struct { uint32_t at; int n; const uint32_t *targets; } ScfBrx;
+// As scf_build_cfg, with BRX instructions: the BRX block ends in a GOTO to a chain of COND blocks (brx_pc), the first
+// whose pc matches goes to that target; none matching: the shader ends (as the switch loop's default does), or for a
+// predicated BRX the last test is its fall-through pc and none matching goes there too.
+bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int nbrx, ScfCfg *g, char *why, size_t whylen);
 // Whether instruction w is a flow instruction (jumps and SSY / PBK / PCNT / PRET pushes): translated as structure,
 // not as an instruction. (False for one that never runs, @!PT.)
 bool scf_insn_is_flow(uint64_t w);

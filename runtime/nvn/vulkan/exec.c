@@ -1704,9 +1704,11 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
         if (cs_lmem < 0) cs_lmem = !getenv("LARECOMP_CS_LMEM") || atoi(getenv("LARECOMP_CS_LMEM")) != 0;
         if (!cs_lmem) scf = (scf ^ 0x43534c4dull) * 0x100000001B3ull;
     }
-    {   // (LARECOMP_SCF_BAR=1: structured compute shaders with barriers)
+    {   // (LARECOMP_SCF_BAR=1: structured compute shaders with barriers; LARECOMP_SCF_BRX=1: with jump tables)
         extern bool scf_bar;
         if (scf_bar) scf = (scf ^ 0x53424152ull) * 0x100000001B3ull;
+        extern bool scf_brx;  // (LARECOMP_SCF_BRX=1)
+        if (scf_brx) scf = (scf ^ 0x53425258ull) * 0x100000001B3ull;
     }
     uint64_t stats = maxwell_stats_all ? 1 : 0;  // (LARECOMP_SHADER_STATS: all, and which shaders)
     for (int i = 0; i < maxwell_stats_nonly; i++) stats = (stats ^ maxwell_stats_only[i]) * 0x100000001B3ull;

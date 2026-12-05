@@ -13,7 +13,10 @@
 // to back - the shapes brx_table_offset / brx_table_limit read. Besides R0, they check how many case labels the state
 // machine got: the table's targets only, not one per instruction.
 //
-// usage: test_translate_flow msl|glsl|structured <out.cpp>
+// Mode "brx" is "structured" with LARECOMP_SCF_BRX (scf_brx): the BRX cases must come out structured, not as the state
+// machine.
+//
+// usage: test_translate_flow msl|glsl|structured|brx <out.cpp>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -162,6 +165,28 @@ static int cases(Case *cs) {
         c->cb1[2] = one2 - (b2 + 8), c->cb1[3] = zero2 - (b2 + 8), c->ncb1 = 4;
         c->max_labels = 7;
     }
+    {   // a predicated BRX: @P0 BRX R4 (its table: R0 = 1.0), else it falls through to R0 = 0
+        Case *c = &cs[n++];
+        *c = (Case){.name = "@P0 BRX, else the next instruction"};
+        prologue(c);
+        const uint32_t END = 0x3c8;
+        uint32_t at = 0x38;
+        put(c, at, mov32i(5, 0));
+        put(c, at = next(at), ldc1(4, 5, 0));
+        uint32_t b = at = next(at);
+        put(c, b, brx(4, 0) & ~(7ull << 16));  // (@P0)
+        put(c, at = next(at), mov32i(0, 0));
+        at = next(at);
+        put(c, at, bra(at, END, PT, false));
+        uint32_t one = at = next(at);
+        put(c, one, mov32i(0, ONE));
+        at = next(at);
+        put(c, at, bra(at, END, PT, false));
+        put(c, END, exit_());
+        put(c, next(END), bra(next(END), next(END), PT, false));
+        c->cb1[0] = one - (b + 8), c->ncb1 = 1;
+        c->max_labels = 5;  // (8, the target, the fall-through, END and the default)
+    }
     return n;
 }
 
@@ -240,15 +265,16 @@ static int bar_cfg_tests(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3) { fprintf(stderr, "usage: %s msl|glsl|structured <out.cpp>\n", argv[0]); return 2; }
+    if (argc != 3) { fprintf(stderr, "usage: %s msl|glsl|structured|brx <out.cpp>\n", argv[0]); return 2; }
     const char *mode = argv[1];
-    bool glsl = strcmp(mode, "msl") != 0, structured = !strcmp(mode, "structured");
+    bool glsl = strcmp(mode, "msl") != 0, structured = !strcmp(mode, "structured") || !strcmp(mode, "brx");
     maxwell_scf = structured;
+    scf_brx = !strcmp(mode, "brx");
     FILE *o = fopen(argv[2], "w");
     if (!o) { perror(argv[2]); return 2; }
     fputs(prelude, o);
     static Case cs[8];
-    int n = cases(cs), bad = structured ? bar_cfg_tests() : 0;
+    int n = cases(cs), bad = structured && !scf_brx ? bar_cfg_tests() : 0;
     for (int i = 0; i < n; i++) {
         static uint8_t b[0x80 + WORDS * 8 + 0x1000];  // (constants: a table is read up to 1 KB)
         size_t cst = blob(&cs[i], b, sizeof b);
@@ -271,7 +297,10 @@ int main(int argc, char **argv) {
             int labels = 0;
             for (const char *p = start; (p = strstr(p, "case ")) && p < end; p++) labels++;
             bool sm = strstr(start, "switch (pc)") != NULL;
-            if (sm && labels > cs[i].max_labels) {
+            if (sm && scf_brx) {
+                printf("FAIL %s (%s): state machine, structured expected (%s)\n", cs[i].name, mode, s->scf_note);
+                bad++;
+            } else if (sm && labels > cs[i].max_labels) {
                 printf("FAIL %s (%s): %d case labels, at most %d expected (the table wasn't read)\n", cs[i].name, mode, labels,
                        cs[i].max_labels);
                 bad++;

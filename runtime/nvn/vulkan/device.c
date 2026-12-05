@@ -488,6 +488,12 @@ static void create_device(void) {
             scf_bar = maxwell_scf && sb && atoi(sb) != 0;
             if (scf_bar) LOG("[scf] barriers: structured where every lane reaches them together (LARECOMP_SCF_BAR=1)\n");
         }
+        {   // (test) LARECOMP_SCF_BRX=1: programs with BRX jump tables can be structured too (maxwell/scf.h scf_brx)
+            extern bool scf_brx;
+            const char *sx = getenv("LARECOMP_SCF_BRX");
+            scf_brx = maxwell_scf && sx && atoi(sx) != 0;
+            if (scf_brx) LOG("[scf] BRX: structured where its jump table was read (LARECOMP_SCF_BRX=1)\n");
+        }
         LOG("[vk] subgroups: %u lanes (%u..%u)%s\n", p11.subgroupSize, p13.minSubgroupSize, p13.maxSubgroupSize,
             g_vk.cs_subgroup32 ? ", compute at 32" : maxwell_glsl_warp64 ? ", compute as two 32-lane warps per subgroup" : "");
     }
