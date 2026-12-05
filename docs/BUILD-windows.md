@@ -60,4 +60,6 @@ with `extracted/` in the starting folder keeps using that folder instead.
   Logged when a shader is translated: with a warm cache add `LARECOMP_VK_NO_XLAT_CACHE=1`.
 - `LARECOMP_BRX_TABLES=0`: jump tables read as in 0.2.10 (the load within 32 instructions, up to 256 entries).
 - `LARECOMP_CS_LMEM=0`: compute shaders' local memory array at 1 KB, as in 0.2.10.
+- `LARECOMP_SCF_BAR=1`: compute shaders with barriers (`BAR`) are structured too, where every barrier is reached by all
+  lanes together (the `[scf] cs` lines say which). Off by default while it's tested.
 - Run test windows directly, not under MSYS `timeout` (it stalls the window).

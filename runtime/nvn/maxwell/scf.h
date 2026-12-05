@@ -38,9 +38,12 @@ typedef struct {
 } ScfCfg;
 
 // Builds g (allocating g->b) for the program's instructions code[0..end) (index = pc / 8; every fourth word is a
-// scheduling word). False with a reason in why when the program isn't handled: indirect or absolute jumps, barriers,
+// scheduling word). False with a reason in why when the program isn't handled: indirect or absolute jumps, barriers (see scf_bar),
 // flow stacks that differ between paths to one instruction, overflow or popping an empty stack.
 bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_t whylen);
+// (test, LARECOMP_SCF_BAR=1) A BAR is an instruction (barrier()) rather than unsupported, where it isn't predicated
+// and no SSY is pending; scf_build_cfg fails on any other BAR. Off: every BAR keeps the switch loop.
+extern bool scf_bar;
 // Whether instruction w is a flow instruction (jumps and SSY / PBK / PCNT / PRET pushes): translated as structure,
 // not as an instruction. (False for one that never runs, @!PT.)
 bool scf_insn_is_flow(uint64_t w);

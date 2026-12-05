@@ -14,9 +14,12 @@
 
 #define STK 16  // the switch loop's stack size (deeper isn't handled)
 
+bool scf_bar;
+
 typedef enum {
     OP_PLAIN,  // not a flow instruction (or one that never runs)
     OP_BRA, OP_SSY, OP_PBK, OP_PCNT, OP_PRET, OP_CAL, OP_SYNC, OP_BRK, OP_CONT, OP_RET, OP_EXIT,
+    OP_BAR,    // (scf_bar) a barrier, translated as an instruction where every lane gets to it together
     OP_UNSUPPORTED,
 } Op;
 
@@ -57,7 +60,7 @@ static Op decode(uint64_t w, uint32_t pc, uint32_t *target, int *pred, bool *neg
     if (t12 == 0xe300000000000000ull) return OP_EXIT;
     // BRX / JMX / JMP and the rest of the e2xx..e3xx flow group, BAR (compute: the switch loop splits at barriers)
     if (t12 >= 0xe200000000000000ull && t12 <= 0xe350000000000000ull && t12 != 0xe330000000000000ull) return OP_UNSUPPORTED;
-    if ((w & 0xfff8000000000000ull) == 0xf0a8000000000000ull) return OP_UNSUPPORTED;
+    if ((w & 0xfff8000000000000ull) == 0xf0a8000000000000ull) return scf_bar ? OP_BAR : OP_UNSUPPORTED;
     return OP_PLAIN;
 }
 
@@ -163,6 +166,13 @@ bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_
         int64_t to = -2;  // the jump's destination: an instruction, -1 exit, -2 no jump
         switch (b.op[i]) {
         case OP_PLAIN: break;
+        case OP_BAR:
+            // barrier() only where the lanes are together: not predicated, and no SSY pending (a branch that may
+            // split the lanes and hasn't joined yet). PBK / PCNT loops are allowed: their trip count is the program's
+            // (with the switch loop, the barrier waits for every lane at the loop's top instead).
+            if (guarded) ok = fail(&b, "predicated barrier at %x", (unsigned)(i * 8));
+            else if (s.n[0]) ok = fail(&b, "barrier inside a branch at %x", (unsigned)(i * 8));
+            break;
         case OP_SSY: ok = push(&b, &s, 0, b.tgt[i], i); break;
         case OP_PBK: ok = push(&b, &s, 1, b.tgt[i], i); break;
         case OP_PCNT: ok = push(&b, &s, 2, b.tgt[i], i); break;
@@ -257,5 +267,5 @@ bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_
 bool scf_insn_is_flow(uint64_t w) {
     uint32_t t; int p; bool ng;
     Op o = decode(w, 0, &t, &p, &ng);
-    return o != OP_PLAIN;
+    return o != OP_PLAIN && o != OP_BAR;
 }

@@ -482,6 +482,12 @@ static void create_device(void) {
             while (*q == ',' || *q == ' ') q++;
         }
         if (maxwell_scf) LOG("[scf] structured control flow on (%s)\n", maxwell_scf_nonly ? "listed shaders" : "every shader");
+        {   // (test) LARECOMP_SCF_BAR=1: compute shaders with barriers can be structured too (maxwell/scf.h scf_bar)
+            extern bool scf_bar;
+            const char *sb = getenv("LARECOMP_SCF_BAR");
+            scf_bar = maxwell_scf && sb && atoi(sb) != 0;
+            if (scf_bar) LOG("[scf] barriers: structured where every lane reaches them together (LARECOMP_SCF_BAR=1)\n");
+        }
         LOG("[vk] subgroups: %u lanes (%u..%u)%s\n", p11.subgroupSize, p13.minSubgroupSize, p13.maxSubgroupSize,
             g_vk.cs_subgroup32 ? ", compute at 32" : maxwell_glsl_warp64 ? ", compute as two 32-lane warps per subgroup" : "");
     }

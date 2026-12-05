@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../runtime/nvn/maxwell/scf.h"
 #include "../runtime/nvn/maxwell/shader.h"
 
 extern bool maxwell_scf;
@@ -48,6 +49,8 @@ static uint64_t exit_(void) { return 0xe30ull << 52 | 7ull << 16 | 0xf; }
 static uint64_t ldc1(int rd, int ra, uint32_t off) {
     return 0xef90ull << 48 | 4ull << 48 | 1ull << 36 | 7ull << 16 | (uint64_t)(off & 0xffff) << 20 | (uint64_t)ra << 8 | (uint64_t)rd;
 }
+// BAR.SYNC 0 (unpredicated: PT; pred 0..6 for @Pn)
+static uint64_t bar_(int pred) { return 0xf0a81b8000000000ull | (uint64_t)pred << 16; }
 // BRX Ra, imm (relative: pc + 8 + Ra + imm)
 static uint64_t brx(int ra, int32_t imm) { return 0xe25ull << 52 | (uint64_t)(imm & 0xffffff) << 20 | (uint64_t)ra << 8 | 7ull << 16 | 0xf; }
 
@@ -197,6 +200,45 @@ static const char prelude[] =
     "    if (got != want) { printf(\"FAIL %s, c[3][0] = %g: R0 = 0x%08x, want 0x%08x\\n\", name, c, got, want); fails++; }\n"
     "}\n";
 
+// Barriers in the branch graph (scf_bar, LARECOMP_SCF_BAR=1): a BAR where the lanes are together is an instruction and
+// the program is structured; one under a pending SSY or with a predicate isn't (the switch loop stays). These programs
+// aren't run - fragment shaders have no barrier.
+static int bar_cfg_tests(void) {
+    int bad = 0;
+    for (int t = 0; t < 4; t++) {
+        static uint64_t w[16];
+        memset(w, 0, sizeof w);
+        // 0x08 FSETP P0; 0x10 SSY 0x48 (t 1) / NOP; 0x18 @P0 BRA 0x28; 0x28 MOV R0; 0x30 (or after SYNC) BAR; ...
+        w[1] = fsetp_le_c(0, RZ, 3, 0);
+        w[2] = t == 1 ? ssy(0x10, 0x48) : NOP;
+        w[3] = bra(0x18, 0x30, 0, false);
+        w[5] = mov32i(0, ONE);
+        w[6] = t == 1 ? bar_(PT) : t == 2 ? bar_(0) : bar_(PT);  // t 1: under the SSY; t 2: @P0 BAR
+        w[7] = t == 1 ? sync_(PT, false) : NOP;
+        w[9] = exit_();
+        if (t == 3) w[6] = NOP, w[9] = bar_(PT), w[10] = exit_();  // after everything joined, just before EXIT
+        static const char *const name[4] = {"BAR after a join", "BAR under an SSY", "predicated BAR", "BAR before EXIT"};
+        static const bool want[4] = {true, false, false, true};
+        for (int on = 0; on < 2; on++) {
+            scf_bar = on;
+            ScfCfg g;
+            char why[96];
+            bool ok = scf_build_cfg(w, 11, &g, why, sizeof why);
+            if (ok) free(g.b);
+            bool expect = on && want[t];
+            if (ok != expect) {
+                printf("FAIL %s, scf_bar %d: %s, %s expected (%s)\n", name[t], on, ok ? "structured" : "not structured",
+                       expect ? "structured" : "not", ok ? "" : why);
+                bad++;
+            } else {
+                printf("ok   %s, scf_bar %d: %s%s%s\n", name[t], on, ok ? "structured" : "not structured (", ok ? "" : why, ok ? "" : ")");
+            }
+        }
+    }
+    scf_bar = false;
+    return bad;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) { fprintf(stderr, "usage: %s msl|glsl|structured <out.cpp>\n", argv[0]); return 2; }
     const char *mode = argv[1];
@@ -206,7 +248,7 @@ int main(int argc, char **argv) {
     if (!o) { perror(argv[2]); return 2; }
     fputs(prelude, o);
     static Case cs[8];
-    int n = cases(cs), bad = 0;
+    int n = cases(cs), bad = structured ? bar_cfg_tests() : 0;
     for (int i = 0; i < n; i++) {
         static uint8_t b[0x80 + WORDS * 8 + 0x1000];  // (constants: a table is read up to 1 KB)
         size_t cst = blob(&cs[i], b, sizeof b);
