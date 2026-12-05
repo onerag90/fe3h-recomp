@@ -292,6 +292,8 @@ Nothing owned by Nintendo is ever committed: no game files, no extracted or gene
   **[SMAA](https://github.com/iryoku/smaa)** (MIT), as used by LAS.
 - **Temporal upscalers** by Jack (ImJacksLackOfBeetus): AMD FSR 3 / FSR 4 and NVIDIA DLSS, the crash guard and the
   upscaler overlay ([upscaling.md](upscaling.md)).
+- **circerio** ([XC2-Recomp-Contributions](https://github.com/circerio/XC2-Recomp-Contributions), MIT): the
+  branch-phi shader in `tools/test_translate_flow.c`, as re-encoded by LAS Recomp.
 - **MilqueAndToast:** Intel XeSS, Sharp menus and text, Integer Scaling, support for CPUs without AVX2, the
   upscaler shimmer fixes, and many fixes besides.
 - **AMD FSR 3 and FSR 4:** the game uses AMD FidelityFX Super Resolution 3 and 4 through AMD's MIT-licensed FidelityFX

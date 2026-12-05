@@ -49,6 +49,8 @@ with `extracted/` in the starting folder keeps using that folder instead.
 ## Tests
 - `tools/test_translate.sh`: shader translator fuzz (MSL output unchanged, GLSL compiles and validates).
 - `tools/test_vk_pipelines.sh`: fuzzed shaders through the backend's compile/reflection into real pipelines.
+- `tools/test_translate_flow.sh` (or `make test-translate-flow`): small branchy shaders translated in each mode (MSL,
+  GLSL state machine, structured), run on the CPU and checked; the BRX cases also check the state machine's case labels.
 - `LARECOMP_VK_VALIDATION=1` with `VK_ADD_LAYER_PATH` pointing at `C:\msys64\ucrt64\bin`: Khronos validation layer.
 - `LARECOMP_VK_PIPELINE_CACHE=0`: start with an empty driver pipeline cache (a cold run without renaming `cache`);
   the saved one is written over at exit as usual.

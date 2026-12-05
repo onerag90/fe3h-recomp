@@ -486,7 +486,7 @@ appimages:
 smoketest:
 	tools/linux/smoketest.sh
 
-.PHONY: dmg all gen gen-main gen-helper gen-objs runtime-objs deps deps-windows app dist rando-helper appimage appimages smoketest test-scf test-mods
+.PHONY: dmg all gen gen-main gen-helper gen-objs runtime-objs deps deps-windows app dist rando-helper appimage appimages smoketest test-scf test-translate-flow test-mods
 
 build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h
 	clang -O1 -fobjc-arc -framework Metal -framework Foundation -o $@ tools/test_shaders.m runtime/nvn/maxwell/translate.c
@@ -502,6 +502,10 @@ test-scf:
 	$(CC_HOST) -std=c11 -O1 -Wall -Wextra -Iruntime/nvn/maxwell -o build/test_scf_sim tools/test_scf_sim.c $(SCF_SRC)
 	$(CC_HOST) -std=c11 -O1 -Wall -Wextra -Iruntime/nvn/maxwell -o build/test_scf_build tools/test_scf_build.c $(SCF_SRC)
 	build/test_scf_dom && build/test_scf_sim && build/test_scf_build 5000
+
+# Shader translator control flow: small branchy shaders in each mode, run on the CPU (tools/test_translate_flow.c)
+test-translate-flow:
+	CC="$(CC_HOST)" sh tools/test_translate_flow.sh
 
 # Mods (runtime/mods.c): stacking mod folders over the game's romfs and merging their update indexes, on made-up folders
 test-mods:
