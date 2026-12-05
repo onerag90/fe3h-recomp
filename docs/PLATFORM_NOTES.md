@@ -320,7 +320,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   buffer-texture variants explain only part) and some vertex shaders 1.2-1.7 s instead of 0.3-0.8 s: the decode was
   inlined at every component read.
 - **0097: each raw input decoded once,** at the start of the vertex shader (vattr4, all four components), read as
-  va<i>[c]. Generated GLSL checked with glslang. To check: precompile time and slow-build times back down.
+  `va<i>[c]`. Generated GLSL checked with glslang. To check: precompile time and slow-build times back down.
 - **Decided:** the precompile may rely on "a shader's control section sits right before its code" in the game files
   (FE3H-specific; marker-only search stays the fallback), for compute shaders and play's exact code length (0098).
 - **0097 run (RX 9070, cold):** precompile 130 s (143 s with 0096); in play the slow builds were back to 0.26-0.47 s,
