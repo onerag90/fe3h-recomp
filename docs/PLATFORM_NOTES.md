@@ -90,13 +90,17 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 | NVIDIA | Battle-map units / ground / water in 2x2-pixel blocks right of x = 1024 (guest pixels). The game passes fragment positions through half math (`hx()` → `hpack`/`packHalf2x16`); halves keep no fraction from 1024 up and NVIDIA rounds x + 0.5 to even where AMD truncates. | **Fixed in 0.2.0** (ImJacksLackOfBeetus's `snap_fp16_fragcoord`, translate.c): positions going into half math become floor + 0.25. `LARECOMP_FP16_SNAP` = 2 (default: wherever half math uses the position), 1 (only where every use is half math: left the unit shaders unsnapped and blocky on the RTX 3050 Ti), 0 off; in the translation cache key. Seen fixed: RTX 3050 Ti 1080p 1x; RX 9070 1x / 2x unchanged. 2x on NVIDIA not tested by us (the author tested 2x on an RTX 4090). |
 | AMD proprietary (Windows), 26.8.1 | Very large compute shaders built fresh (not from the driver's cache) never finished in a battle (280+ s); commit grew 7 -> 21 GB (RX 9070), 37 GB (RX 9060 XT, 16 GB: 0xC000012D). | Skipped by default on every GPU since 0.2.2 (`LARECOMP_VK_BIG_CS=1` builds them). Confirmed by `=0`: same battle flat at 7.4 GB (RX 9070, 2026-11-13). |
 | AMD proprietary (Windows), 26.11.2 | A pipeline cache saved by a device with pipeline libraries on, loaded by one without: the start screen draws black, the game faults the GPU (RX 9070). | One cache file per device setup (0110b). |
+| AMD proprietary (Windows), 26.11.2, pipeline libraries on | A pipeline whose shaders pass varyings in a struct (ImGui's own), compiled fresh into a library: draws nothing (black start screen, no F1 menu). | **Fixed in 0.2.10 (0115):** ImGui's pipeline built by us with plain varyings when libraries are on. Accepted on the RX 9070, RX 6800 XT, RTX 3050 Ti. |
+| AMD proprietary (Windows), 26.11.2 | After sessions with pipeline libraries on, a plain start hangs black and unresponsive inside AMD's shader compiler (`vkCmdBeginRendering`), even with our cache emptied (RX 9070, RX 6800 XT). | Comes from AMD's own shader cache: resetting it (Adrenalin) fixes it. Only matters with the test switch; libraries stay off by default. |
+| AMD proprietary (Windows), 26.11.2, RX 6800 XT | "AMD proprietary shader compiler" (not LLPC) is very slow: single pipelines tens of seconds; Prepare Shaders ~23 min. | Nothing yet; the first run after a shader rebuild is long there (said in the 0.2.10 notes). |
 | AMD integrated (Windows) | Faults on one import of the whole heap (upstream finding). | Heap chunks there too. |
 | Proton (Wine) write watch | Page write tracking makes submissions very slow. | Tracking turns itself off when submissions are slow. |
 | Windows (winpthreads) | A thread's stack size is passed as its commit size: 256 MiB committed per game thread, 0xC000012D (commit limit) on a 16 GB PC after a while. | **Fixed in 0.2.1**: `_beginthreadex` with `STACK_SIZE_PARAM_IS_A_RESERVATION` (upstream 517a19f). Commit size halved on the RX 9070 PC. The reporter's remaining growth was the large compute shaders (row above, 0.2.2). |
 
 ## Known open issues
-- With pipeline libraries on (`LARECOMP_VK_GPL=1`, test only), AMD's driver 26.11.2 draws a black start screen unless
-  the pipeline cache already holds its pipelines (RX 9070, RX 6800 XT); see session 11.
+- Pipeline libraries (`LARECOMP_VK_GPL=1`, test only; Prepare Shaders with them): on AMD 26.11.2 a plain start after
+  libraries-on sessions hangs until AMD's shader cache is reset, and the RX 6800 XT showed a frozen picture for
+  seconds on a battle's title card. The black start screen was fixed by 0115. See sessions 11 and 12.
 - On every GPU (since 0.2.2; before only NVIDIA and the Steam Deck), a battle effect can miss a layer (large compute
   shaders skipped).
 - Commit after the big-shader skip: ~6.4 GB in the monastery, ~7.4 GB in battle (RX 9070, 2026-11-13; 3.2 GB of it
@@ -764,8 +768,35 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     pipelines (3.6 s, all at the first battle's cutscene), then 59.8 fps with worst frames ~20 ms.
   - RTX 3050 Ti (`make dist` zip) and RX 6800 XT: the same picture (no logs kept).
   - Released as 0.2.10. Pipeline libraries and Prepare Shaders stay test-only.
-- **Next:** the open PRs on the repo; `LARECOMP_VK_GPL=2` on the RX 9070 for the title-card freeze; the battle-effect
-  layer; maybe later, pipeline libraries per driver or `VK_EXT_shader_object`.
+- **Next:** see "Session 12, end" below.
+
+## Session 12, end (2026-12-05): 0.2.10 released, open queue
+- **Decided (session 12): pipeline libraries stay a hidden test switch** (option 3 of three: per-driver defaults, a
+  `VK_EXT_shader_object` path, or keep as is). Kept on the default path: the prewarm, 0105 (BRX programs cached and
+  prewarmed) and 0106 (no wait for large compute shaders). Maybe revisited later; not before the open PRs.
+- **0.2.10 released 2026-12-05** (tag `v0.2.10`, release page with notes, zip and `.sha256`): Output resolution (#31),
+  Anisotropic Filtering and mip bias (#32), Sharp menus for FSR 1 / Bilinear / Integer Scaling (#29), all by
+  MilqueAndToast; smoother repeat battles (0105 / 0106); one shader rebuild after updating (0105 and 0119 / 0120
+  change TRANSLATOR_ID together, so once); upstream `ed211a7` (0120); musl's FMA in `licenses/README.txt` (1634e91,
+  closes the licence item in "Open after 0.2.9"); the `[pace]` removal (0087); `[fp16snap]` names every shader (0119).
+  Release notes in the usual format (`C:\fe3h\release-notes\release-notes-0.2.10.md`); the slow-development line
+  kept. Prepare Shaders and pipeline libraries not mentioned.
+- **Before a release, check merges:** `git --no-pager log --oneline vX.Y.Z..HEAD` against the CHANGELOG (found the
+  licences commit missing this time).
+- **Folders cleaned (2026-12-05):** patches 0083-0121 archived to `C:\fe3h\patches-archive\2026-12`, the first
+  sessions' `fe3h-patches` to `patches-archive\early`; old logs, cache copies, `hang-stacks.txt`, the 0.2.9-test1 zip
+  and the 2026-11-13 upstream sweep deleted. Kept: `test-gpl.bat` (project folder), `ref/totk-pc-recomp`,
+  `make-update-test.sh`. Patch numbering continues at 0122.
+- **Open after 0.2.10:**
+  - The open PRs on the repo: review each (independent review for large ones), test on AMD + NVIDIA.
+  - A fresh upstream LAS sweep (the last one was 2026-11-13).
+  - Issues that 0.2.10 answers: close them with the release link.
+  - From "Open after 0.2.9", still open unless the PR queue says otherwise: #27 on the Steam Deck (waiting for
+    reports), #2 on the GT 1030, the Linux `extracted` developer-setup detection, #20 / #21 (waiting on reporters).
+  - Pipeline libraries (test only): `LARECOMP_VK_GPL=2` on the RX 9070 for the title-card freeze; the cross-mode
+    hang; per-driver defaults or `VK_EXT_shader_object` if it's picked up again.
+  - The battle-effect layer: the 3,971-instruction compute shader rebuilds 10+ s every session on the RX 9070 (from the
+    cache at once on NVIDIA and the 6800 XT); the largest ones are still skipped on every GPU.
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
