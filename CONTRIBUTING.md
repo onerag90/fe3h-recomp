@@ -21,6 +21,23 @@ Open an issue at https://git.onerag90.de/recomps/fe3h-recomp/issues. The bug rep
 asks for your hardware, what happened, and `fe3hrecomp.log` from the program's folder (the session that just ended;
 attach it before playing again). For a question, pick the "Question" template instead.
 
+## Pull requests and testing
+
+This is a spare-time project, and the maintainer doesn't re-test every pull request on several PCs. The testing comes
+with the pull request: say what you tested it on, and what you couldn't test.
+
+- **New options are off by default.** Defaults match the original game; enhancements are something players turn on.
+  An opt-in change is merged after review plus your own test on your hardware.
+- **Changes every player gets by default** (rendering, presentation, timing, default settings) need testing on both
+  AMD and NVIDIA before they're merged. If you only have one, say so: another contributor or a test build covers the
+  other.
+- **Changes to the game's own logic or timing** (hand-written patches in `tools/patches.py`) need long play sessions
+  in the areas they touch, compared with the current build. Patches must fall back to the stock code when the game
+  build or instruction doesn't match, not stop the build.
+- **Linux-only changes** are reviewed but can't be tested by the maintainer; the Linux build is community-maintained.
+- **Keep pull requests small:** one change each. A large one is easier to review split into parts.
+- **Rebase on the current `fe3h` branch** before asking for review.
+
 ## Licence of contributions
 
 FE3H Recomp is under the MIT License (see `LICENSE`). By opening a pull request, or posting code in an issue for it

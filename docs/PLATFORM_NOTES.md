@@ -788,7 +788,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   and the 2026-11-13 upstream sweep deleted. Kept: `test-gpl.bat` (project folder), `ref/totk-pc-recomp`,
   `make-update-test.sh`. Patch numbering continues at 0122.
 - **Open after 0.2.10:**
-  - The open PRs on the repo: review each (independent review for large ones), test on AMD + NVIDIA.
+  - The open PRs on the repo: reviewed in session 13 (see below).
   - A fresh upstream LAS sweep (the last one was 2026-11-13).
   - Issues that 0.2.10 answers: close them with the release link.
   - From "Open after 0.2.9", still open unless the PR queue says otherwise: #27 on the Steam Deck (waiting for
@@ -797,6 +797,44 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     hang; per-driver defaults or `VK_EXT_shader_object` if it's picked up again.
   - The battle-effect layer: the 3,971-instruction compute shader rebuilds 10+ s every session on the RX 9070 (from the
     cache at once on NVIDIA and the 6800 XT); the largest ones are still skipped on every GPU.
+
+## Session 13 (2026-12-05): PR queue reviewed, testing moves to contributors
+- **Decided: testing comes with the PR, not from the family's PCs.** Opt-in changes: merged on review plus the
+  author's own test. Changes every player gets by default: AMD and NVIDIA, covered by the contributors testing each
+  other's PRs (MilqueAndToast: RX 9070 XT; kajerwhom: RTX 3080, Ryzen 7 5800X3D) or by a test build. Linux-only:
+  code review only (community-maintained). Maintainer: the release smoke test only. Written into CONTRIBUTING.md
+  ("Pull requests and testing") and the PR template (0122). Gaps this leaves: older AMD, Intel, laptops; they come in
+  as player reports, and a regression is reverted first.
+- **Merged (merge commits, not squash: #34 contains #33's commit):** #33 (buffer textures, NVN target 10, get no
+  attachment usage; clears VUID 00964 on the 32768-wide Prologue image), #35 (the Linux AppImage picks v2 or v3 game
+  code; on Windows `select_game_cpu` only moved to `x86_v2.h`, unchanged). Build check passed.
+- **Sent back, comments posted:**
+  - #38 Monastery NPC mesh detail (kajerwhom): off by default, Windows only, gated on the 1.2.0 build id;
+    `tools/patches.py` is in GAMELIB_SRCS, so players' game code rebuilds by itself. Asked: add to `PATCHES` instead
+    of replacing it; FPS on vs off in a crowded Monastery (about 12 `ReadProcessMemory` calls per LOD check); the
+    credit name ("by Curtis" vs the handle); rebase. Covers the mesh part of #21.
+  - #37 borderless fullscreen (MilqueAndToast): reaches every Windows player (surface capabilities 2, exclusive
+    fullscreen disallowed on every swapchain, Automatic included). Asked kajerwhom for an RTX 3080 test; a CHANGELOG
+    line (it undoes 0.2.10's display-mode switch for fixed fullscreen sizes); rebase.
+  - #34 Linux FSR3/4 (MilqueAndToast): stays a draft until ffx-vk-linux PR #1 is merged and pinned. Asked to split the
+    Windows-touching parts (`addons.c`, the Get AMD FSR rows in `menu.mm`, `tools/fetch_ffx_sdk.sh`) for a Windows
+    retest; load the bridge only when FSR is selected; re-check hashes at load; retry after a transient failure;
+    credits. Open: whether AMD's licence allows its DLLs to run on Linux through a loader; out of the official
+    AppImage until that's clear.
+  - #39 debug overlay and hitch capture (kajerwhom; +9,851, two thirds vendored PresentMon, MIT): asked to split it
+    (overlay + F8 report / Windows telemetry). The ETW session is stopped only by `atexit`, so a crash leaves it
+    running until reboot; `debug_presentmon` is saved; reports go to a relative `build/`; the Makefile adds PresentMon
+    on every platform; THIRD-PARTY-NOTICES, `Debug.cpp`, `nvmlShutdown`, tests; rebase.
+  - #40 frame-rate modes (kajerwhom): **decided: split off the 40 fps option** (display only, no `tools/patches.py`,
+    the default 60 path untouched). **90 / 120 / Unlimited stay parked** as his draft; he has a test list (30 and 60
+    unchanged; an hour or more at 120 and Unlimited against 60: battles, EXP, ranks, combat arts, gambits, Divine
+    Pulse, cutscene sync, Monastery activities, supports, menus, camera; dips below 60; another GPU vendor; logs and
+    clips). Its generator patches must fall back instead of `assert`. Conflicts: #37 (`vk_present_draw`), #38
+    (`PATCHES`).
+- **Next merges:** #38 once fixed, #37 after the NVIDIA test; the others when reworked.
+- **Still open from session 12:** the upstream LAS sweep; closing issues 0.2.10 answers; #27, #2, the Linux
+  `extracted` detection, #20 / #21; pipeline libraries (test only); the battle-effect shader.
+- Patch numbering continues at 0123.
 
 ## Session 08, end (2026-11-25): 0.2.8 released, open queue
 - **0.2.8 released 2026-11-23:** Frame rate 30 / 60 (0070), start-screen message for missing builder files (0065,
