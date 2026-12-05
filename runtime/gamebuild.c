@@ -41,20 +41,23 @@ static void end_all(void) {
     pthread_mutex_unlock(&g_plock);
 }
 
-// generator: on Windows started with Control Flow Guard off, even when Exploit protection forces it on for every
-// program (unicorn's longjmp fails CFG's jump-buffer check: 0xC0000409 at ~10% of the setup; upstream 2aae01f, #337)
+// generator: on Windows started with Control Flow Guard and shadow stacks off, even when Exploit protection forces them on
+// for every program (unicorn's longjmp fails CFG's jump-buffer check: 0xC0000409 at ~10% of the setup; upstream
+// 2aae01f #337; with a shadow stack it can't unwind: b8d35b2 #779)
 static PlatProc spawn_proc(char **argv, const char *log, bool generator) {
     pthread_mutex_lock(&g_plock);
     PlatProc p = 0;
     if (!g_quitting) {
 #ifdef _WIN32
         if (generator) {
-            unsigned long error = 0;
-            p = plat_spawn_no_cfg((const char *const *)argv, log, false, &error);
+            unsigned long error = 0, ss_error = 0;
+            p = plat_spawn_no_cfg((const char *const *)argv, log, false, &error, &ss_error);
             static bool told;
             if (p && !told) {
                 told = true;
-                if (!error) LOG("[gamebuild] generator started with Control Flow Guard off\n");
+                if (!error && !ss_error) LOG("[gamebuild] generator started with Control Flow Guard and shadow stacks off\n");
+                else if (!error) LOG("[gamebuild] generator started with Control Flow Guard off: shadow stacks could not be "
+                                     "turned off for it (error %lu)\n", ss_error);
                 else LOG("[gamebuild] generator started normally: Control Flow Guard could not be turned off for it "
                          "(error %lu)\n", error);
             }
