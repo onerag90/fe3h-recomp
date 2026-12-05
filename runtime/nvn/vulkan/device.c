@@ -1106,6 +1106,7 @@ int ui_run(void) {
         while (SDL_WaitEventTimeout(&e, 16)) {
             menu_window_event(&e);
             input_rumble_poll();
+            input_pad_poll();  // (here too: a steady stream of events, e.g. mouse motion, never lets the wait time out)
             if (e.type == SDL_EVENT_QUIT) {
                 input_rumble_stop();  // (the motors stop with the game)
                 LOG("window closed\n");
@@ -1121,5 +1122,6 @@ int ui_run(void) {
         { extern void input_mouse_sync(SDL_Window *w); input_mouse_sync(window); }
         menu_apply_window_requests(window);
         input_rumble_poll();
+        input_pad_poll();
     }
 }

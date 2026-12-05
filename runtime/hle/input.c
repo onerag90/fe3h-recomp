@@ -296,8 +296,11 @@ static void note_press(uint64_t down, uint64_t up) {
     }
 }
 
-// Forget held keys (the menu took focus); the gamepad is re-read on its next event.
+// Forget held keys (the menu took focus); the gamepad's buttons too, and its sticks are read again (input_pad_poll):
+// the menu took its events, so what was held before the menu stayed held for the game. Upstream LAS Recomp 99831c7.
+static _Atomic bool pad_stale;
 void input_reset(void) {
+    pad_stale = true;
     rumble_clear();
     press_unseen = 0, tap_buttons = 0, trig_on[0] = trig_on[1] = false;
     memset(keys_down, 0, sizeof keys_down);
@@ -305,6 +308,12 @@ void input_reset(void) {
     mouse_buttons = 0;
     mouse_acc_x = mouse_acc_y = 0;
     wheel_tail = wheel_head;
+}
+
+void input_pad_poll(void) {
+    if (!atomic_exchange(&pad_stale, false)) return;
+    recompute_pad();
+    pad_buttons = 0;  // (a button still held from the menu - the B that closed it - isn't a press for the game)
 }
 
 volatile int g_debug_frame_request;  // F9: dump the next frame's passes (build/pass_*.png) + draw log
