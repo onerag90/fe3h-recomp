@@ -54,4 +54,8 @@ with `extracted/` in the starting folder keeps using that folder instead.
   the saved one is written over at exit as usual.
 - `LARECOMP_VK_SHADER_STATS=1`: the driver's own figures per pipeline (registers, spills, instructions), where the
   driver offers them (`VK_KHR_pipeline_executable_properties`).
+- `LARECOMP_BRX_LOG=1`: each BRX's jump table (found, or why not; its targets) and each such program's case labels.
+  Logged when a shader is translated: with a warm cache add `LARECOMP_VK_NO_XLAT_CACHE=1`.
+- `LARECOMP_BRX_TABLES=0`: jump tables read as in 0.2.10 (the load within 32 instructions, up to 256 entries).
+- `LARECOMP_CS_LMEM=0`: compute shaders' local memory array at 1 KB, as in 0.2.10.
 - Run test windows directly, not under MSYS `timeout` (it stalls the window).

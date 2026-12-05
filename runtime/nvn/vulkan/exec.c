@@ -1699,6 +1699,11 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     if (!maxwell_discard_terminate) scf = (scf ^ 0x4B494C4Cull) * 0x100000001B3ull;  // (LARECOMP_KIL_DEMOTE)
     if (maxwell_tex_lod0) scf = (scf ^ 0x4C4F4430ull) * 0x100000001B3ull;  // (LARECOMP_TEX_LOD0)
     if (maxwell_fp16_snap != 2) scf = (scf ^ (0x46503136ull + (uint64_t)maxwell_fp16_snap)) * 0x100000001B3ull;  // (LARECOMP_FP16_SNAP)
+    {   // (LARECOMP_CS_LMEM=0: compute local memory at 1 KB - a compute shader without a BRX is keyed on its code alone)
+        static int cs_lmem = -1;
+        if (cs_lmem < 0) cs_lmem = !getenv("LARECOMP_CS_LMEM") || atoi(getenv("LARECOMP_CS_LMEM")) != 0;
+        if (!cs_lmem) scf = (scf ^ 0x43534c4dull) * 0x100000001B3ull;
+    }
     uint64_t stats = maxwell_stats_all ? 1 : 0;  // (LARECOMP_SHADER_STATS: all, and which shaders)
     for (int i = 0; i < maxwell_stats_nonly; i++) stats = (stats ^ maxwell_stats_only[i]) * 0x100000001B3ull;
     uint64_t g[6] = {(uint64_t)stage | (uint64_t)maxwell_glsl_warp64 << 8, maxwell_glsl_denorm_preserve, maxwell_gmem_base,
