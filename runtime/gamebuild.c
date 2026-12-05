@@ -552,7 +552,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
 #endif
         {
             compiler(&a, &t);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(GAMELIB_LINUX_X86_AUTO)
             add_cflags(&a, &t, true);  // pin the runtime used by a full Zig link, too
 #endif
             add_split(&a, GAMELIB_SHARED);

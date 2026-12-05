@@ -30,6 +30,9 @@ if [ "$ARCH" != "$(uname -m)" ]; then
 else
     MAKEARGS=(ARCH="$ARCH")
 fi
+if [ "$ARCH" = x86_64 ]; then
+    MAKEARGS+=(LINUX_X86_AUTO=1)
+fi
 
 # the app alone (the game code is built on the player's machine)
 make -j"$JOBS" B="$B" DEPS="$P" SHADERC=-lshaderc_shared "${MAKEARGS[@]}" "$B/fe3hrecomp"

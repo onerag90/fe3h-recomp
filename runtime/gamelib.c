@@ -28,13 +28,15 @@ static const GameLibTarget *target = &default_target;
 
 const GameLibTarget *gamelib_target(void) { return target; }
 
-#ifdef _WIN32
+#ifdef GAMELIB_V2_NAME
 static bool v3_usable = true;
 
 void gamelib_select_v2(bool can_run_v3) {
     static const GameLibTarget v2 = {
         .name = GAMELIB_V2_NAME, .id = GAMELIB_V2_ID, .cflags = GAMELIB_V2_CFLAGS, .work = GAMELIB_V2_WORK,
+#ifdef _WIN32
         .zig_rt = "rt-v2", .software_fma = true,
+#endif
     };
     target = &v2;
     v3_usable = can_run_v3;
@@ -127,6 +129,9 @@ bool gamelib_load(const char *game_dir, char *why, size_t why_size) {
                 snprintf(g_error, sizeof g_error, "%s requires x86-64-v3", c[i]);
                 continue;
             }
+#elif defined(GAMELIB_LINUX_X86_AUTO)
+            // dlopen can run initialization code. On a v2-only CPU verify the target even for an override.
+            if (!v3_usable) given = false;
 #endif
             if (!given && !id_matches(c[i], target->id)) {
                 snprintf(g_error, sizeof g_error, "%s has no matching game code ID (%s)", c[i], target->id);

@@ -59,9 +59,11 @@ t0=$(date +%s)
 start_app LARECOMP_LAUNCHER_EXTRACT="$REPO/extracted"
 wait_app 2400
 mv "$O/root/fe3hrecomp.log" "$O/setup.log" 2>/dev/null
-if grep -q '\[launcher\] setup: .* -> READY' "$O/setup.log" && [ -f "$O/root/extracted/fe3hgame.so" ] \
-   && [ -f "$O/root/extracted/fe3hgame.so.id" ]; then
-    report PASS "setup: game files and game code built ($(( $(date +%s) - t0 )) s, fe3hgame.so $(du -m "$O/root/extracted/fe3hgame.so" | cut -f1) MB)"
+gamelib=fe3hgame.so
+if grep -q '^\[cpu\] game code x86-64-v2 ' "$O/setup.log"; then gamelib=fe3hgame-v2.so; fi
+if grep -q '\[launcher\] setup: .* -> READY' "$O/setup.log" && [ -f "$O/root/extracted/$gamelib" ] \
+   && [ -f "$O/root/extracted/$gamelib.id" ]; then
+    report PASS "setup: game files and game code built ($(( $(date +%s) - t0 )) s, $gamelib $(du -m "$O/root/extracted/$gamelib" | cut -f1) MB)"
 else
     report FAIL "setup: $(grep -m1 '\[launcher\] setup:' "$O/setup.log" || echo 'no result') (see build/smoke/setup.log)"
 fi
@@ -84,7 +86,7 @@ start_app LARECOMP_NO_LAUNCHER=1 LARECOMP_WINDOW_SHOT=900 LARECOMP_EXIT_AFTER_SH
 wait_app 300
 mv "$O/root/fe3hrecomp.log" "$O/game.log" 2>/dev/null
 cp "$O/root/build/window.png" "$O/shots/01_title.png" 2>/dev/null
-if grep -q '\[gamelib\].*fe3hgame\.so' "$O/game.log"; then report PASS "game code loaded"; else report FAIL "game code not loaded (see build/smoke/game.log)"; fi
+if grep '^\[gamelib\]' "$O/game.log" | grep -Fq "/$gamelib ("; then report PASS "game code loaded"; else report FAIL "game code not loaded (see build/smoke/game.log)"; fi
 if [ -f "$O/shots/01_title.png" ] && [ "$(dark "$O/shots/01_title.png")" = 0 ]; then report PASS "into the game (title screen)"
 else report FAIL "into the game: no (non-black) screenshot"; fi
 if grep -qE '\*\*\* |FATAL' "$O/game.log"; then report FAIL "crash: $(grep -m1 -E '\*\*\* |FATAL' "$O/game.log")"

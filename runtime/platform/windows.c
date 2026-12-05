@@ -9,7 +9,6 @@
 #include <timeapi.h>
 #include <io.h>
 
-#include "../gamelib_target.h"
 #include "../paths.h"
 #include "../platform.h"
 #include "x86_v2.h"
@@ -257,16 +256,6 @@ __attribute__((constructor(100))) static void require_host_cpu(void) {
         WriteFile(err, "\r\n", 2, &written, NULL);
     }
     ExitProcess(1);
-}
-
-static void select_game_cpu(void) {
-    const char *force = getenv("LARECOMP_FORCE_X86_64_V2");
-    bool forced = force && !strcmp(force, "1");
-    bool can_run_v3 = x86_v3_supported();
-    bool v2 = forced || !can_run_v3;
-    if (v2) gamelib_select_v2(can_run_v3);
-    fprintf(stderr, "[cpu] game code x86-64-v%d (%s)\n", v2 ? 2 : 3,
-            forced ? "LARECOMP_FORCE_X86_64_V2=1" : "automatic");
 }
 
 // Our fullscreen windows step aside for a dialog: a crashed game's window stays topmost with the focus, so the box

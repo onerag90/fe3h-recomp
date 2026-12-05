@@ -142,7 +142,7 @@ bool rt_resource(const char *name, const char *dev_rel, char *out, size_t n) {
 // extractions left there (never read at run time).
 static const char *const GAME_FILES[] = {"exefs", "romfs", "romfs.bin", GAMELIB_NAME, GAMELIB_NAME ".id", GAMELIB_NAME ".cheats",
                                          GAMELIB_NAME ".old", "dlc", GAMELIB_WORK,
-#ifdef _WIN32
+#ifdef GAMELIB_V2_NAME
                                          GAMELIB_V2_NAME, GAMELIB_V2_NAME ".id", GAMELIB_V2_NAME ".cheats",
                                          GAMELIB_V2_NAME ".old", GAMELIB_V2_WORK,
 #endif
