@@ -5079,6 +5079,32 @@ static void draw_(CmdRec *r, bool indexed) {
     if (!pr || !wait_built(&pr->state, &pr->waited_ns))
         SKIP(SK_PROG, "vs %llx fs %llx state %d\n", (unsigned long long)st.program->stages[0].code_addr,
              (unsigned long long)st.program->stages[1].code_addr, pr ? atomic_load(&pr->state) : -1);
+    // LARECOMP_BUFTEX_LOG=1 (test): log (first 20) buffer textures (NVN target 10) a draw's shaders read some other way
+    // than bfetch: a vertex shader (no heap reads there: translate.c buf_tex), or a 2D / image slot. Those read the
+    // stand-in image, clamped to the GPU's 1D limit (textures.c), or a black dummy view.
+    static int buftex_log = -1;
+    if (buftex_log < 0) buftex_log = getenv("LARECOMP_BUFTEX_LOG") && atoi(getenv("LARECOMP_BUFTEX_LOG"));
+    if (buftex_log) {
+        static int nlog;
+        static uint64_t seen[20];
+        for (int stg = 0; stg < 2 && nlog < 20; stg++) {
+            const ShaderInfo *si = stg ? pr->fi : pr->vi;
+            if (!si) continue;
+            for (int i = 0; i < si->ntex && i < 32 && nlog < 20; i++) {
+                if (stg == 1 && si->tex[i].type == TEXTYPE_1D && !si->tex[i].is_image) continue;  // (bfetch)
+                NvnTexture *bt = shader_texture_object(stg, (ShaderTexture *)&si->tex[i]);
+                if (!bt || bt->target != 10) continue;
+                uint64_t code = st.program->stages[stg].code_addr, id = code ^ (uint64_t)i << 56 ^ (uint64_t)stg << 63;
+                bool dup = false;
+                for (int k = 0; k < nlog; k++) dup |= seen[k] == id;
+                if (dup) continue;
+                seen[nlog++] = id;
+                LOG("[buftex] %s %llx slot %d (%s%s) reads a buffer texture (%u texels, fmt %#x) without heap reads\n",
+                    stg ? "fs" : "vs", (unsigned long long)code, i, si->tex[i].is_image ? "image " : "",
+                    si->tex[i].type == TEXTYPE_1D ? "1D" : si->tex[i].type == TEXTYPE_2D ? "2D" : "other", bt->width, bt->format);
+            }
+        }
+    }
     {   // buffer textures bound to the fragment shader's 1D slots: the variant that reads them from the guest heap
         uint32_t m = buffer_texture_mask(1, pr->fi);
         if (m) {
