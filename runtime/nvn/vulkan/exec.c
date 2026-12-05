@@ -1926,6 +1926,7 @@ static void gpl_spirv_key(const uint32_t *spv, size_t nwords, int stage, uint64_
 }
 
 // One shader's library, built with the program's per-stage layout
+static bool depth_clamp_on(void);  // (LARECOMP_DEPTH_CLAMP: below, with pipe_state)
 static VkPipeline gpl_build_lib(Prog *p, int frag) {
     VkPipelineRenderingCreateInfo ri = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};  // (view mask 0)
     VkPipelineShaderStageCreateInfo stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .pName = "main"};
@@ -1935,6 +1936,7 @@ static VkPipeline gpl_build_lib(Prog *p, int frag) {
         VkPipelineViewportStateCreateInfo vp = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1,
                                                 .scissorCount = 1};
         VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                                                     .depthClampEnable = depth_clamp_on(),
                                                      .polygonMode = VK_POLYGON_MODE_FILL, .lineWidth = 1};  // (as pipe_state)
         // (VUID ...-pRasterizationState-09039 can be read as asking for the multisample state here: single-sampled, so
         // gpl_link links only single-sampled pipelines)
@@ -2447,6 +2449,20 @@ typedef struct {
     VkPipelineColorBlendStateCreateInfo cb;
     VkPipelineRenderingCreateInfo ri;
 } PipeState;
+// LARECOMP_DEPTH_CLAMP=1 (test): the game's pipelines with depth clamping on. FE3H calls nvnCommandBufferSetDepthClamp
+// with 1 and leaves it there (a monastery + battle log shows no change: cmdbuf.c); without clamping, geometry past the
+// near / far planes is cut instead of drawn at the plane - in a shadow map, casters behind the light's near plane cast
+// no shadow (upstream LAS Recomp a69fc39: a tower's shadow). Everywhere while on: the game never turns it off.
+static bool depth_clamp_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("LARECOMP_DEPTH_CLAMP");
+        on = e && atoi(e) && g_vk.depth_clamp;
+        if (e && atoi(e)) LOG("[vk] depth clamp: %s (LARECOMP_DEPTH_CLAMP)\n", on ? "on" : "not offered by this GPU");
+    }
+    return on;
+}
+
 static void pipe_state(const PipeKey *k, PipeState *s) {
     memset(s, 0, sizeof *s);
     uint32_t na = 0, nb = 0, nd = 0;
@@ -2467,6 +2483,7 @@ static void pipe_state(const PipeKey *k, PipeState *s) {
                                                      .topology = topo_class_base(k->topo_class)};
     s->vs = (VkPipelineViewportStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
     s->rs = (VkPipelineRasterizationStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                                                     .depthClampEnable = depth_clamp_on(),
                                                      .polygonMode = k->poly_fill ? VK_POLYGON_MODE_FILL : VK_POLYGON_MODE_LINE, .lineWidth = 1};
     s->ms = (VkPipelineMultisampleStateCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
                                                    .rasterizationSamples = (VkSampleCountFlagBits)k->samples, .alphaToCoverageEnable = k->a2c};
