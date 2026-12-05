@@ -32,5 +32,8 @@ if [ ! -f "$P/lib/libavcodec.dll.a" ]; then
         --enable-decoder=vp9,vp8,vorbis,h264,aac --enable-parser=vp9,vp8,vorbis,opus,h264,aac \
         && make -j"$JOBS" && make install)
 fi
-grep -q 'GPL version 3\|--enable-gpl' "$P/lib/pkgconfig/libavcodec.pc" && { echo "deps-win: FFmpeg is not LGPL"; exit 1; }
+# (the DLL's own license and configure line: avcodec_license(), avcodec_configuration(); its .pc file has neither)
+AVC=$(ls "$P"/bin/avcodec-*.dll 2>/dev/null | head -n1)
+[ -n "$AVC" ] || { echo "deps-win: no avcodec DLL in $P/bin to check"; exit 1; }
+grep -qa 'GPL version 3\|--enable-gpl' "$AVC" && { echo "deps-win: FFmpeg is not LGPL"; exit 1; }
 echo "deps-win: $(ls "$P/bin"/*.dll | xargs -n1 basename | tr '\n' ' ')"
