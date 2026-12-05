@@ -224,6 +224,7 @@ int main(int argc, char **argv) {
             continue;
         }
         if (getenv("FLOW_DUMP")) printf("==== %s (%s)\n%.*s\n", cs[i].name, mode, (int)(end - start), start);
+        if (getenv("FLOW_DUMP")) printf("     note: %s\n", s->scf_note);
         if (glsl && cs[i].max_labels) {  // (the state machine: one case per label)
             int labels = 0;
             for (const char *p = start; (p = strstr(p, "case ")) && p < end; p++) labels++;

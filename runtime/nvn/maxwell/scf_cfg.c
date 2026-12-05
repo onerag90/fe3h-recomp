@@ -63,6 +63,17 @@ static Op decode(uint64_t w, uint32_t pc, uint32_t *target, int *pred, bool *neg
 
 static size_t next_insn(size_t i) { i++; if (i % 4 == 0) i++; return i; }
 
+// An unsupported flow instruction's kind, for the "switch loop kept" note: 0 BRX, 1 BAR, 2 JMP / JMX, 3 a .CC form,
+// 4 other
+static int unsupported_kind(uint64_t w) {
+    uint64_t t12 = w & 0xfff0000000000000ull;
+    if ((w & 0xfff8000000000000ull) == 0xf0a8000000000000ull) return 1;
+    if (t12 == 0xe250000000000000ull) return 0;
+    if (t12 == 0xe200000000000000ull || t12 == 0xe210000000000000ull) return 2;
+    if ((w & 0x20) && t12 >= 0xe240000000000000ull && t12 <= 0xe2b0000000000000ull) return 3;
+    return 4;
+}
+
 typedef struct {
     const uint64_t *code;
     size_t end;
@@ -122,10 +133,24 @@ bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_
     int *blk = calloc(end, sizeof *blk);
     bool ok = b.op && b.tgt && b.pr && b.ng && b.st && b.seen && b.leader && b.taken && b.work && blk;
     if (!ok) snprintf(why, whylen, "out of memory");
-    for (size_t i = 0; ok && i < end; i++) {
-        if (i % 4 == 0) continue;
-        b.op[i] = decode(code[i], (uint32_t)(i * 8), &b.tgt[i], &b.pr[i], &b.ng[i]);
-        if (b.op[i] == OP_UNSUPPORTED) ok = fail(&b, "flow instruction at %x", (unsigned)(i * 8));
+    {   // every unsupported flow instruction, counted by kind, in the note (what structuring this program would need)
+        static const char *const kind[5] = {"BRX", "BAR", "JMP/JMX", ".CC branch", "other"};
+        int count[5] = {0};
+        size_t first = 0;
+        for (size_t i = 0; ok && i < end; i++) {
+            if (i % 4 == 0) continue;
+            b.op[i] = decode(code[i], (uint32_t)(i * 8), &b.tgt[i], &b.pr[i], &b.ng[i]);
+            if (b.op[i] != OP_UNSUPPORTED) continue;
+            if (!first) first = i;
+            count[unsupported_kind(code[i])]++;
+        }
+        if (ok && first) {
+            char list[96] = "";
+            for (int k = 0; k < 5; k++)
+                if (count[k]) snprintf(list + strlen(list), sizeof list - strlen(list), "%s%d %s", *list ? ", " : "", count[k], kind[k]);
+            snprintf(b.why, b.whylen, "flow instruction at %x (%s)", (unsigned)(first * 8), list);
+            ok = false;
+        }
     }
     // follow the stacks from the first instruction
     Stacks s0 = {0};
