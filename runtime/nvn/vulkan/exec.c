@@ -4742,6 +4742,19 @@ static void warm_cs_queue(WarmCs *w, bool low) {
     else run_job_at(warm_cs_build, w, low);
 }
 
+// Whether very large compute shaders (over 4000 instructions) are built: LARECOMP_VK_BIG_CS (compute_program says why
+// not by default)
+static bool big_cs_on(void) {
+    static int big = -1;
+    if (big < 0) {
+        const char *e = getenv("LARECOMP_VK_BIG_CS");
+        big = e && *e ? atoi(e) != 0 : 0;
+        if (!big) LOG("[compute] very large compute shaders (over 4000 instructions) are skipped%s\n",
+                      e && *e ? " (LARECOMP_VK_BIG_CS=0)" : " (LARECOMP_VK_BIG_CS=1 builds them)");
+    }
+    return big;
+}
+
 static void warm_cs_start(void) {
     FILE *f = fopen("cache/warm_cs.bin", "rb");
     if (!f) return;
@@ -4781,9 +4794,16 @@ static void warm_cs_start(void) {
     }
     pthread_mutex_unlock(&warm_lock);
     if (!nwarm_cs) return;
-    LOG("[shader] prewarm: building %d compute shaders from earlier sessions\n", nwarm_cs);
+    // Very large ones only with LARECOMP_VK_BIG_CS=1: a session that had it on records them, and they used to be built
+    // and used in every later session too, the switch off or not (warm_cs_find hands them out before compute_program's
+    // check). They stay in the file for a later session with it on.
+    int nbig = 0;
+    for (int i = 0; i < WARM_CS; i++) nbig += warm_cs[i].cp && warm_cs[i].r.ninsts > 4000;
+    bool big = nbig && big_cs_on();
+    LOG("[shader] prewarm: building %d compute shaders from earlier sessions%s\n", nwarm_cs - (big ? 0 : nbig),
+        nbig && !big ? " (very large ones skipped)" : "");
     for (int i = 0; i < WARM_CS; i++)
-        if (warm_cs[i].cp) warm_cs_queue(&warm_cs[i], true);
+        if (warm_cs[i].cp && (big || warm_cs[i].r.ninsts <= 4000)) warm_cs_queue(&warm_cs[i], true);
 }
 
 // The compute program the game binds, if it was prebuilt (by its translation's hash and workgroup size)
@@ -4793,6 +4813,7 @@ static CsProg *warm_cs_find(uint64_t xh, const uint32_t local[3]) {
     WarmCs *w = warm_cs_slot(xh, local, false);
     pthread_mutex_unlock(&warm_lock);
     if (!w || !w->cp) return NULL;
+    if (w->r.ninsts > 4000 && !big_cs_on()) return NULL;  // (compute_program skips it)
     if (!atomic_load(&w->taken)) warm_cs_queue(w, false);  // (needed now: ahead of the rest of the prewarm)
     return w->cp;
 }
@@ -4849,13 +4870,7 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
     // (37 GB on the 9060 XT's 16 GB PC); skipped, the same battle stayed at 7.4 GB. (Prewarm builds at startup took
     // under 0.5 s: probably the driver's cache. Not checked.) So skipped on every GPU by default.
     // LARECOMP_VK_BIG_CS=1 / =0 builds / skips them.
-    static int big = -1;
-    if (big < 0) {
-        const char *e = getenv("LARECOMP_VK_BIG_CS");
-        big = e && *e ? atoi(e) != 0 : 0;
-        if (!big) LOG("[compute] very large compute shaders (over 4000 instructions) are skipped%s\n",
-                      e && *e ? " (LARECOMP_VK_BIG_CS=0)" : " (LARECOMP_VK_BIG_CS=1 builds them)");
-    }
+    bool big = big_cs_on();
     if (cp->si->num_insts > 4000 && !big) {
         static int nlog;
         if (nlog++ < 20) LOG("[compute] %llx: %u instructions, too large to build: skipped\n", (unsigned long long)ss->code_addr,
