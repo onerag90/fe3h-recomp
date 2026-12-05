@@ -300,6 +300,35 @@ bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int 
             k->pred_neg = b.ng[i];
         }
     }
+    // (note, changes nothing) a BAR that a BRX taken with no SSY pending can lead to: the lanes may have gone
+    // different ways there and nothing joins them again, so some may reach the barrier and some not (undefined in
+    // Vulkan). Reported in why on success.
+    if (ok && n > 0) {
+        bool *vis = calloc((size_t)g->n, 1);
+        int *q = malloc(sizeof(int) * (size_t)g->n);
+        uint32_t brx_at = 0, bar_at = 0;
+        for (int k = 0; vis && q && k < n && !bar_at; k++) {
+            uint32_t i = g->b[k].last;
+            if (b.op[i] != OP_BRX || b.st[i].n[0]) continue;
+            memset(vis, 0, (size_t)g->n);
+            int qn = 0;
+            q[qn++] = g->b[k].succ[0], vis[g->b[k].succ[0]] = true;
+            while (qn && !bar_at) {
+                int v = q[--qn];
+                if (v < n)
+                    for (size_t j = g->b[v].first; j <= g->b[v].last; j = next_insn(j))
+                        if (b.op[j] == OP_BAR) { bar_at = (uint32_t)(j * 8), brx_at = i * 8; break; }
+                int ns = g->b[v].term == SCF_COND ? 2 : 1;
+                for (int s = 0; s < ns; s++) {
+                    int w = g->b[v].succ[s];
+                    if (w >= 0 && !vis[w]) vis[w] = true, q[qn++] = w;
+                }
+            }
+        }
+        if (bar_at) snprintf(why, whylen, "BAR at %x after a BRX at %x with no SSY", (unsigned)bar_at, (unsigned)brx_at);
+        free(vis);
+        free(q);
+    }
     free(b.op); free(b.tgt); free(b.pr); free(b.ng); free(b.st); free(b.seen); free(b.leader); free(b.taken);
     free(b.work); free(b.bx); free(blk);
     if (!ok) { free(g->b); memset(g, 0, sizeof *g); }

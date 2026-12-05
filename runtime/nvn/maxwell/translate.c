@@ -3006,8 +3006,8 @@ static bool scf_translate(Ctx *c, const uint64_t *code, size_t end, const uint8_
             free(e.pass);
             int loops = 0;
             for (int i = 0; i < g.n; i++) loops += d.loop_header[i];
-            snprintf(info->scf_note, sizeof info->scf_note, "structured (%d blocks, %d loops%s)", d.nreach, loops,
-                     ntests ? ", with BRX" : "");
+            snprintf(info->scf_note, sizeof info->scf_note, "structured (%d blocks, %d loops%s%s%s)", d.nreach, loops,
+                     ntests ? ", with BRX" : "", *why ? "; " : "", why);
         }
     }
     free(pool);
