@@ -5957,6 +5957,11 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     snap_reason = "tex2tex"; snapshots_invalidate(NULL);
     NvnTexture *st_ = (NvnTexture *)(uintptr_t)src->tex, *dt = (NvnTexture *)(uintptr_t)dst->tex;
     if (!st_ || !dt) return;
+    if (flags & 8) {  // (NVN's vertical mirror: not applied yet. Link's Awakening uses it for its blurred backdrops,
+        static int seen;  // upstream LAS Recomp 008bab8: logged first, to see whether this game does)
+        if (seen < 5) seen++, LOG("[ct] copy with the mirror flag (8): %ux%u -> %ux%u (not mirrored)\n", st_->width, st_->height,
+                                  dt->width, dt->height);
+    }
     ups_ui_access(st_, "copy from promoted attachment");
     ups_ui_access(dt, "copy to promoted attachment");
     vk_end_pass();

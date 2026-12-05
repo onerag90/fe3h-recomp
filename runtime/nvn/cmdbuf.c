@@ -255,7 +255,10 @@ PLAIN(nvnCommandBufferSetPointSize, CMD_SET_POINT_SIZE)
 PLAIN(nvnCommandBufferSetSampleMask, CMD_SET_SAMPLE_MASK)
 PLAIN(nvnCommandBufferSetRenderEnable, CMD_SET_RENDER_ENABLE)
 NVN(nvnCommandBufferSetRenderEnableConditional) { (void)c; }
-NVN(nvnCommandBufferSetDepthClamp) { (void)c; }
+NVN(nvnCommandBufferSetDepthClamp) {  // (not applied: logged, to see whether this game uses it - upstream LAS Recomp a69fc39)
+    static int seen;
+    if (seen < 5) seen++, LOG("[nvn] SetDepthClamp %u (not applied)\n", (unsigned)(c->x[1] & 0xff));  // (NVNboolean: 8 bits)
+}
 NVN(nvnCommandBufferSetRasterizerDiscard) { (void)c; }
 NVN(nvnCommandBufferSetConservativeRasterEnable) { (void)c; }
 NVN(nvnCommandBufferSetConservativeRasterDilate) { (void)c; }
