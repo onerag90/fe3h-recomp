@@ -2505,6 +2505,15 @@ static VkResult pipe_create(const PipeKey *k, VkPipeline *out) {
                                        .pStages = stages, .pVertexInputState = &s.vi, .pInputAssemblyState = &s.ia, .pViewportState = &s.vs,
                                        .pRasterizationState = &s.rs, .pMultisampleState = &s.ms, .pDepthStencilState = &s.ds,
                                        .pColorBlendState = &s.cb, .pDynamicState = &dy, .layout = k->prog->layout};
+    if (g_vk_shader_stats) {  // (LARECOMP_VK_SHADER_STATS: the driver's figures, so no pipeline cache)
+        pi.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
+        VkResult r = vkCreateGraphicsPipelines(g_vk.dev, VK_NULL_HANDLE, 1, &pi, NULL, out);
+        char label[96];
+        snprintf(label, sizeof label, "vs %llx fs %llx", (unsigned long long)k->prog->code[0],
+                 (unsigned long long)k->prog->code[1]);
+        if (r == VK_SUCCESS) vk_pipeline_stats(*out, label);
+        return r;
+    }
     return vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, out);
 }
 
@@ -4622,7 +4631,13 @@ static void build_compute(void *arg) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main",
                                                 .pSpecializationInfo = &spec},
                                       .layout = cp->p.layout};
-    VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
+    if (g_vk_shader_stats) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;  // (LARECOMP_VK_SHADER_STATS)
+    VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk_shader_stats ? VK_NULL_HANDLE : g_vk.pcache, 1, &ci, NULL, &cp->pipe);
+    if (r == VK_SUCCESS && g_vk_shader_stats) {
+        char label[64];
+        snprintf(label, sizeof label, "cs %llx (%d instructions)", (unsigned long long)cp->p.code[0], cp->si->num_insts);
+        vk_pipeline_stats(cp->pipe, label);
+    }
     bt_pipe(SDL_GetTicksNS() - t_spirv, true);  // (with its module and layout)
     slow_build_log("compute shader", cp->p.code[0], cp->si->num_insts, t0, t_spirv);
     atomic_fetch_add(&stat_compiles, 1);

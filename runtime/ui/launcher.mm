@@ -467,7 +467,12 @@ static bool inside_own_copy(const std::string &p) {
 
 static bool build_id_ok(const std::string &main_path) {  // (the right game: main.npdm next to main)
     std::string npdm = main_path.substr(0, main_path.size() - 4) + "main.npdm";
-    return npdm_program_id(npdm) == FE3H_PROGRAM_ID;
+    uint64_t id = npdm_program_id(npdm);
+    // (what was refused, for a report: 0 = no main.npdm, or not one; upstream LAS Recomp 9f38403 logs it the same way)
+    if (id != FE3H_PROGRAM_ID)
+        fprintf(stderr, "[launcher] %s: program id %016llx, not Three Houses (%016llx)\n", npdm.c_str(),
+                (unsigned long long)id, (unsigned long long)FE3H_PROGRAM_ID);
+    return id == FE3H_PROGRAM_ID;
 }
 
 // progress (the overlay's bar): the romfs copy (bytes)

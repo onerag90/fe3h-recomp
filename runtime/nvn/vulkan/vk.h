@@ -58,6 +58,10 @@ typedef struct {
 } VkG;
 void vk_log_memory(const char *why);  // (device.c: per-heap budget and use, at start and on allocation failures)
 extern VkG g_vk;
+// LARECOMP_VK_SHADER_STATS=1 (test): pipelines are built with the driver's statistics captured, and without the pipeline
+// cache; vk_pipeline_stats logs one [stats] line per stage (registers, spills, ... as the driver names them). device.c
+extern bool g_vk_shader_stats;
+void vk_pipeline_stats(VkPipeline p, const char *label);
 
 // ---- submissions (exec.c)
 // Work is recorded into the current command buffer; uploads go into a separate one that runs first.

@@ -50,4 +50,8 @@ with `extracted/` in the starting folder keeps using that folder instead.
 - `tools/test_translate.sh`: shader translator fuzz (MSL output unchanged, GLSL compiles and validates).
 - `tools/test_vk_pipelines.sh`: fuzzed shaders through the backend's compile/reflection into real pipelines.
 - `LARECOMP_VK_VALIDATION=1` with `VK_ADD_LAYER_PATH` pointing at `C:\msys64\ucrt64\bin`: Khronos validation layer.
+- `LARECOMP_VK_PIPELINE_CACHE=0`: start with an empty driver pipeline cache (a cold run without renaming `cache`);
+  the saved one is written over at exit as usual.
+- `LARECOMP_VK_SHADER_STATS=1`: the driver's own figures per pipeline (registers, spills, instructions), where the
+  driver offers them (`VK_KHR_pipeline_executable_properties`).
 - Run test windows directly, not under MSYS `timeout` (it stalls the window).
