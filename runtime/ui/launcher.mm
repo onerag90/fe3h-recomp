@@ -28,6 +28,7 @@
 #include "menu.h"
 #include "option_rows.h"
 #include "osk.h"
+#include "pad_nav.h"
 #include "theme.h"
 #ifdef __APPLE__
 #include "imgui_impl_metal.h"
@@ -909,6 +910,7 @@ static void launcher_pad_open_all(void) {
     SDL_free(ids);
 }
 
+static UiStick g_stick;  // (the left stick as one direction: pad_nav.h)
 // true when the event was a controller event (handled here)
 static bool launcher_pad_event(const SDL_Event &e) {
     ImGuiIO &io = ImGui::GetIO();
@@ -924,26 +926,19 @@ static bool launcher_pad_event(const SDL_Event &e) {
     }
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
         float v = e.gaxis.value / 32767.0f;
-        // the left stick also works as the d-pad (ImGui moves between items with the d-pad only; the stick scrolls):
-        // pressed past half way, released under 0.3
+        // the left stick also works as the d-pad (ImGui moves between items with the d-pad only), one direction at a
+        // time (pad_nav.h). Its own keys too, pressed or not, with no analog value: ImGui scrolls the window under the
+        // cursor by that value, so the column moved with the selection.
         if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
-            static bool held[4];  // left, right, up, down
-            bool x = e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX;
-            int neg = x ? 0 : 2, pos = neg + 1;
-            const ImGuiKey keys[4] = {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp,
+            int was, d = ui_stick_dir(g_stick, e.gaxis.axis, v, &was);
+            const ImGuiKey dpad[4] = {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp,
                                       ImGuiKey_GamepadDpadDown};
-            for (int i : {neg, pos}) {
-                float m = i == neg ? -v : v;
-                bool now = held[i] ? m > 0.3f : m > 0.5f;
-                if (now != held[i]) { held[i] = now; io.AddKeyEvent(keys[i], now); }
+            const ImGuiKey stick[4] = {ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight, ImGuiKey_GamepadLStickUp,
+                                       ImGuiKey_GamepadLStickDown};
+            if (d != was) {
+                if (was >= 0) io.AddKeyEvent(dpad[was], false), io.AddKeyAnalogEvent(stick[was], false, 0);
+                if (d >= 0) io.AddKeyEvent(dpad[d], true), io.AddKeyAnalogEvent(stick[d], true, 0);
             }
-        }
-        if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX) {
-            io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickLeft, v < -0.3f, v < -0.3f ? -v : 0);
-            io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickRight, v > 0.3f, v > 0.3f ? v : 0);
-        } else if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
-            io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickUp, v < -0.3f, v < -0.3f ? -v : 0);
-            io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickDown, v > 0.3f, v > 0.3f ? v : 0);
         }
         return true;
     }
@@ -1625,6 +1620,11 @@ extern "C" void launcher_run(const char *root) {
             // controller presses launcher_pad_event fed in and turns gamepad navigation off: set it again while a
             // controller is connected
             if (SDL_HasGamepad()) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+            {   // a rebind takes every release while it waits (controls_ui.mm): nothing held when it starts or ends
+                static bool capture_was;
+                if (bind_capture_active(NULL, NULL, NULL) != capture_was) capture_was = !capture_was, ui_pad_release_all(io, g_stick);
+            }
+            ui_nav_repeat(io, ui_text_busy());
             ImGui::NewFrame();
 
             ImVec2 ds = io.DisplaySize;

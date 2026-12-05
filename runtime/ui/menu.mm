@@ -19,6 +19,7 @@
 #include "window_output.h"
 #include "imgui_internal.h"  // (NavCursorVisible)
 #include "osk.h"
+#include "pad_nav.h"
 #include "theme.h"
 #include "../hle/cheatvm.h"
 #ifdef __APPLE__
@@ -71,7 +72,7 @@ static std::atomic<bool> g_want_fullscreen_apply{false};
 #endif
 
 struct QEvent {
-    enum { KEY, ANALOG, MOUSE_POS, MOUSE_BUTTON, WHEEL, TEXT } kind;
+    enum { KEY, ANALOG, MOUSE_POS, MOUSE_BUTTON, WHEEL, TEXT, RELEASE_ALL } kind;
     ImGuiKey key;
     bool down;
     float value, x, y;
@@ -81,6 +82,7 @@ struct QEvent {
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 static std::vector<QEvent> q_events;
 static float g_pixel_density = 1;
+static UiStick g_stick;  // (the left stick as one direction: pad_nav.h)
 
 static void push(const QEvent &e) {
     pthread_mutex_lock(&q_lock);
@@ -104,6 +106,9 @@ static void set_open(bool open) {
     g_open.store(open);
     input_reset();  // nothing held while the menu had focus leaks into the game
     bind_capture_cancel();
+    // nor the other way round: the releases of what was held when it closed never reach the menu (it isn't capturing
+    // then), so it starts with nothing held - else the cursor kept scrolling, or a press went missing, on the next open
+    { QEvent q = {}; q.kind = QEvent::RELEASE_ALL; push(q); }
     if (open) {
         save_editor_on_open();
         static bool opened;  // the controller's cursor: the first tab (Controls) the first time this session, later the
@@ -290,14 +295,22 @@ bool menu_handle_event(const SDL_Event *e) {
         QEvent q = {};
         q.kind = QEvent::ANALOG;
         switch (e->gaxis.axis) {
-        case SDL_GAMEPAD_AXIS_LEFTX:
-            q.key = ImGuiKey_GamepadLStickLeft; q.value = v < -0.3f ? -v : 0; push(q);
-            q.key = ImGuiKey_GamepadLStickRight; q.value = v > 0.3f ? v : 0; push(q);
+        case SDL_GAMEPAD_AXIS_LEFTX: case SDL_GAMEPAD_AXIS_LEFTY: {
+            // the left stick moves the cursor like the D-pad (as on the start screen), one direction at a time
+            // (pad_nav.h). Its own keys stay pressed / not pressed with no analog value (drain_events): ImGui scrolls
+            // the window under the cursor by that value, so the column moved while the stick was meant to step.
+            int was, d = ui_stick_dir(g_stick, e->gaxis.axis, v, &was);
+            if (d == was) break;
+            static const ImGuiKey dpad[4] = {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadUp,
+                                             ImGuiKey_GamepadDpadDown};
+            static const ImGuiKey stick[4] = {ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight,
+                                              ImGuiKey_GamepadLStickUp, ImGuiKey_GamepadLStickDown};
+            QEvent k = {};
+            k.kind = QEvent::KEY;
+            if (was >= 0) { k.key = dpad[was], k.down = false; push(k); q.key = stick[was], q.value = 0; push(q); }
+            if (d >= 0) { k.key = dpad[d], k.down = true; push(k); q.key = stick[d], q.value = 1; push(q); }
             break;
-        case SDL_GAMEPAD_AXIS_LEFTY:
-            q.key = ImGuiKey_GamepadLStickUp; q.value = v < -0.3f ? -v : 0; push(q);
-            q.key = ImGuiKey_GamepadLStickDown; q.value = v > 0.3f ? v : 0; push(q);
-            break;
+        }
         case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: q.key = ImGuiKey_GamepadL2; q.value = v; push(q); break;
         case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: q.key = ImGuiKey_GamepadR2; q.value = v; push(q); break;
         default: break;
@@ -523,14 +536,23 @@ static void drain_events(ImGuiIO &io) {
     std::vector<QEvent> ev;
     ev.swap(q_events);
     pthread_mutex_unlock(&q_lock);
+    // a rebind (Controls tab) takes every release while it waits: the confirm press that started it, a stick let go
+    static bool capture_was;
+    if (bind_capture_active(NULL, NULL, NULL) != capture_was) capture_was = !capture_was, ui_pad_release_all(io, g_stick);
     for (const QEvent &q : ev) {
         switch (q.kind) {
         case QEvent::KEY: io.AddKeyEvent(q.key, q.down); break;
-        case QEvent::ANALOG: io.AddKeyAnalogEvent(q.key, q.value > 0.1f, q.value); break;
+        case QEvent::ANALOG: {
+            bool lstick = q.key == ImGuiKey_GamepadLStickUp || q.key == ImGuiKey_GamepadLStickDown ||
+                          q.key == ImGuiKey_GamepadLStickLeft || q.key == ImGuiKey_GamepadLStickRight;
+            io.AddKeyAnalogEvent(q.key, q.value > 0.1f, lstick ? 0.0f : q.value);
+            break;
+        }
         case QEvent::MOUSE_POS: io.AddMousePosEvent(q.x, q.y); break;
         case QEvent::MOUSE_BUTTON: io.AddMouseButtonEvent(q.button, q.down); break;
         case QEvent::WHEEL: io.AddMouseWheelEvent(q.x, q.y); break;
         case QEvent::TEXT: io.AddInputCharactersUTF8(q.text); break;
+        case QEvent::RELEASE_ALL: ui_pad_release_all(io, g_stick); break;
         }
     }
 }
@@ -1501,6 +1523,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
 #else
     ImGui_ImplVulkan_NewFrame();
 #endif
+    ui_nav_repeat(io, ui_text_busy());
     ImGui::NewFrame();
     if (!open) ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);  // (the corner zones are gone with the menu: no stale resize cursor)
 

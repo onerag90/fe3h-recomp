@@ -6,6 +6,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 - Setting up the game files can no longer damage your own copy of the game when one of its files is open in
   another program: setup stops with an error instead.
+- **Menus with a controller:** the left stick moves the cursor one row at a time in the F1 menu too (it used to scroll
+  the list), a held direction scrolls slower, and nothing stays "held" after closing the menu or changing a binding.
 
 ## 0.2.10 (2026-12-05)
 
