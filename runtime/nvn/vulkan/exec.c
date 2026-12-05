@@ -5083,7 +5083,10 @@ static void draw_(CmdRec *r, bool indexed) {
     // than bfetch: a vertex shader (no heap reads there: translate.c buf_tex), or a 2D / image slot. Those read the
     // stand-in image, clamped to the GPU's 1D limit (textures.c), or a black dummy view.
     static int buftex_log = -1;
-    if (buftex_log < 0) buftex_log = getenv("LARECOMP_BUFTEX_LOG") && atoi(getenv("LARECOMP_BUFTEX_LOG"));
+    if (buftex_log < 0) {
+        buftex_log = getenv("LARECOMP_BUFTEX_LOG") && atoi(getenv("LARECOMP_BUFTEX_LOG"));
+        if (buftex_log) LOG("[buftex] logging buffer textures read without heap reads (LARECOMP_BUFTEX_LOG)\n");
+    }
     if (buftex_log) {
         static int nlog;
         static uint64_t seen[20];
