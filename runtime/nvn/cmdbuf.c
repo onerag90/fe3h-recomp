@@ -1,6 +1,7 @@
 // NVN command buffers: commands are recorded into the guest-provided command memory as CmdRec
 // records, so the game's own memory management and out-of-memory callbacks work as designed.
 // A command handle is the guest address of a list's first record.
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -255,9 +256,15 @@ PLAIN(nvnCommandBufferSetPointSize, CMD_SET_POINT_SIZE)
 PLAIN(nvnCommandBufferSetSampleMask, CMD_SET_SAMPLE_MASK)
 PLAIN(nvnCommandBufferSetRenderEnable, CMD_SET_RENDER_ENABLE)
 NVN(nvnCommandBufferSetRenderEnableConditional) { (void)c; }
-NVN(nvnCommandBufferSetDepthClamp) {  // (not applied: logged, to see whether this game uses it - upstream LAS Recomp a69fc39)
-    static int seen;
-    if (seen < 5) seen++, LOG("[nvn] SetDepthClamp %u (not applied)\n", (unsigned)(c->x[1] & 0xff));  // (NVNboolean: 8 bits)
+// Not applied (upstream LAS Recomp a69fc39). Logged when the value changes, with how many calls came before, to see
+// whether the game turns it off for some passes or leaves it on throughout (first 40 changes).
+NVN(nvnCommandBufferSetDepthClamp) {
+    static _Atomic unsigned long long calls;
+    static _Atomic int last = -1, changes;
+    int on = (int)(c->x[1] & 0xff);  // (NVNboolean: 8 bits)
+    unsigned long long n = ++calls;
+    if (atomic_exchange(&last, on) != on && atomic_fetch_add(&changes, 1) < 40)
+        LOG("[nvn] SetDepthClamp %d (call %llu; not applied)\n", on, n);
 }
 NVN(nvnCommandBufferSetRasterizerDiscard) { (void)c; }
 NVN(nvnCommandBufferSetConservativeRasterEnable) { (void)c; }
