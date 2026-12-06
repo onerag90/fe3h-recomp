@@ -131,6 +131,23 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
+## Session 13, end (2026-12-06): Batch B out for testing
+- **Pushed:** 0122-0151 on `fe3h`. Test-request issue for the contributors posted (AMD: MilqueAndToast, NVIDIA:
+  kajerwhom): test 1 without switches (0139 / 0141 / 0147 / 0149's past-the-end fix change every player's default),
+  test 2 with `LARECOMP_SCF_BAR=1 LARECOMP_SCF_BRX=1 LARECOMP_SCF_DUP=1 LARECOMP_VK_BIG_CS=1` (memory, freezes,
+  patches on a second launch, effects that look new).
+- **Waiting on:** those results. If the big shaders still freeze NVIDIA / weaker PCs when structured, the default
+  plan for them changes; otherwise next is building them as a group before any of them runs.
+- **Next release:** Batch A (0123-0130) and, once tested, the default parts of Batch B; release notes need a line for
+  0147 (big shaders were prebuilt and used after one `LARECOMP_VK_BIG_CS=1` session).
+- **Queue after that:** 236be602 ("barrier inside a branch at 3e8"); session 12's leftovers (closing issues 0.2.10
+  answers, #27, #2, the Linux `extracted` detection, #20 / #21); #38 once reworked, #37 after kajerwhom's NVIDIA test;
+  #34 / #39 / #40 when reworked.
+- **How the patches were found, for next time:** a test run reusing translations from an earlier run (same switch
+  settings, so the same cache keys) can carry over prebuilt shaders that run without their switch; when a result
+  only shows in some runs, compare which runs translated fresh and which loaded from the caches.
+- Patch numbering continues at 0153 (0152: these notes).
+
 ## Session 13, later (2026-12-05 / 06): Batch B, the battle-effect compute shaders
 Implemented; validated on the RX 9070 only (Brent's PC), not accepted. The structuring steps are test switches, off
 by default; 0139, 0141, 0147 and 0149's past-the-end fix change every player's default and need the contributors'
@@ -171,7 +188,7 @@ AMD + NVIDIA test before a release (the test-request issue).
   on these shaders before); the big shaders built as a group before any of them runs (otherwise a fresh install's
   first battle shows the patches); 236be602 ("barrier inside a branch at 3e8") still keeps the switch loop;
   48340528 (11,513) not met in a battle yet; a longer memory check.
-- Patch numbering continues at 0152 (0151: these notes).
+- 0151: these notes.
 
 ## Session 13 (2026-12-05): PR queue reviewed, testing moves to contributors
 - **Decided: testing comes with the PR, not from the family's PCs.** Opt-in changes: merged on review plus the
