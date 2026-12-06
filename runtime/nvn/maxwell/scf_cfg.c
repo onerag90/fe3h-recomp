@@ -5,7 +5,10 @@
 // point and jumps, PRET pushes, RET pops and jumps (exits when empty). For a structured program every such jump needs
 // a fixed target, so the stacks are followed statically through the program: each instruction gets the stack contents
 // it is reached with, and a program reaching some instruction with two different contents isn't handled (the caller
-// keeps the switch loop). The pushes then translate to nothing and SYNC / BRK / CONT / RET become plain jumps.
+// keeps the switch loop) - unless scf_dup: then the graph's nodes are (instruction, contents) pairs and such code is
+// copied, once per contents (a subroutine: once per caller). The pushes then translate to nothing and SYNC / BRK /
+// CONT / RET become plain jumps. Jumps past the program's end end the shader (they used to be taken as instructions
+// past the end of the per-instruction arrays).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +19,7 @@
 
 bool scf_bar;
 bool scf_brx;
+bool scf_dup;
 uint64_t scf_brx_only[16];
 int scf_brx_nonly;
 
@@ -81,6 +85,16 @@ static int unsupported_kind(uint64_t w) {
     return 4;
 }
 
+// A node: an instruction reached with some stack contents. Without scf_dup there's one per instruction (reaching
+// one with other contents fails); with it, one per instruction and contents (code reached with different contents,
+// such as a subroutine called from two places, is copied).
+typedef struct {
+    uint32_t i;      // the instruction
+    int taken;       // its jump's node, -1 exit, -2 none (BRX: its targets are looked up)
+    int fall;        // the next instruction's node when it runs on, -1 the shader ends, -2 it doesn't
+    Stacks st;
+} Node;
+
 typedef struct {
     const uint64_t *code;
     size_t end;
@@ -88,13 +102,14 @@ typedef struct {
     uint32_t *tgt;
     int *pr;
     bool *ng;
-    Stacks *st;      // per instruction: the stacks it is reached with
-    bool *seen;
-    bool *leader;
-    int *taken;      // per instruction: the instruction its jump goes to (-1: exit), for jumps
     const ScfBrx **bx;  // per instruction: its BRX's targets (scf_build_cfg_brx), else NULL
-    size_t *work;
-    size_t nwork;
+    int *first;         // per instruction: its first node, -1 unreached
+    Node *nd;
+    int nnd, cap, max;  // nodes, allocated, at most
+    int *ht;            // (node lookup by instruction and contents: open addressing, -1 empty)
+    uint32_t htmask;
+    int *work;
+    int nwork, capwork;
     int nbar, nbar_loop, nbar_sub;  // (note) BARs taken as instructions: all, with a PBK / PCNT pending, with a CAL
     char *why;
     size_t whylen;
@@ -105,18 +120,46 @@ static bool fail(B *b, const char *fmt, unsigned a) {
     return false;
 }
 
-// Reach instruction i (or the exit, i >= end) with stacks s.
-static bool reach(B *b, size_t i, const Stacks *s) {
-    if (i >= b->end) return true;  // (falling off the end, or a jump past it: the shader ends)
-    if (i % 4 == 0) return fail(b, "jump to a scheduling word at %x", (unsigned)(i * 8));
-    if (b->seen[i]) {
-        if (memcmp(&b->st[i], s, sizeof *s)) return fail(b, "flow stacks differ at %x", (unsigned)(i * 8));
-        return true;
+static uint32_t node_hash(uint32_t i, const Stacks *s) {
+    uint64_t h = 0xcbf29ce484222325ull ^ i;
+    const uint8_t *p = (const uint8_t *)s;
+    for (size_t k = 0; k < sizeof *s; k++) { h ^= p[k]; h *= 0x100000001B3ull; }
+    return (uint32_t)(h ^ (h >> 32));
+}
+
+// Reach instruction i (or the exit, i >= end) with stacks s: the node, -1 the exit, -3 failed (why set).
+static int reach(B *b, size_t i, const Stacks *s) {
+    if (i >= b->end) return -1;  // (falling off the end, or a jump past it: the shader ends)
+    if (i % 4 == 0) { fail(b, "jump to a scheduling word at %x", (unsigned)(i * 8)); return -3; }
+    uint32_t h = node_hash((uint32_t)i, s) & b->htmask;
+    for (int k; (k = b->ht[h]) >= 0; h = (h + 1) & b->htmask)
+        if (b->nd[k].i == i && !memcmp(&b->nd[k].st, s, sizeof *s)) return k;
+    if (b->first[i] >= 0 && !scf_dup) {
+        const Stacks *o = &b->nd[b->first[i]].st;
+        static const char *const name[4] = {"SSY", "PBK", "PCNT", "CAL"};
+        int k = 0;
+        while (k < 3 && o->n[k] == s->n[k] && !memcmp(o->v[k], s->v[k], sizeof o->v[k])) k++;
+        char f[64];
+        snprintf(f, sizeof f, "flow stacks differ at %%x (%s)", name[k]);
+        fail(b, f, (unsigned)(i * 8));
+        return -3;
     }
-    b->seen[i] = true;
-    b->st[i] = *s;
-    b->work[b->nwork++] = i;
-    return true;
+    if (b->nnd >= b->max) { fail(b, "more than %u copies of instructions", (unsigned)b->max); return -3; }
+    if (b->nnd >= b->cap) {
+        int c = b->cap * 2;
+        Node *n = realloc(b->nd, sizeof *n * (size_t)c);
+        int *w = realloc(b->work, sizeof *w * (size_t)c);
+        if (n) b->nd = n;
+        if (w) b->work = w;
+        if (!n || !w) { fail(b, "out of memory", 0); return -3; }
+        b->cap = c;
+    }
+    int k = b->nnd++;
+    b->nd[k] = (Node){.i = (uint32_t)i, .taken = -2, .fall = -2, .st = *s};
+    b->ht[h] = k;
+    if (b->first[i] < 0) b->first[i] = k;
+    b->work[b->nwork++] = k;
+    return k;
 }
 
 static bool push(B *b, Stacks *s, int k, uint32_t v, size_t i) {
@@ -129,6 +172,18 @@ bool scf_build_cfg(const uint64_t *code, size_t end, ScfCfg *g, char *why, size_
     return scf_build_cfg_brx(code, end, NULL, 0, g, why, whylen);
 }
 
+static bool is_jump(Op o) {
+    return o == OP_BRA || o == OP_EXIT || o == OP_CAL || o == OP_SYNC || o == OP_BRK || o == OP_CONT || o == OP_RET ||
+           o == OP_BRX;
+}
+
+static B *sort_b;  // (leader order: by instruction, then node)
+static int by_insn(const void *x, const void *y) {
+    int a = *(const int *)x, c = *(const int *)y;
+    uint32_t ia = sort_b->nd[a].i, ic = sort_b->nd[c].i;
+    return ia != ic ? (ia < ic ? -1 : 1) : (a < c ? -1 : a > c);
+}
+
 bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int nbrx, ScfCfg *g, char *why, size_t whylen) {
     memset(g, 0, sizeof *g);
     if (whylen) why[0] = 0;
@@ -138,15 +193,22 @@ bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int 
     b.tgt = calloc(end, sizeof *b.tgt);
     b.pr = calloc(end, sizeof *b.pr);
     b.ng = calloc(end, sizeof *b.ng);
-    b.st = calloc(end, sizeof *b.st);
-    b.seen = calloc(end, 1);
-    b.leader = calloc(end + 1, 1);
-    b.taken = calloc(end, sizeof *b.taken);
-    b.work = calloc(end, sizeof *b.work);
     b.bx = calloc(end, sizeof *b.bx);
-    int *blk = calloc(end, sizeof *blk);
-    bool ok = b.op && b.tgt && b.pr && b.ng && b.st && b.seen && b.leader && b.taken && b.work && b.bx && blk;
+    b.first = malloc(sizeof *b.first * end);
+    b.max = scf_dup ? (int)(end * 4 + 1024) : (int)end;  // (copies: at most 4 per instruction)
+    b.cap = (int)end + 16;
+    b.nd = malloc(sizeof *b.nd * (size_t)b.cap);
+    b.work = malloc(sizeof *b.work * (size_t)b.cap);
+    uint32_t hs = 64;
+    while (hs < (uint32_t)b.max * 2) hs *= 2;
+    b.htmask = hs - 1;
+    b.ht = malloc(sizeof *b.ht * hs);
+    bool ok = b.op && b.tgt && b.pr && b.ng && b.bx && b.first && b.nd && b.work && b.ht;
     if (!ok) snprintf(why, whylen, "out of memory");
+    if (ok) {
+        memset(b.first, 0xff, sizeof *b.first * end);
+        memset(b.ht, 0xff, sizeof *b.ht * hs);
+    }
     for (int k = 0; ok && k < nbrx; k++)
         if (brx[k].at < end && brx[k].at % 4 && brx[k].n > 0) b.bx[brx[k].at] = &brx[k];
     {   // every unsupported flow instruction, counted by kind, in the note (what structuring this program would need)
@@ -171,21 +233,26 @@ bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int 
     }
     // follow the stacks from the first instruction
     Stacks s0 = {0};
-    if (ok) ok = reach(&b, 1, &s0);
+    int entry = ok ? reach(&b, 1, &s0) : -3;
+    if (entry < 0) ok = false;
     while (ok && b.nwork) {
-        size_t i = b.work[--b.nwork];
-        Stacks s = b.st[i];
+        int u = b.work[--b.nwork];
+        size_t i = b.nd[u].i;
+        Stacks s = b.nd[u].st;
         bool guarded = !(b.pr[i] == 7 && !b.ng[i]);
         size_t fall = next_insn(i);
         int64_t to = -2;  // the jump's destination: an instruction, -1 exit, -2 no jump
+        Stacks t = s;     // (the taken path's stacks; the untaken path keeps s)
         switch (b.op[i]) {
         case OP_PLAIN: break;
         case OP_BRX: {  // every target of its table, and the next instruction when it's predicated
             const ScfBrx *x = b.bx[i];
-            b.taken[i] = -1;
-            for (int k = 0; ok && k < x->n; k++) ok = reach(&b, x->targets[k] / 8, &s);
-            if (ok && guarded) ok = reach(&b, fall, &s);
-            if (!ok) break;
+            for (int k = 0; ok && k < x->n; k++) ok = reach(&b, x->targets[k] / 8, &s) != -3;
+            if (ok && guarded) {
+                int f = reach(&b, fall, &s);
+                ok = f != -3;
+                b.nd[u].fall = f;
+            }
             continue;
         }
         case OP_BAR:
@@ -202,8 +269,7 @@ bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int 
         case OP_PRET: ok = push(&b, &s, 3, b.tgt[i], i); break;
         case OP_BRA: to = b.tgt[i] / 8; break;
         case OP_EXIT: to = -1; break;
-        case OP_CAL: case OP_SYNC: case OP_BRK: case OP_CONT: case OP_RET: {
-            Stacks t = s;  // (the taken path's stacks; the untaken path keeps s)
+        case OP_CAL: case OP_SYNC: case OP_BRK: case OP_CONT: case OP_RET:
             if (b.op[i] == OP_CAL) {
                 ok = push(&b, &t, 3, (uint32_t)(fall * 8), i);
                 to = b.tgt[i] / 8;
@@ -218,88 +284,107 @@ bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int 
                     t.v[k][t.n[k]] = k != 2 ? 0 : t.v[k][t.n[k]];  // (popped slots compare equal)
                 }
             }
-            if (ok) b.taken[i] = (int)to;
-            if (ok && to >= 0) ok = reach(&b, (size_t)to, &t);
-            if (ok && guarded) ok = reach(&b, fall, &s);
-            continue;
-        }
+            break;
         default: ok = false; break;
         }
         if (!ok) break;
-        if (to == -2) { ok = reach(&b, fall, &s); continue; }
-        b.taken[i] = (int)to;
-        if (to >= 0) ok = reach(&b, (size_t)to, &s);
-        if (ok && guarded) ok = reach(&b, fall, &s);
-    }
-    // blocks: start at the first instruction, at jump destinations and after jumps
-    bool any = false;
-    for (size_t i = 1; ok && i < end; i = next_insn(i)) {
-        if (!b.seen[i]) continue;
-        bool jump = b.op[i] == OP_BRA || b.op[i] == OP_EXIT || b.op[i] == OP_CAL || b.op[i] == OP_SYNC ||
-                    b.op[i] == OP_BRK || b.op[i] == OP_CONT || b.op[i] == OP_RET;
-        if (!any) { b.leader[i] = true; any = true; }
-        if (b.op[i] == OP_BRX) {
-            for (int k = 0; k < b.bx[i]->n; k++) b.leader[b.bx[i]->targets[k] / 8] = true;
-            jump = true;
-        } else if (jump) {
-            if (b.taken[i] >= 0) b.leader[b.taken[i]] = true;
+        if (to == -2) {  // runs on (the pushes: with the pushed stacks)
+            int f = reach(&b, fall, &s);
+            ok = f != -3;
+            b.nd[u].fall = f;
+            continue;
         }
-        if (jump) {
-            size_t f = next_insn(i);
-            if (f < end) b.leader[f] = true;
+        int tk = to >= 0 ? reach(&b, (size_t)to, &t) : -1;
+        if (tk == -3) { ok = false; break; }
+        b.nd[u].taken = tk;
+        if (guarded) {
+            int f = reach(&b, fall, &s);
+            ok = f != -3;
+            b.nd[u].fall = f;
         }
     }
-    // an unreached instruction ends the block before it (whatever reaches past it reaches a leader)
-    for (size_t i = 1; ok && i < end; i = next_insn(i))
-        if (!b.seen[i]) { b.leader[i] = false; size_t f = next_insn(i); if (f < end && b.seen[f]) b.leader[f] = true; }
+    // blocks: start at the first node, at jump destinations and after jumps; numbered by instruction (one node per
+    // instruction: as before copies were possible)
+    int nn = ok ? b.nnd : 0;
+    bool *leader = ok ? calloc((size_t)nn + 1, 1) : NULL;
+    int *blk = ok ? malloc(sizeof *blk * ((size_t)nn + 1)) : NULL;
+    int *order = ok ? malloc(sizeof *order * ((size_t)nn + 1)) : NULL;
+    int *last = ok ? malloc(sizeof *last * ((size_t)nn + 1)) : NULL;  // (per block: its last node)
+    if (ok && (!leader || !blk || !order || !last)) ok = fail(&b, "out of memory", 0);
+    if (ok) {
+        leader[entry] = true;
+        for (int u = 0; u < nn; u++) {
+            uint32_t i = b.nd[u].i;
+            if (b.op[i] == OP_BRX) {
+                Stacks su = b.nd[u].st;  // (a copy: reach may move the nodes - here it only finds them)
+                for (int k = 0; k < b.bx[i]->n; k++) {
+                    int v = reach(&b, b.bx[i]->targets[k] / 8, &su);  // (found: already made)
+                    if (v >= 0) leader[v] = true;
+                }
+            } else if (is_jump(b.op[i]) && b.nd[u].taken >= 0) leader[b.nd[u].taken] = true;
+            if (is_jump(b.op[i]) && b.nd[u].fall >= 0) leader[b.nd[u].fall] = true;
+        }
+    }
     int n = 0;
-    for (size_t i = 1; ok && i < end; i = next_insn(i)) blk[i] = b.seen[i] && b.leader[i] ? n++ : -1;
+    if (ok) {
+        for (int u = 0; u < nn; u++) if (leader[u]) order[n++] = u;
+        sort_b = &b;
+        qsort(order, (size_t)n, sizeof *order, by_insn);
+        for (int u = 0; u < nn; u++) blk[u] = -1;
+        for (int k = 0; k < n; k++) blk[order[k]] = k;
+    }
     int m = 0;  // (the BRX tests, after the program's own blocks)
-    for (size_t i = 1; ok && i < end; i = next_insn(i))
-        if (b.seen[i] && b.op[i] == OP_BRX) m += b.bx[i]->n + !(b.pr[i] == 7 && !b.ng[i]);
+    for (int u = 0; ok && u < nn; u++) {
+        uint32_t i = b.nd[u].i;
+        if (b.op[i] == OP_BRX) m += b.bx[i]->n + !(b.pr[i] == 7 && !b.ng[i]);
+    }
     if (ok) {
         g->b = calloc((size_t)(n + m), sizeof *g->b);
         if (!g->b) ok = fail(&b, "out of memory", 0);
     }
     if (ok) {
         g->n = n + m;
-        int cur = -1, nd = n;
-        for (size_t i = 1; i < end; i = next_insn(i)) {
-            if (!b.seen[i]) continue;
-            if (blk[i] >= 0) { cur = blk[i]; g->b[cur].first = (uint32_t)i; }
-            ScfBlock *k = &g->b[cur];
-            k->last = (uint32_t)i;
-            size_t f = next_insn(i);
-            bool ends = f >= end || !b.seen[f] || blk[f] >= 0;
-            bool jump = b.op[i] == OP_BRA || b.op[i] == OP_EXIT || b.op[i] == OP_CAL || b.op[i] == OP_SYNC ||
-                        b.op[i] == OP_BRK || b.op[i] == OP_CONT || b.op[i] == OP_RET || b.op[i] == OP_BRX;
-            if (!jump && !ends) continue;
-            int fs = f < end && b.seen[f] ? blk[f] : SCF_EXIT;
+        int nd = n;
+        for (int k = 0; k < n; k++) {
+            int u = order[k];
+            ScfBlock *bk = &g->b[k];
+            bk->first = b.nd[u].i;
+            for (;;) {  // the block runs on through instructions that aren't jumps, up to the next leader
+                uint32_t i = b.nd[u].i;
+                if (is_jump(b.op[i])) break;
+                int f = b.nd[u].fall;
+                if (f < 0 || leader[f]) break;
+                u = f;
+            }
+            uint32_t i = b.nd[u].i;
+            bk->last = i;
+            last[k] = u;
+            int fs = b.nd[u].fall >= 0 ? blk[b.nd[u].fall] : SCF_EXIT;
+            bool guarded = !(b.pr[i] == 7 && !b.ng[i]);
             if (b.op[i] == OP_BRX) {  // a GOTO to its tests: target 0? target 1? ... (fall-through pc?) else exit
                 const ScfBrx *x = b.bx[i];
-                bool guarded = !(b.pr[i] == 7 && !b.ng[i]);
+                Stacks su = b.nd[u].st;
                 int nt = x->n + guarded;
-                k->term = SCF_GOTO;
-                k->succ[0] = nd;
+                bk->term = SCF_GOTO;
+                bk->succ[0] = nd;
                 for (int t = 0; t < nt; t++, nd++) {
                     ScfBlock *d = &g->b[nd];
                     d->first = 1, d->last = 0;  // (no instructions)
                     d->term = SCF_COND;
-                    d->brx_pc = t < x->n ? x->targets[t] : (uint32_t)(f * 8);
-                    d->succ[0] = t < x->n ? blk[x->targets[t] / 8] : fs;
+                    d->brx_pc = t < x->n ? x->targets[t] : (uint32_t)(next_insn(i) * 8);
+                    d->succ[0] = t < x->n ? blk[reach(&b, x->targets[t] / 8, &su)] : fs;
                     d->succ[1] = t + 1 < nt ? nd + 1 : SCF_EXIT;
                 }
                 continue;
             }
-            if (!jump) { k->term = SCF_GOTO; k->succ[0] = fs; continue; }
-            int ts = b.taken[i] >= 0 ? blk[b.taken[i]] : SCF_EXIT;
-            bool guarded = !(b.pr[i] == 7 && !b.ng[i]);
-            if (!guarded) { k->term = SCF_GOTO; k->succ[0] = ts; continue; }
-            k->term = SCF_COND;
-            k->succ[0] = ts;
-            k->succ[1] = fs;
-            k->pred = b.pr[i];
-            k->pred_neg = b.ng[i];
+            if (!is_jump(b.op[i])) { bk->term = SCF_GOTO; bk->succ[0] = fs; continue; }
+            int ts = b.nd[u].taken >= 0 ? blk[b.nd[u].taken] : SCF_EXIT;
+            if (!guarded) { bk->term = SCF_GOTO; bk->succ[0] = ts; continue; }
+            bk->term = SCF_COND;
+            bk->succ[0] = ts;
+            bk->succ[1] = fs;
+            bk->pred = b.pr[i];
+            bk->pred_neg = b.ng[i];
         }
     }
     // (note, changes nothing) a BAR that a BRX taken with no SSY pending can lead to: the lanes may have gone
@@ -311,7 +396,7 @@ bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int 
         uint32_t brx_at = 0, bar_at = 0;
         for (int k = 0; vis && q && k < n && !bar_at; k++) {
             uint32_t i = g->b[k].last;
-            if (b.op[i] != OP_BRX || b.st[i].n[0]) continue;
+            if (b.op[i] != OP_BRX || b.nd[last[k]].st.n[0]) continue;
             memset(vis, 0, (size_t)g->n);
             int qn = 0;
             q[qn++] = g->b[k].succ[0], vis[g->b[k].succ[0]] = true;
@@ -338,8 +423,16 @@ bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int 
         snprintf(why + l, whylen - l, "%s%d BAR: %d in a loop, %d in a subroutine", l ? "; " : "", b.nbar, b.nbar_loop,
                  b.nbar_sub);
     }
-    free(b.op); free(b.tgt); free(b.pr); free(b.ng); free(b.st); free(b.seen); free(b.leader); free(b.taken);
-    free(b.work); free(b.bx); free(blk);
+    if (ok) {  // (note) copies made (scf_dup)
+        int ni = 0;
+        for (size_t i = 0; i < end; i++) ni += b.first[i] >= 0;
+        if (b.nnd > ni) {
+            size_t l = strlen(why);
+            snprintf(why + l, whylen - l, "%s%d instructions copied", l ? "; " : "", b.nnd - ni);
+        }
+    }
+    free(b.op); free(b.tgt); free(b.pr); free(b.ng); free(b.bx); free(b.first); free(b.nd); free(b.work); free(b.ht);
+    free(leader); free(blk); free(order); free(last);
     if (!ok) { free(g->b); memset(g, 0, sizeof *g); }
     return ok;
 }

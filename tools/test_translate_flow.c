@@ -16,7 +16,10 @@
 // Mode "brx" is "structured" with LARECOMP_SCF_BRX (scf_brx): the BRX cases must come out structured, not as the state
 // machine.
 //
-// usage: test_translate_flow msl|glsl|structured|brx <out.cpp>
+// Mode "dup" is "brx" with LARECOMP_SCF_DUP (scf_dup): code reached with different flow stacks is copied, so the
+// subroutine called from two places must come out structured too.
+//
+// usage: test_translate_flow msl|glsl|structured|brx|dup <out.cpp>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -48,6 +51,8 @@ static uint64_t bra(uint32_t at, uint32_t target, int pred, bool neg) {
     return 0xe24ull << 52 | (uint64_t)((target - at - 8) & 0xffffff) << 20 | (neg ? 1ull << 19 : 0) | (uint64_t)pred << 16 | 0xf;
 }
 static uint64_t exit_(void) { return 0xe30ull << 52 | 7ull << 16 | 0xf; }
+static uint64_t cal(uint32_t at, uint32_t target) { return 0xe26ull << 52 | (uint64_t)((target - at - 8) & 0xffffff) << 20 | 7ull << 16 | 0xf; }
+static uint64_t ret_(void) { return 0xe32ull << 52 | 7ull << 16 | 0xf; }
 // LDC.32 Rd, c[0x1][Ra + off]
 static uint64_t ldc1(int rd, int ra, uint32_t off) {
     return 0xef90ull << 48 | 4ull << 48 | 1ull << 36 | 7ull << 16 | (uint64_t)(off & 0xffff) << 20 | (uint64_t)ra << 8 | (uint64_t)rd;
@@ -65,6 +70,7 @@ typedef struct {
     uint32_t cb1[16];      // the program's constants (cb1), right after the code
     int ncb1;
     int max_labels;        // the state machine's case labels may not be more (0: not checked)
+    bool dup;              // structured only with scf_dup (mode "dup")
 } Case;
 
 static void put(Case *c, uint32_t at, uint64_t w) { c->code[at / 8] = w, c->used[at / 8] = true; }
@@ -164,6 +170,23 @@ static int cases(Case *cs) {
         c->cb1[0] = one1 - (b1 + 8), c->cb1[1] = zero1 - (b1 + 8);
         c->cb1[2] = one2 - (b2 + 8), c->cb1[3] = zero2 - (b2 + 8), c->ncb1 = 4;
         c->max_labels = 7;
+    }
+    {   // a subroutine called from two places (its RET goes back to each): BRA M; S: @P0 MOV32I R0, 1.0; RET;
+        // M: CAL S; @P0 BRA L; MOV32I R0, 0; L: CAL S; EXIT. Structured only with scf_dup (each call gets its copy)
+        Case *c = &cs[n++];
+        *c = (Case){.name = "a subroutine called from two places"};
+        prologue(c);
+        const uint32_t S = 0x48, M = 0x68, L = 0x88;
+        put(c, 0x38, bra(0x38, M, 7, false));
+        put(c, S, mov32i_p(0, ONE, 0, false));
+        put(c, 0x50, ret_());
+        put(c, M, cal(M, S));
+        put(c, 0x70, bra(0x70, L, 0, false));
+        put(c, 0x78, mov32i(0, 0));
+        put(c, L, cal(L, S));
+        put(c, 0x90, exit_());
+        put(c, 0x98, bra(0x98, 0x98, 7, false));
+        c->dup = true;
     }
     {   // a predicated BRX: @P0 BRX R4 (its table: R0 = 1.0), else it falls through to R0 = 0
         Case *c = &cs[n++];
@@ -265,11 +288,13 @@ static int bar_cfg_tests(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3) { fprintf(stderr, "usage: %s msl|glsl|structured|brx <out.cpp>\n", argv[0]); return 2; }
+    if (argc != 3) { fprintf(stderr, "usage: %s msl|glsl|structured|brx|dup <out.cpp>\n", argv[0]); return 2; }
     const char *mode = argv[1];
-    bool glsl = strcmp(mode, "msl") != 0, structured = !strcmp(mode, "structured") || !strcmp(mode, "brx");
+    bool glsl = strcmp(mode, "msl") != 0;
+    bool structured = !strcmp(mode, "structured") || !strcmp(mode, "brx") || !strcmp(mode, "dup");
     maxwell_scf = structured;
-    scf_brx = !strcmp(mode, "brx");
+    scf_brx = !strcmp(mode, "brx") || !strcmp(mode, "dup");
+    scf_dup = !strcmp(mode, "dup");
     FILE *o = fopen(argv[2], "w");
     if (!o) { perror(argv[2]); return 2; }
     fputs(prelude, o);
@@ -297,7 +322,7 @@ int main(int argc, char **argv) {
             int labels = 0;
             for (const char *p = start; (p = strstr(p, "case ")) && p < end; p++) labels++;
             bool sm = strstr(start, "switch (pc)") != NULL;
-            if (sm && scf_brx) {
+            if (sm && (scf_brx && (cs[i].max_labels || scf_dup))) {
                 printf("FAIL %s (%s): state machine, structured expected (%s)\n", cs[i].name, mode, s->scf_note);
                 bad++;
             } else if (sm && labels > cs[i].max_labels) {

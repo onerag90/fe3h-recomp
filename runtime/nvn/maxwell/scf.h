@@ -50,6 +50,10 @@ extern bool scf_bar;
 // (test, LARECOMP_SCF_BRX=1) BRX jump tables: the translator passes each BRX whose table it read
 // (translate.c brx_targets) to scf_build_cfg_brx.
 extern bool scf_brx;
+// (test, LARECOMP_SCF_DUP=1) code reached with different flow-stack contents (a subroutine called from two places,
+// most often) is copied, once per contents, instead of keeping the switch loop ("flow stacks differ"); at most 4
+// copies per instruction in all
+extern bool scf_dup;
 // (LARECOMP_SCF_BRX=<hash>[,<hash>...]) only these shaders (their [scf] hash); none listed: every shader
 extern uint64_t scf_brx_only[16];
 extern int scf_brx_nonly;

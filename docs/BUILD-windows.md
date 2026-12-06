@@ -65,4 +65,7 @@ with `extracted/` in the starting folder keeps using that folder instead.
 - `LARECOMP_SCF_BRX=1`: shaders with jump tables (`BRX`) are structured too, where every table was read: the jump
   becomes a chain of tests on its target (`[scf]` lines say `with BRX`). Off by default while it's tested.
   `LARECOMP_SCF_BRX=<hash>[,<hash>...]` (the `[scf]` lines' hashes): only those shaders.
+- `LARECOMP_SCF_DUP=1`: code reached with different flow stacks (most often a subroutine called from more than one
+  place: "flow stacks differ") is copied, once per caller, so the shader can be structured too (`[scf]` lines say
+  how many instructions were copied). Off by default while it's tested.
 - Run test windows directly, not under MSYS `timeout` (it stalls the window).

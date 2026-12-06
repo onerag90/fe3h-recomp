@@ -1712,6 +1712,8 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
         extern uint64_t scf_brx_only[16];
         extern int scf_brx_nonly;
         for (int i = 0; i < scf_brx_nonly; i++) scf = (scf ^ scf_brx_only[i]) * 0x100000001B3ull;
+        extern bool scf_dup;  // (LARECOMP_SCF_DUP=1)
+        if (scf_dup) scf = (scf ^ 0x53445550ull) * 0x100000001B3ull;
     }
     uint64_t stats = maxwell_stats_all ? 1 : 0;  // (LARECOMP_SHADER_STATS: all, and which shaders)
     for (int i = 0; i < maxwell_stats_nonly; i++) stats = (stats ^ maxwell_stats_only[i]) * 0x100000001B3ull;

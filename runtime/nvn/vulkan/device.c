@@ -506,6 +506,13 @@ static void create_device(void) {
             if (scf_brx) LOG("[scf] BRX: structured where its jump table was read, in %s (LARECOMP_SCF_BRX)\n",
                              scf_brx_nonly ? "the listed shaders" : "every shader");
         }
+        {   // (test) LARECOMP_SCF_DUP=1: code reached with different flow stacks (a subroutine called from two places)
+            // is copied instead of keeping the switch loop (maxwell/scf.h scf_dup)
+            extern bool scf_dup;
+            const char *sd = getenv("LARECOMP_SCF_DUP");
+            scf_dup = maxwell_scf && sd && atoi(sd) != 0;
+            if (scf_dup) LOG("[scf] copies: code reached with different flow stacks is copied (LARECOMP_SCF_DUP=1)\n");
+        }
         LOG("[vk] subgroups: %u lanes (%u..%u)%s\n", p11.subgroupSize, p13.minSubgroupSize, p13.maxSubgroupSize,
             g_vk.cs_subgroup32 ? ", compute at 32" : maxwell_glsl_warp64 ? ", compute as two 32-lane warps per subgroup" : "");
     }
