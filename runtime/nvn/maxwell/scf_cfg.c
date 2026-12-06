@@ -177,11 +177,10 @@ static bool is_jump(Op o) {
            o == OP_BRX;
 }
 
-static B *sort_b;  // (leader order: by instruction, then node)
+typedef struct { uint32_t i; int u; } Lead;  // (leader order: by instruction, then node; no globals: any thread)
 static int by_insn(const void *x, const void *y) {
-    int a = *(const int *)x, c = *(const int *)y;
-    uint32_t ia = sort_b->nd[a].i, ic = sort_b->nd[c].i;
-    return ia != ic ? (ia < ic ? -1 : 1) : (a < c ? -1 : a > c);
+    const Lead *a = x, *c = y;
+    return a->i != c->i ? (a->i < c->i ? -1 : 1) : (a->u < c->u ? -1 : a->u > c->u);
 }
 
 bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int nbrx, ScfCfg *g, char *why, size_t whylen) {
@@ -327,9 +326,14 @@ bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int 
     }
     int n = 0;
     if (ok) {
-        for (int u = 0; u < nn; u++) if (leader[u]) order[n++] = u;
-        sort_b = &b;
-        qsort(order, (size_t)n, sizeof *order, by_insn);
+        Lead *ld = malloc(sizeof *ld * ((size_t)nn + 1));
+        if (!ld) ok = fail(&b, "out of memory", 0);
+        for (int u = 0; ld && u < nn; u++) if (leader[u]) ld[n++] = (Lead){b.nd[u].i, u};
+        if (ld) qsort(ld, (size_t)n, sizeof *ld, by_insn);
+        for (int k = 0; ld && k < n; k++) order[k] = ld[k].u;
+        free(ld);
+    }
+    if (ok) {
         for (int u = 0; u < nn; u++) blk[u] = -1;
         for (int k = 0; k < n; k++) blk[order[k]] = k;
     }
@@ -372,7 +376,8 @@ bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int 
                     d->first = 1, d->last = 0;  // (no instructions)
                     d->term = SCF_COND;
                     d->brx_pc = t < x->n ? x->targets[t] : (uint32_t)(next_insn(i) * 8);
-                    d->succ[0] = t < x->n ? blk[reach(&b, x->targets[t] / 8, &su)] : fs;
+                    int v = t < x->n ? reach(&b, x->targets[t] / 8, &su) : -1;  // (-1: past the end, the exit)
+                    d->succ[0] = t < x->n ? (v >= 0 ? blk[v] : SCF_EXIT) : fs;
                     d->succ[1] = t + 1 < nt ? nd + 1 : SCF_EXIT;
                 }
                 continue;
