@@ -131,6 +131,48 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
+## Session 13, later (2026-12-05 / 06): Batch B, the battle-effect compute shaders
+Implemented; validated on the RX 9070 only (Brent's PC), not accepted. The structuring steps are test switches, off
+by default; 0139, 0141, 0147 and 0149's past-the-end fix change every player's default and need the contributors'
+AMD + NVIDIA test before a release (the test-request issue).
+- **Jump tables (0139-0142):** `brx_table_offset` searches 256 instructions back (was 32), a table ends at the next
+  BRX's table; `LARECOMP_BRX_TABLES=0` = old. Programs over 64 KB count as known (0141). Compute local memory is
+  sized when every LDL / STL address is immediate (`LARECOMP_CS_LMEM=0` = 1 KB as before; in the cache key).
+  `LARECOMP_BRX_LOG=1` logs each table (entries, why it ended; with a warm cache add `LARECOMP_VK_NO_XLAT_CACHE=1`).
+  `make test-translate-flow` runs branchy programs on the CPU in every mode (credit: circerio). Every big shader's
+  tables are found now (6,574: 188 labels; 8,981: 215; 10,084: 3,246; 17,905: 1,704), but as a switch loop they
+  still don't build in reasonable time (8,981: 106.6 s, +4.8 GB; the rest unfinished after 5.5 min, commit 19.5 GB).
+  The 4,000-instruction skip stays; structuring is the lever.
+- **What blocked the structurer (0142, kinds counted):** every refused battle compute shader has a BAR; five have
+  nothing else. Then BRX, then "flow stacks differ" (code reached with different stack contents).
+- **0143 `LARECOMP_SCF_BAR=1`:** a BAR is `barrier()` where the lanes are together (not predicated, no SSY pending;
+  PBK / PCNT loops allowed). Battle and lighting looked normal. 0148 notes where barriers are (none of the battle
+  shaders has one in a loop or a subroutine); 0146 notes a BAR after a BRX with no SSY (none found).
+- **0144 `LARECOMP_SCF_BRX=1`:** each BRX whose table was read becomes a chain of tests on its target (`brx_t == pc`);
+  no match ends the shader, as the switch loop's default. 0145: `LARECOMP_SCF_BRX=<hash>[,<hash>...]` limits it to
+  listed shaders. Build times on the RX 9070: 3,760 instructions 76-100 s -> 1.4-3.2 s; 8,630 -> 2.5 s.
+- **0149 `LARECOMP_SCF_DUP=1` (+ 0150, review fixes):** the branch graph's nodes are (instruction, stack contents)
+  pairs; code reached with different contents (subroutines called from several places) is copied, at most 4 copies
+  per instruction. Switch off: identical output (old-vs-new fuzz, 240,000 random programs). 10,084 (a856cf48, 5,827
+  instructions copied) built in 2.1 s, 11,555 (324a846c, 6,346 copied) in 2.7 s; later second builds 17.8 / 21 s.
+  Commit 6.6 GB and flat with every big shader running (only a minute logged). Also fixed (default path): a jump
+  past the program's end indexed past the per-instruction arrays.
+- **The bright light patches (solved):** with the switches and `LARECOMP_VK_BIG_CS=1`, yellow / blue light patches
+  appeared on the map and in attack animations after an attack and stayed. Cause: the 8,630-instruction shader
+  (10d9e7229fd3e611, shares its [scf] hash with the 3,971 one) ran while its partners (10,084 / 11,555) were still
+  skipped or building, and its lights were never cleared. With all of them prebuilt, no patches; with them building,
+  patches for a few seconds. Ruled out on the way: local memory sizing (`LARECOMP_CS_LMEM=0` still patched), barrier
+  placement, the six other BRX shaders (lists D / E / F clean).
+- **0147 (default): compute prewarm skipped the size check.** A session with `LARECOMP_VK_BIG_CS=1` recorded the big
+  shaders in `cache/warm_cs.bin`; later sessions built and used them with the switch off (`warm_cs_find` handed them
+  out before `compute_program`'s check). Now they're left out unless the switch is on. Probably in 0.2.10 too: a
+  line for the release notes.
+- **Before any of it becomes a default:** the contributors' test (AMD + NVIDIA; the NVIDIA laptop and the Deck froze
+  on these shaders before); the big shaders built as a group before any of them runs (otherwise a fresh install's
+  first battle shows the patches); 236be602 ("barrier inside a branch at 3e8") still keeps the switch loop;
+  48340528 (11,513) not met in a battle yet; a longer memory check.
+- Patch numbering continues at 0152 (0151: these notes).
+
 ## Session 13 (2026-12-05): PR queue reviewed, testing moves to contributors
 - **Decided: testing comes with the PR, not from the family's PCs.** Opt-in changes: merged on review plus the
   author's own test. Changes every player gets by default: AMD and NVIDIA, covered by the contributors testing each
