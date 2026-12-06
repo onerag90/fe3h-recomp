@@ -2,10 +2,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "mods.h"
 #include "rt.h"
 
 Module g_modules[4];
 int g_nmodules;
+static uint8_t g_build_id[4][32];  // each module's NSO module id (mods' exefs patches are named after it)
 
 enum { DT_NULL = 0, DT_PLTRELSZ = 2, DT_HASH = 4, DT_STRTAB = 5, DT_SYMTAB = 6, DT_RELA = 7, DT_RELASZ = 8,
        DT_JMPREL = 23, DT_INIT_ARRAY = 25, DT_FINI_ARRAY = 26, DT_INIT_ARRAYSZ = 27, DT_FINI_ARRAYSZ = 28 };
@@ -49,7 +51,7 @@ static uint8_t *read_file(const char *path, size_t *len) {
     return p;
 }
 
-static void load_nso(Module *m, const char *path, uint64_t base) {
+static void load_nso(Module *m, const char *path, uint64_t base, uint8_t build_id[32]) {
     size_t len;
     uint8_t *raw = read_file(path, &len);
     if (!raw || memcmp(raw, "NSO0", 4)) FATAL("cannot load %s\n", path);
@@ -57,6 +59,7 @@ static void load_nso(Module *m, const char *path, uint64_t base) {
     uint32_t seg[3][3];  // file_off, mem_off, size
     for (int i = 0; i < 3; i++) memcpy(seg[i], raw + 0x10 + i * 0x10, 12);
     uint32_t bss = *(uint32_t *)(raw + 0x3C);
+    memcpy(build_id, raw + 0x40, 32);
     uint64_t size = (seg[2][1] + seg[2][2] + bss + 0x3FFF) & ~0x3FFFull;
     plat_commit(base, size);  // inside the guest window: zero-filled, read/write
     for (int i = 0; i < 3; i++) {
@@ -180,7 +183,21 @@ void loader_load(const char *exefs) {
         Module *m = &g_modules[g_nmodules++];
         m->name = mods[i].name;
         snprintf(path, sizeof path, "%s/%s", exefs, m->name);
-        load_nso(m, path, mods[i].base);
+        load_nso(m, path, mods[i].base, g_build_id[g_nmodules - 1]);
     }
+    // Mods' data patches (exefs/<build id>.ips): after loading, before relocating, as Atmosphere's loader applies them
+    ModsImage img[4];
+    for (int i = 0; i < g_nmodules; i++) {
+        Module *m = &g_modules[i];
+        img[i] = (ModsImage){m->name, (uint8_t *)(uintptr_t)m->base, m->size, g_build_id[i], m->text_off, m->text_size,
+                             m->ro_off, m->ro_size, m->data_off, m->data_size};
+    }
+    snprintf(path, sizeof path, "%s", exefs);  // the game files folder: exefs' parent
+    size_t cut = strlen(path);
+    while (cut > 1 && (path[cut - 1] == '/' || path[cut - 1] == '\\')) cut--;  // (trailing separators)
+    while (cut && path[cut - 1] != '/' && path[cut - 1] != '\\') cut--;
+    if (!cut) snprintf(path, sizeof path, ".");                                     // "exefs"
+    else path[cut > 1 && path[cut - 2] != ':' ? cut - 1 : cut] = 0;              // ("/exefs", "C:/exefs": the root)
+    mods_patch_images(path, img, g_nmodules);
     for (int i = 0; i < g_nmodules; i++) relocate(&g_modules[i]);
 }

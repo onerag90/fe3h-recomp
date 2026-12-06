@@ -29,12 +29,29 @@ void mods_note_file(void *ctx, int dir, const char *rel, int replaced);
 // After the layout: what each mod brought, for the log.
 void mods_report(void);
 
+// ---- data patches from a mod's exefs/ folder
+// Atmosphere's layout: <game files>/mods/<name>/exefs/<build id>.ips (IPS or IPS32), the file named after the build id
+// of the module it patches (in hex; trailing zero bytes may be left off), offsets counted from the NSO header (0x100
+// bytes before the module's first byte). Only patches that stay inside a module's data (.rodata, .data, .bss) can
+// apply to the recompiled game: a file that touches .text (the code) is skipped whole, as is one past the module.
+typedef struct {
+    const char *name;           // "main", "sdk", ... (for the log)
+    uint8_t *image;             // the loaded module, before relocation
+    uint64_t size;              // its mapped size
+    const uint8_t *build_id;    // 32 bytes (the NSO header's module id)
+    uint64_t text_off, text_size, ro_off, ro_size, data_off, data_size;  // (data_size: with .bss)
+} ModsImage;
+
+// Applies the enabled mods' data patches (load_order.txt, in load order: later ones win) to the n loaded modules of
+// the game in <game_root>, logging each file. Returns the files applied.
+int mods_patch_images(const char *game_root, const ModsImage *img, int n);
+
 // ---- the start screen's Mods tab (runtime/ui/launcher.mm)
 enum { MOD_TEXT_NONE = 0, MOD_TEXT_US = 1, MOD_TEXT_EU = 2 };  // (bits) the English text a mod changes: US / European
 typedef struct {
     char name[256];               // its folder in <game files>/mods
     int place;                    // 0: off; else its place in the load order (1 first; later ones win)
-    bool has_romfs, has_exefs;    // (exefs: code changes, which can't apply)
+    bool has_romfs, has_exefs;    // (exefs: data patches apply, code changes can't)
     int dlc_packs;                // DLC packs it has files for
     int new_files, replaced_files;    // romfs files: new / at the game's own paths
     int index_changed, index_added;   // update index entries changed / added against the game's

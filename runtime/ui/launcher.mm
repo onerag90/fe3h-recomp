@@ -1222,8 +1222,8 @@ static void mods_describe() {
     g_mod_desc.clear();
     for (auto &m : g_mod_list) {
         std::string d;
-        if (!m.has_romfs && !m.dlc_packs) {
-            d = "No romfs or dlc folder in it: not a mod this can load.";
+        if (!m.has_romfs && !m.dlc_packs && !m.has_exefs) {
+            d = "No romfs, dlc or exefs folder in it: not a mod this can load.";
         } else {
             char b[512];
             if (m.has_romfs) {
@@ -1241,8 +1241,8 @@ static void mods_describe() {
             }
             if (m.text & MOD_TEXT_EU) d += "\n\nChanges the European English text: set Language to English (UK) to see it.";
             if (m.text & MOD_TEXT_US) d += "\n\nChanges the US English text: set Language to English (US) to see it.";
-            if (m.has_exefs) d += "\n\nAlso has code changes (an exefs folder): those can't apply to " RT_APP_NAME ", only "
-                                  "its data is used.";
+            if (m.has_exefs) d += std::string(d.empty() ? "" : "\n\n") + "Has an exefs folder: its patches to the game's data are applied, code changes "
+                                  "can't apply to " RT_APP_NAME ".";
         }
         d += "\n\nLeft / right: off, or its place in the load order. Where two mods change the same thing, the later one "
              "wins. Applies when the game starts.";
@@ -1316,7 +1316,7 @@ extern "C" void launcher_mods_tab(float sc) {  // (menu.mm declares it inside ex
         std::vector<const char *> names;
         for (auto &l : labels) names.push_back(l.c_str());
         int v = m.place;
-        if (!m.has_romfs && !m.dlc_packs) opt_disable_next();
+        if (!m.has_romfs && !m.dlc_packs && !m.has_exefs) opt_disable_next();
         if (opt_choice(m.name, &v, names.data(), (int)names.size(), 0, g_mod_desc[i].c_str(), false) && v != m.place) {
             int old = m.place;
             for (auto &o : g_mod_list) {  // (out of its old place, into the new one)

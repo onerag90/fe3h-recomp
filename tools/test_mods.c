@@ -1,4 +1,5 @@
-// Test of mod stacking (runtime/mods.c, romfs_layout_stack in runtime/romfs_build.c) on made-up folders: no game data.
+// Test of mod stacking (runtime/mods.c, romfs_layout_stack in runtime/romfs_build.c) and mods' exefs data patches on
+// made-up folders and a made-up module: no game data.
 //   make test-mods        (exit 0: passed; works in build/test_mods_tmp, removed afterwards)
 #include "mods.h"
 #include "romfs_build.h"
@@ -246,6 +247,85 @@ int main(void) {
         again[1].place = 0;
         lines = 0;
         CHECK(mods_check_conflicts(T, again, m2, count_line, &lines) == 0, "one mod: no conflicts");
+    }
+
+    // ---- exefs data patches on a made-up module: text 0x000-0x400, rodata 0x400-0x800, data (+bss) 0x800-0xC00
+    {
+        static uint8_t img[0xC00];
+        uint8_t id[32] = {0x89, 0x04, 0x84, 0x49, 0xBA, 0x23, 0x8C, 0x8C, 0xF5, 0x65, 0x51, 0x8B, 0x83, 0xBF, 0x02, 0xD3};
+        ModsImage mod = {"main", img, sizeof img, id, 0, 0x400, 0x400, 0x400, 0x800, 0x400};
+        // Mod A: IPS, the full build id as name: 4 bytes at rodata +0x10 (file offset 0x100 + 0x410), a run of 3 in data
+        const uint8_t ips[] = {'P', 'A', 'T', 'C', 'H', 0x00, 0x05, 0x10, 0x00, 0x04, 1, 2, 3, 4,
+                               0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x03, 0xEE, 'E', 'O', 'F'};
+        put("mods/Mod A/exefs/89048449BA238C8CF565518B83BF02D300000000000000000000000000000000.ips", ips, sizeof ips);
+        puts_("mods/Mod A/exefs/main.npdm", "code");  // (skipped: not a patch)
+        // Mod B: IPS32, short name (16 bytes of the id, lower case): overwrites one byte of A's (later wins), then one
+        // in the header (dropped)
+        const uint8_t ips32[] = {'I', 'P', 'S', '3', '2', 0x00, 0x00, 0x05, 0x10, 0x00, 0x01, 9,
+                                 0x00, 0x00, 0x00, 0x20, 0x00, 0x01, 7, 'E', 'E', 'O', 'F'};
+        put("mods/Mod B/exefs/89048449ba238c8cf565518b83bf02d3.ips", ips32, sizeof ips32);
+        puts_("mods/load_order.txt", "Mod A\nMod B\n");
+        CHECK(mods_patch_images(T, &mod, 1) == 2, "two patch files applied");
+        CHECK(img[0x410] == 9 && img[0x411] == 2 && img[0x413] == 4, "rodata bytes (B's one on top of A's)");
+        CHECK(img[0x800] == 0xEE && img[0x802] == 0xEE && img[0x803] == 0 && img[0x7FF] == 0, "the run in data");
+        CHECK(img[0x20] == 0 && img[0] == 0, "nothing written for the header record");
+
+        // a code patch is skipped whole, even with a data record in it; another version's id; a file cut mid-record
+        memset(img, 0, sizeof img);
+        const uint8_t code[] = {'P', 'A', 'T', 'C', 'H', 0x00, 0x05, 0x10, 0x00, 0x01, 5,
+                                0x00, 0x01, 0x10, 0x00, 0x04, 0x1F, 0x20, 0x03, 0xD5, 'E', 'O', 'F'};
+        put("mods/Mod A/exefs/89048449BA238C8CF565518B83BF02D300000000000000000000000000000000.ips", code, sizeof code);
+        put("mods/Mod B/exefs/89048449ba238c8cf565518b83bf02d3.ips", ips, sizeof ips - 4);  // (the run cut)
+        put("mods/Mod B/exefs/0102030405060708.ips", ips, sizeof ips);
+        CHECK(mods_patch_images(T, &mod, 1) == 0, "nothing applied");
+        uint8_t zero[sizeof img] = {0};
+        CHECK(!memcmp(img, zero, sizeof img), "module unchanged");
+
+        // past the module; a mod that's off isn't read
+        const uint8_t past[] = {'P', 'A', 'T', 'C', 'H', 0x00, 0x0C, 0xFE, 0x00, 0x04, 1, 2, 3, 4, 'E', 'O', 'F'};
+        put("mods/Mod A/exefs/89048449BA238C8CF565518B83BF02D300000000000000000000000000000000.ips", past, sizeof past);
+        put("mods/Mod B/exefs/89048449ba238c8cf565518b83bf02d3.ips", ips, sizeof ips);
+        puts_("mods/load_order.txt", "Mod A\n");
+        CHECK(mods_patch_images(T, &mod, 1) == 0 && !memcmp(img, zero, sizeof img), "past the end: skipped; B off");
+
+        // a record straddling the header (IPS32 at 0xF0, 0x20 bytes: the last 0x10 land at +0); no end mark, but the
+        // file ends after a whole record
+        memset(img, 0, sizeof img);
+        uint8_t straddle[5 + 6 + 0x20];
+        memcpy(straddle, "IPS32\x00\x00\x00\xF0\x00\x20", 11);
+        for (int i = 0; i < 0x20; i++) straddle[11 + i] = (uint8_t)(1 + i);
+        put("mods/Mod A/exefs/89048449BA238C8CF565518B83BF02D300000000000000000000000000000000.ips", straddle,
+            sizeof straddle);
+        CHECK(mods_patch_images(T, &mod, 1) == 0 && img[0] == 0, "straddling record: lands in .text, skipped");
+        mod.text_off = 0x400, mod.text_size = 0;  // (no code at the start, for this one)
+        mod.ro_off = 0, mod.ro_size = 0x800;
+        CHECK(mods_patch_images(T, &mod, 1) == 1 && img[0] == 0x11 && img[0xF] == 0x20 && img[0x10] == 0,
+              "straddling record: the part past the header (%02x %02x)", img[0], img[0xF]);
+        mod.text_off = 0, mod.text_size = 0x400, mod.ro_off = 0x400, mod.ro_size = 0x400;
+        // across sections: text into rodata, rodata into data; a record cut in the middle
+        memset(img, 0, sizeof img);
+        const uint8_t across1[] = {'P', 'A', 'T', 'C', 'H', 0x00, 0x04, 0xFE, 0x00, 0x04, 1, 2, 3, 4, 'E', 'O', 'F'};
+        const uint8_t across2[] = {'P', 'A', 'T', 'C', 'H', 0x00, 0x08, 0xFE, 0x00, 0x04, 1, 2, 3, 4, 'E', 'O', 'F'};
+        const uint8_t midcut[] = {'P', 'A', 'T', 'C', 'H', 0x00, 0x05, 0x10, 0x00, 0x04, 1, 2};
+        const char *pa = "mods/Mod A/exefs/89048449BA238C8CF565518B83BF02D300000000000000000000000000000000.ips";
+        put(pa, across1, sizeof across1);
+        CHECK(mods_patch_images(T, &mod, 1) == 0, "text into rodata: skipped");
+        put(pa, across2, sizeof across2);
+        CHECK(mods_patch_images(T, &mod, 1) == 0, "rodata into data: skipped");
+        put(pa, midcut, sizeof midcut);
+        CHECK(mods_patch_images(T, &mod, 1) == 0 && !memcmp(img, zero, sizeof img), "cut mid-record: skipped");
+
+        // a mod with only an exefs folder is a mod (not "skipped" from the load order)
+        put("mods/Mod C/exefs/89048449BA238C8CF565518B83BF02D3.ips", ips, sizeof ips);
+        puts_("mods/load_order.txt", "Mod C\n");
+        CHECK(mods_patch_images(T, &mod, 1) == 1 && img[0x410] == 1, "exefs-only mod applied");
+        n = mods_romfs_stack(base, &dirs);
+        CHECK(n == 1, "exefs-only mod: nothing in the romfs stack (%d)", n);
+        ModInfo mc[8];
+        int nc = mods_scan(T, mc, 8), found = 0;
+        for (int i = 0; i < nc; i++)
+            if (!strcmp(mc[i].name, "Mod C")) found = mc[i].has_exefs && !mc[i].has_romfs && mc[i].place == 1;
+        CHECK(found, "exefs-only mod in the Mods tab's scan, on");
     }
 
     if (system(cmd)) {}
