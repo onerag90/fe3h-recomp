@@ -95,6 +95,7 @@ typedef struct {
     const ScfBrx **bx;  // per instruction: its BRX's targets (scf_build_cfg_brx), else NULL
     size_t *work;
     size_t nwork;
+    int nbar, nbar_loop, nbar_sub;  // (note) BARs taken as instructions: all, with a PBK / PCNT pending, with a CAL
     char *why;
     size_t whylen;
 } B;
@@ -193,6 +194,7 @@ bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int 
             // (with the switch loop, the barrier waits for every lane at the loop's top instead).
             if (guarded) ok = fail(&b, "predicated barrier at %x", (unsigned)(i * 8));
             else if (s.n[0]) ok = fail(&b, "barrier inside a branch at %x", (unsigned)(i * 8));
+            else b.nbar++, b.nbar_loop += s.n[1] || s.n[2], b.nbar_sub += s.n[3] > 0;
             break;
         case OP_SSY: ok = push(&b, &s, 0, b.tgt[i], i); break;
         case OP_PBK: ok = push(&b, &s, 1, b.tgt[i], i); break;
@@ -328,6 +330,13 @@ bool scf_build_cfg_brx(const uint64_t *code, size_t end, const ScfBrx *brx, int 
         if (bar_at) snprintf(why, whylen, "BAR at %x after a BRX at %x with no SSY", (unsigned)bar_at, (unsigned)brx_at);
         free(vis);
         free(q);
+    }
+    // (note) where its barriers are: one inside a loop that some lanes may leave earlier than others, or in a
+    // subroutine, is the next suspect for wrong results
+    if (ok && b.nbar) {
+        size_t l = strlen(why);
+        snprintf(why + l, whylen - l, "%s%d BAR: %d in a loop, %d in a subroutine", l ? "; " : "", b.nbar, b.nbar_loop,
+                 b.nbar_sub);
     }
     free(b.op); free(b.tgt); free(b.pr); free(b.ng); free(b.st); free(b.seen); free(b.leader); free(b.taken);
     free(b.work); free(b.bx); free(blk);

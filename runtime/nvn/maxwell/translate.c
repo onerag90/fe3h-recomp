@@ -2957,7 +2957,7 @@ static void audit_report(Ctx *c, const uint8_t *blob, size_t max_size, int stage
 static bool scf_translate(Ctx *c, const uint64_t *code, size_t end, const uint8_t *blob, size_t max_size) {
     ShaderInfo *info = c->info;
     ScfCfg g;
-    char why[80];
+    char why[96];
     // (LARECOMP_SCF_BRX) each BRX whose jump table was read, with its targets
     ScfBrx *brx = NULL;
     uint32_t *tbuf = NULL;
