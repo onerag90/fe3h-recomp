@@ -80,6 +80,13 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   between the mods that are on (`mods_check_conflicts`: the same checks as at startup, nothing written), a Language
   row when the mods on need the other English, Add a mod (copies a folder holding romfs/, or a romfs folder) and
   Open mods folder. A mod may bring only DLC files (no romfs). English text detection: `ENG_E` / `ENG_U` in paths.
+- **exefs data patches (0.2.11, 0153; `mods_patch_images` in mods.c, called from loader.c):** `mods/<name>/exefs/<build
+  id>.ips` (IPS or IPS32, Atmosphere's naming and offsets: file offset - 0x100 = module offset) is applied after the
+  modules are loaded and before relocation, when every record lies in the module's .rodata / .data / .bss. A file
+  touching .text or outside the module is skipped whole; another build id, `.pchtxt` and other files are logged and
+  skipped. A mod with only an exefs folder is a mod (Mods tab too). Cheats can't stand in: they run once per frame,
+  after the game has read such tables at startup. First user: a Polish translation (#47, 39 bytes in .rodata);
+  main's build id `89048449BA238C8C...` (1.2.0).
 
 ## Driver quirks met so far
 | Driver | Quirk | What we do |
@@ -88,6 +95,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 | RADV | Very large compute shaders take 10+ s to compile; sessions ended silently while building them. | Skipped by default (`LARECOMP_VK_BIG_CS`). |
 | RADV under Proton | Device name may lack "RADV" ("AMD VANGOGH"). | Detect by driver ID, not name. |
 | NVIDIA (Windows) | Very large compute shaders: memory grew to ~8 GB over 20 min on a 16 GB laptop. | Skipped by default; only AMD's own driver builds them. |
+| NVIDIA 621.01 (Windows), RTX 3050 Ti laptop | The very large compute shaders, structured (Batch B switches): the first build of each takes 3-7 s, the second (another variant of the same shader) 55-93 s, several at once: commit 11.7-15 GB, back to ~6.5 GB once done. The 28,816-instruction one (02e56dfc) never finished its second build (4+ min, 14-15 GB). No freeze, 60 fps throughout (built on a thread). | Switches stay off (2026-12-08, session 14). |
 | NVIDIA | Battle-map units / ground / water in 2x2-pixel blocks right of x = 1024 (guest pixels). The game passes fragment positions through half math (`hx()` → `hpack`/`packHalf2x16`); halves keep no fraction from 1024 up and NVIDIA rounds x + 0.5 to even where AMD truncates. | **Fixed in 0.2.0** (ImJacksLackOfBeetus's `snap_fp16_fragcoord`, translate.c): positions going into half math become floor + 0.25. `LARECOMP_FP16_SNAP` = 2 (default: wherever half math uses the position), 1 (only where every use is half math: left the unit shaders unsnapped and blocky on the RTX 3050 Ti), 0 off; in the translation cache key. Seen fixed: RTX 3050 Ti 1080p 1x; RX 9070 1x / 2x unchanged. 2x on NVIDIA not tested by us (the author tested 2x on an RTX 4090). |
 | AMD proprietary (Windows), 26.8.1 | Very large compute shaders built fresh (not from the driver's cache) never finished in a battle (280+ s); commit grew 7 -> 21 GB (RX 9070), 37 GB (RX 9060 XT, 16 GB: 0xC000012D). | Skipped by default on every GPU since 0.2.2 (`LARECOMP_VK_BIG_CS=1` builds them). Confirmed by `=0`: same battle flat at 7.4 GB (RX 9070, 2026-11-13). |
 | AMD proprietary (Windows), 26.11.2 | A pipeline cache saved by a device with pipeline libraries on, loaded by one without: the start screen draws black, the game faults the GPU (RX 9070). | One cache file per device setup (0110b). |
@@ -130,6 +138,47 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Setting up from a .nsp / .xci** instead of extracted exefs/ + romfs/. Those are encrypted: it needs the player's
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
+
+## Session 14 (2026-12-06 to 08): Batch B tested, exefs data patches, 0.2.11
+- **#43, AMD (MilqueAndToast, RX 9070 XT, 26.11.2, `2be36d50`):** defaults: no difference from 0.2.10 in the matched
+  battle actions (effects not compared one by one), ~6.5 GB both. Switches: no freeze in five runs, commit at most
+  7.3 GB of 32 GB, no light patches on the second launch, 24 compute pipelines prebuilt, no new compute builds. A
+  longer battle met two big shaders not seen in a battle before: 48340528 (10,774 after copying) and 02e56dfc
+  (17,905; 28,816 after copying), AMD builds 24-60 s. Hitches of 240-280 ms fell in frames with new ordinary shader
+  translations, not big compute builds (a guess from the frame lines). Black terrain tiles and units appearing after
+  their rings on a cold start: the usual first-run behaviour, also on 0.2.10 (Brent). Logs and videos on #43.
+- **#43, NVIDIA (Brent's RTX 3050 Ti laptop, 621.01; kajerwhom didn't answer):** defaults: 60 fps, commit flat at
+  ~5.7 GB, big shaders skipped as they should be. Switches: see the NVIDIA 621.01 row in the driver table. Light
+  patches: none on the second launch; shaders that finished building came back from the prewarm in 0.0-0.1 s.
+- **Decided:** the Batch B defaults (0139, 0141, 0147, 0149's past-the-end fix) shipped in 0.2.11. The big-shader
+  switches stay off; building them as a group before any runs isn't workable on NVIDIA as they are (minutes, 10+ GB).
+  Next to try (guesses): one big build at a time (caps the peak, not the time); less copying for 02e56dfc
+  (`LARECOMP_SCF_DUP` grows it from 17,905 to 28,816); why the second variant of each big shader builds 10-20x slower
+  on NVIDIA.
+- **0153, exefs data patches (#47):** see Mods above. Tested: unit tests (`make test-mods`: IPS / IPS32, runs, the
+  header, section edges, cut files, names, load order, exefs-only mods); a test mod on the RX 9070 (16 zero bytes in
+  main's .bss: applied; a file for another build id: skipped; the Mods tab switches on an exefs-only mod); da4vidpl:
+  the Polish translation's patch loaded and he's satisfied (no explicit word yet that the accented letters are fixed).
+  Independent review: fixed the Mods tab refusing exefs-only mods, `set_root` changing the romfs stack's paths, the
+  exefs folder's parent for odd paths, a log line at the 256-file cap, a clean end without an end mark (as Atmosphere).
+- **0154: 0.2.11 (2026-12-08):** 0153, Batch A (0123-0130), Batch B's defaults, the 0147 line, #33 (buffer textures)
+  and #35 (AppImage without AVX2; both merged after the v0.2.10 tag). Release notes keep the slower-development line.
+  Close #47 with the release link.
+- **#44 RecompLauncher (asked for a `recomplauncher.json` in releases):** a launcher that runs the project's own
+  setup on the player's files (`prepare`), checks a Switch dump by build id (`nup_build_id`, no keys), edits TOML /
+  INI / JSON settings, backs up saves. It installs, updates and lists from GitHub releases only. Asked its developers
+  (contact form, 2026-12-07) whether they'd support Forgejo releases. If yes: the JSON file in each release, and no
+  update check when `RECOMPLAUNCHER=1` (their rule). Their guide was read as reference only.
+- **New PRs:** #46 (MilqueAndToast: #34's Windows parts, Get AMD FSR row, shared installer, MSYS2 fetch script; AMD
+  retested; the full DLSS install not tested); #42 (Native AA keeps ground indicators until temporal reconstruction:
+  the dotted yellow tile edge of #41 in DLAA / FSR Native AA / XeSS AA; on by default there; AMD only, DLAA needs
+  NVIDIA). #37 rebased with its CHANGELOG line, AMD retested, still waiting for NVIDIA. #34: MilqueAndToast says the
+  two FSR DLLs are MIT; the Linux loader question stays open.
+- **Waiting on contributors:** kajerwhom (NVIDIA; #37, #42 DLAA, #46 DLSS install, reworks of #38 / #39 / #40) has
+  been quiet since 2026-12-05. Don't pile on more test requests until he answers.
+- **Queue:** 236be602 ("barrier inside a branch at 3e8"); session 12's leftovers (issues 0.2.10 / 0.2.11 answer, #27,
+  #2, the Linux `extracted` detection, #20 / #21); reviews of #46 and #42.
+- Patch numbering continues at 0156 (0155: these notes).
 
 ## Session 13, end (2026-12-06): Batch B out for testing
 - **Pushed:** 0122-0151 on `fe3h`. Test-request issue for the contributors posted (AMD: MilqueAndToast, NVIDIA:
