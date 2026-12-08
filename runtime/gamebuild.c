@@ -75,6 +75,22 @@ static PlatProc spawn(char **argv, const char *log) { return spawn_proc(argv, lo
 static bool g_cfg_stopped;  // (the last run: Windows security settings stopped the generator)
 bool gamebuild_cfg_stopped(void) { return g_cfg_stopped; }
 
+static GameBuildFailKind g_fail_kind;  // (the last run's compiler / linker error, sorted)
+GameBuildFailKind gamebuild_fail_kind(void) { return g_fail_kind; }
+
+static bool has(const char *s, const char *what) { return strstr(s, what) != NULL; }
+
+// Sorts a compiler / linker error line (the first one that says something specific wins).
+static void note_failure(const char *last) {
+    if (g_fail_kind != GAMEBUILD_FAIL_OTHER) return;
+    if (has(last, "NoSpaceLeft") || has(last, "No space left") || has(last, "ENOSPC") || has(last, "DiskQuota") ||
+        has(last, "not enough space") || has(last, "disk is full"))
+        g_fail_kind = GAMEBUILD_FAIL_DISK_FULL;
+    else if (has(last, "checking cache failed") || has(last, "global cache directory") ||
+             has(last, "manifest_create") || has(last, "cache directory"))
+        g_fail_kind = GAMEBUILD_FAIL_COMPILER_CACHE;
+}
+
 // plat_proc_wait without blocking, then forgotten once it has ended
 static int finished(PlatProc p) {
     pthread_mutex_lock(&g_plock);
@@ -348,6 +364,7 @@ static PlatProc start_compile(const Tools *t, const Unit *u) {
 bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size_t why_size) {
     uint64_t t0 = plat_now_ns();
     g_cfg_stopped = false;
+    g_fail_kind = GAMEBUILD_FAIL_OTHER;
     static bool registered;
     if (!registered) registered = true, atexit(end_all);
     Tools t;
@@ -491,6 +508,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
                 char last[300];
                 log_tail(u->log, last, sizeof last);
                 LOG("[gamebuild] compiling %s failed: %s\n", u->src, last);
+                note_failure(last);
                 snprintf(why, why_size, "the game code didn't compile");
                 ok = false;
             }
@@ -573,6 +591,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
             char last[300];
             log_tail(log, last, sizeof last);
             LOG("[gamebuild] linking failed: %s\n", last);
+            note_failure(last);
             snprintf(why, why_size, "the game code didn't link");
             ok = false;
         }

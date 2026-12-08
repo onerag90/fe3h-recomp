@@ -352,16 +352,18 @@ static void set_job(const std::string &s, bool failed = false, const std::string
     pthread_mutex_unlock(&g_lock);
 }
 
-// Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-11>, screenshots)
+// Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-13>, screenshots)
 enum { FAIL_NOT_FOUND = 1, FAIL_UNUSABLE, FAIL_COPY, FAIL_VERSION, FAIL_MISSING, FAIL_BUILD, FAIL_UPDATE_ONLY, FAIL_CFG,
-       FAIL_TOOLS, FAIL_FLAT, FAIL_OWN_COPY };
+       FAIL_TOOLS, FAIL_FLAT, FAIL_OWN_COPY, FAIL_DISK_FULL, FAIL_COMPILER_CACHE, FAIL_COUNT };
 static void set_failure(int k) {
     static const char *const head[] = {"", "No game files found in that folder", "Those files can't be used",
                                        "Setup didn't finish", "Not the right game", "Game files incomplete",
                                        "The game code didn't build", "Only the update's files",
                                        "The game code didn't build", "Files of FE3H Recomp are missing",
                                        "The download was extracted without its folders",
-                                       "That's FE3H Recomp's own copy of the game files"};
+                                       "That's FE3H Recomp's own copy of the game files",
+                                       "The game code didn't build: the disk is full",
+                                       "The game code didn't build"};
     static const char *const hint[] = {
         "",
         "Choose the folder that holds the game files.",
@@ -369,7 +371,8 @@ static void set_failure(int k) {
         "Make sure there's about 12 GB free and try again.",
         "Choose the files of Fire Emblem: Three Houses, version 1.2.0 (the game with its update applied).",
         "Some files are missing. Choose the folder again; if it happens again, copy your extracted game files again.",
-        "Make sure there's about 2 GB free and try again. If it keeps happening, report it on the project's issue page.",
+        "fe3hrecomp.log in the program's folder says why. Try again; if it keeps happening, report it on the project's "
+        "issue page and attach that file.",
         "Those are the files of the 1.2.0 update alone. Extract the base game with the update applied (one romfs "
         "folder holding both) and choose that folder.",
         "The tool that builds the game code was stopped by Windows security settings (Control Flow Guard). If you "
@@ -379,8 +382,13 @@ static void set_failure(int k) {
         "a new, empty folder and run it from there. If your antivirus removed a file, restore it first.",
         "FE3H Recomp's files ended up in one folder. Extract the whole download again into a new, empty folder, "
         "keeping its folders (7-Zip: \"Full pathnames\"; WinRAR: not \"Do not extract paths\"), and run it from there.",
-        "Choose the folder with your own extracted game files (exefs and romfs) instead."};
-    if (k >= 1 && k <= 11) set_job(head[k], true, hint[k]);
+        "Choose the folder with your own extracted game files (exefs and romfs) instead.",
+        "Make sure there's about 2 GB free on the drive with the game files and try again.",
+        "The compiler that builds the game code couldn't use its cache folder. This has been seen when the Windows "
+        "version runs through Wine or Proton (for example on a Steam Deck). Please report it on the project's issue "
+        "page and attach fe3hrecomp.log from the program's folder."};
+    static_assert(sizeof head / sizeof *head == FAIL_COUNT && sizeof hint / sizeof *hint == FAIL_COUNT, "one each");
+    if (k >= 1 && k < FAIL_COUNT) set_job(head[k], true, hint[k]);
 }
 
 static bool is_dir(const std::string &p) {
@@ -509,7 +517,11 @@ static bool build_game_code(void) {
             if (flat) fprintf(stderr, "[launcher] game code: lasgen / zig are next to the program, not in their folders\n");
             set_failure(flat ? FAIL_FLAT : FAIL_TOOLS);
         } else {
-            set_failure(gamebuild_cfg_stopped() ? FAIL_CFG : FAIL_BUILD);
+            GameBuildFailKind kind = gamebuild_fail_kind();
+            set_failure(gamebuild_cfg_stopped()                     ? FAIL_CFG
+                        : kind == GAMEBUILD_FAIL_DISK_FULL          ? FAIL_DISK_FULL
+                        : kind == GAMEBUILD_FAIL_COMPILER_CACHE     ? FAIL_COMPILER_CACHE
+                                                                    : FAIL_BUILD);
         }
     }
     return ok;

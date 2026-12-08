@@ -20,6 +20,13 @@ typedef struct {
 bool gamebuild_run(const char *game_dir, const GameBuildOpts *opts, char *why, size_t why_size);
 // After a failed gamebuild_run: Windows security settings (Control Flow Guard) stopped the generator.
 bool gamebuild_cfg_stopped(void);
+// After a failed gamebuild_run: what the compiler's or linker's error looked like (its last line, in the log).
+typedef enum {
+    GAMEBUILD_FAIL_OTHER,           // anything else (the log has the compiler's message)
+    GAMEBUILD_FAIL_DISK_FULL,       // no space left
+    GAMEBUILD_FAIL_COMPILER_CACHE,  // zig couldn't use its cache folder (seen under Wine / Proton, #50)
+} GameBuildFailKind;
+GameBuildFailKind gamebuild_fail_kind(void);
 // The generator and the compiler are there (shipped builds; a source checkout with tools/venv and clang).
 bool gamebuild_available(void);
 // When it isn't (a release copy): the first of its files not found, relative to the program's folder ("" if none),
