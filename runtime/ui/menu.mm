@@ -848,17 +848,36 @@ static void tab_display(void) {
 #endif
     opt_toggle("Show FPS", &g_settings.show_fps, false, "Shows the frame rate in the top right corner.");
     {   // (nvn/objects.c present_interval_wait; LARECOMP_PRESENT_INTERVAL overrides it for a session)
+#ifdef __APPLE__
         static const char *const fr[] = {"30 (as on the Switch)", "60"};
-        int fi = g_settings.frame_rate == 30 ? 0 : 1;
-        char fd[400];
+        static const int rates[] = {30, 60};
+#else
+        static const char *const fr[] = {"30 (as on the Switch)", "60", "90 (Experimental)", "120 (Experimental)"};
+        static const int rates[] = {30, 60, 90, 120};
+#endif
+        constexpr int count = sizeof rates / sizeof rates[0];
+        constexpr int default_index = 1;
+        int fi = default_index;
+        const int rate = settings_frame_rate();
+        for (int i = 0; i < count; i++) if (rates[i] == rate) fi = i;
+        char fd[512];
         int fn = snprintf(fd, sizeof fd,
                           "The game runs at 30 frames per second on the Switch; here it runs at 60 by default. 30 can "
-                          "be steadier on slower PCs. The game plays at the same speed either way.");
+                          "be steadier on slower PCs."
+#ifndef __APPLE__
+                          " Try 90 or 120 for smoother motion if your PC can keep up. Both are experimental, require "
+                          "game version 1.2.0, and keep the title and loading screens at 30 FPS."
+#endif
+        );
         if (getenv("LARECOMP_PRESENT_INTERVAL")) {
             snprintf(fd + fn, sizeof fd - (size_t)fn, "\n\nSet for this session by LARECOMP_PRESENT_INTERVAL.");
             opt_disable_next();
         }
-        if (opt_choice("Frame rate", &fi, fr, 2, 1, fd)) g_settings.frame_rate = fi ? 60 : 30;
+        if (opt_choice("Frame rate", &fi, fr, count, default_index, fd)) settings_set_frame_rate(rates[fi]);
+#ifndef __APPLE__
+        if (rates[fi] > 60 && rt_fe3h_active_high_rate() < 0)
+            ImGui::TextDisabled("Experimental timing is not active here. Using the game's normal speed.");
+#endif
     }
 #ifndef __APPLE__
     {

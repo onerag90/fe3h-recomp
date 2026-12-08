@@ -72,7 +72,6 @@ typedef struct {
     bool movie_audio;
     bool show_fps;
     int vsync;           // Vulkan presentation, independent of the game frame rate
-    int frame_rate;      // 60 (default: the game's present interval not applied) or 30 (applied, as on the Switch): nvn/objects.c
     bool bg_dim;         // dim the game behind the in-game settings menu (menu.mm); default on
     bool dpad_move;      // the d-pad (and arrow keys) move Link like the stick
     bool rumble;         // controller vibration from the game (runtime/hle/input.c)
@@ -151,6 +150,10 @@ bool settings_native_dynamic_res_active(int effective_upscaler);
 bool settings_native_drs_counter_tick(NativeDrsCounterState *st, uint64_t frame, uint64_t now_ticks,
                                       bool use_synthetic, uint64_t *out_ticks);
 
+int settings_frame_rate(void);
+void settings_set_frame_rate(int rate);
+int settings_game_frame_rate(void);
+int rt_fe3h_active_high_rate(void);  // -1 until the selected timing mode is active
 // The language code to serve the game ("es", "en-US", ...): the setting, or the host locale for LANG_AUTO
 const char *settings_language(void);
 // That code's name for the menu ("Spanish")

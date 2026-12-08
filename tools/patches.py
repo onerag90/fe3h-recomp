@@ -406,6 +406,210 @@ def _frame_steps(gen, a):
 PATCHES[FRAME_STEPS_SITE] = _frame_steps
 
 
+# FE3H 1.2.0 timing sites must dispatch together.
+FRAME_RATE_SITES = {
+    0x70005be4b0: (0x9e790017, "", "extern uint64_t rt_fe3h_frame_period(const Cpu *); "
+                 "c->x[23] = rt_fe3h_frame_period(c);"),
+    0x7000017838: (0xb900016d, "extern uint32_t rt_fe3h_frame_age(const Cpu *, uint32_t); "
+                 "ST32(c->x[11], rt_fe3h_frame_age(c, (uint32_t)c->x[13]));", ""),
+    0x7000515bcc: (0x4ea81d00, "", "extern uint32_t rt_fe3h_frame_delta(uint32_t); "
+                 "uint32_t d = rt_fe3h_frame_delta((uint32_t)c->v[0]); "
+                 "memcpy(&c->v[0], &d, sizeof d); memcpy(&c->v[8], &d, sizeof d);"),
+    # Keep the four tactical cut-in slots and their original seconds step on the same native update.
+    0x7000017d80: (0xd10203ff, "extern _Bool rt_fe3h_field_update_due(void); "
+                 "if (!rt_fe3h_field_update_due()) return;", ""),
+    0x7000178ee8: (0xb9400129, "", "extern uint32_t rt_fe3h_field_countdown_step(uint32_t); "
+                 "c->x[9] = rt_fe3h_field_countdown_step((uint32_t)c->x[9]);"),
+    0x7000161c60: (0x71000508, "extern uint32_t rt_fe3h_field_countdown_step(uint32_t); "
+                 "c->x[8] = subs32(c, (uint32_t)c->x[8], rt_fe3h_field_countdown_step(1));", ""),
+    0x70000b6df0: (0x1e222821, "extern uint32_t rt_fe3h_frame_delta(uint32_t); "
+                 "c->v[2] = rt_fe3h_frame_delta((uint32_t)c->v[2]);", ""),
+    0x70000b83e0: (0xbd44f260, "", "extern uint32_t rt_fe3h_battle_camera_clip_step(uint64_t, uint32_t); "
+                 "c->v[0] = rt_fe3h_battle_camera_clip_step(c->x[19], (uint32_t)c->v[0]);"),
+    0x70000b6d0c: (0x1e202842, "extern uint32_t rt_fe3h_battle_camera_step(uint64_t, uint32_t); "
+                 "c->v[0] = rt_fe3h_battle_camera_step(c->x[19], (uint32_t)c->v[0]);", ""),
+    0x70000b6d8c: (0x5400018d, "extern _Bool rt_fe3h_withdrawal_camera_retirement_due(uint64_t, uint32_t); "
+                  "if (COND_LE(c)) goto L_70000b6dbc; "
+                  "if (!rt_fe3h_withdrawal_camera_retirement_due(c->x[19], (uint32_t)c->x[9])) "
+                  "goto L_70000b6dc0;", ""),
+    0x70000b6d9c: (0xf9004a7f, "", "extern void rt_fe3h_withdrawal_camera_finished(uint64_t); "
+                  "rt_fe3h_withdrawal_camera_finished(c->x[19]);"),
+    0x70000bb588: (0x5400148c, "extern _Bool rt_fe3h_withdrawal_camera_followup_due(uint64_t); "
+                  "if (COND_GT(c) || !rt_fe3h_withdrawal_camera_followup_due(c->x[19])) goto L_70000bb818;", ""),
+    0x70000e660c: (0xbd46c500, "", "extern void rt_fe3h_withdrawal_camera_observed(uint64_t, uint32_t); "
+                 "rt_fe3h_withdrawal_camera_observed(c->x[8] + 0x630, (uint32_t)c->v[0]);"),
+    0x7000600030: (0xf81d0ff5, "extern _Bool rt_fe3h_results_due(const Cpu *); "
+                 "if (!rt_fe3h_results_due(c)) return;", ""),
+    # The attract demo runs the field update. Reclaim the native title interval at its return to state 2.
+    0x70005237e0: (0xb9010268, "", "extern void rt_fe3h_title_enter(void); rt_fe3h_title_enter();"),
+    0x7000523da8: (0xb9015e7f, "", "extern void rt_fe3h_title_begin_entry(uint64_t); "
+                 "rt_fe3h_title_begin_entry(c->x[19]);"),
+    0x7000523db0: (0xb9415e68, "extern _Bool rt_fe3h_title_entry_due(uint64_t); "
+                 "if (!rt_fe3h_title_entry_due(c->x[19])) goto L_70005245d4;", ""),
+    0x700038f550: (0x52000048, "extern void rt_fe3h_overlay_begin(const Cpu *); rt_fe3h_overlay_begin(c);", ""),
+    0x700038f658: (0x4b090109, "extern uint32_t rt_fe3h_overlay_tick(uint64_t, uint32_t, uint32_t); "
+                 "c->x[9] = rt_fe3h_overlay_tick(c->x[0], (uint32_t)c->x[8], (uint32_t)c->x[9]);", ""),
+    0x70005eab34: (0xf9400289, "", "extern void rt_fe3h_finish_exploring_poll(const Cpu *); "
+                 "rt_fe3h_finish_exploring_poll(c);"),
+    0x70005ddef8: (0x6a17013f, "extern uint32_t rt_fe3h_finish_exploring_buttons(const Cpu *); "
+                 "c->x[23] = rt_fe3h_finish_exploring_buttons(c);", ""),
+    0x70006b00f0: (0xb94b7008, "extern _Bool rt_fe3h_finish_exploring_close_due(uint64_t); "
+                 "if (!rt_fe3h_finish_exploring_close_due(c->x[0])) return;", ""),
+    0x7000217e14: (0xb9400a69, "extern _Bool rt_fe3h_finish_exploring_field_due(uint64_t); "
+                 "if (!rt_fe3h_finish_exploring_field_due(c->x[19])) goto L_7000217e3c;", ""),
+    0x7000257d4c: (0xb9400a69, "extern _Bool rt_fe3h_calendar_dispatch_due(uint64_t); "
+                 "if (!rt_fe3h_calendar_dispatch_due(c->x[19])) goto L_7000258284;", ""),
+    0x700025aa1c: (0xb9000a7f, "", "extern void rt_fe3h_calendar_day_begin(uint64_t); "
+                 "rt_fe3h_calendar_day_begin(c->x[19]);"),
+    0x70001eccb0: (0xa9bd57f6, "extern void rt_fe3h_calendar_panel_begin(const Cpu *); "
+                 "rt_fe3h_calendar_panel_begin(c);", ""),
+    0x70002fd3b0: (0xd10603ff, "extern _Bool rt_fe3h_calendar_panel_due(uint64_t); "
+                 "if (!rt_fe3h_calendar_panel_due(c->x[0])) return;", ""),
+    0x7000523dd4: (0x11000508, "extern uint32_t rt_fe3h_title_idle_tick(uint64_t, uint32_t); "
+                 "c->x[8] = rt_fe3h_title_idle_tick(c->x[19], (uint32_t)c->x[8]);", ""),
+    0x70005238a8: (0x11000509, "extern uint32_t rt_fe3h_title_idle_tick(uint64_t, uint32_t); "
+                 "c->x[9] = rt_fe3h_title_idle_tick(c->x[19], (uint32_t)c->x[8]);", ""),
+    0x700050d090: (0xfc1c0fe8, "extern _Bool rt_fe3h_loading_screen_due(uint64_t); "
+                 "if (!rt_fe3h_loading_screen_due(c->x[0])) return;", ""),
+    0x700050d278: (0x910163e0, "extern void rt_fe3h_loading_draw(void); rt_fe3h_loading_draw();", ""),
+    0x70005bd8f0: (0xf81e0ff3, "extern void rt_fe3h_pad_update_begin(uint64_t); "
+                 "rt_fe3h_pad_update_begin(c->x[30]);", ""),
+    0x70005bdce4: (0xb94001ce, "", "extern uint32_t rt_fe3h_pad_repeat_step(uint32_t); "
+                 "c->x[14] = rt_fe3h_pad_repeat_step((uint32_t)c->x[14]);"),
+    # Step the hold ages and publish repeat pulses on the same native input tick.
+    0x70005bdd60: (0x54000083, "extern _Bool rt_fe3h_pad_repeat_due(uint32_t); "
+                 "if (COND_CC(c) || !rt_fe3h_pad_repeat_due((uint32_t)c->x[14])) goto L_70005bdd70;", ""),
+    0x70005bdf08: (0x2a1f03e0, "", "extern uint32_t rt_fe3h_pad_reader_begin(uint64_t, uint32_t); "
+                 "c->x[0] = rt_fe3h_pad_reader_begin(c->x[8], (uint32_t)c->x[1]);"),
+    0x70005bdf14: (0xb940014a, "", "extern uint32_t rt_fe3h_pad_reader_step(uint32_t); "
+                 "c->x[10] = rt_fe3h_pad_reader_step((uint32_t)c->x[10]);"),
+    0x70005bdf5c: (0x2a0c0000, "extern uint32_t rt_fe3h_pad_reader_initial(uint32_t); "
+                 "c->x[12] = rt_fe3h_pad_reader_initial((uint32_t)c->x[12]);", ""),
+    0x70005dc6f8: (0xb9032e68, "extern uint32_t rt_fe3h_interface_tick(uint64_t, uint32_t); "
+                 "c->x[8] = rt_fe3h_interface_tick(c->x[19], (uint32_t)c->x[8]);", ""),
+    # Shared opacity pulse keeps its authored phase step and wrap.
+    0x70005dad24: (0x1e210800, "", "extern uint32_t rt_fe3h_ui_elapsed_ticks(void); "
+                 "if (!rt_fe3h_ui_elapsed_ticks()) c->v[0] = 0;"),
+    # The activity controller uses this age for both answer expiry and its gauge.
+    0x7000238758: (0x11000501, "", "extern uint32_t rt_fe3h_ui_elapsed_ticks(void); "
+                 "c->x[1] = (uint32_t)c->x[8] + rt_fe3h_ui_elapsed_ticks();"),
+    0x70005ee658: (0x1e202840, "extern uint32_t rt_fe3h_dialogue_text_step(const Cpu *); "
+                 "c->v[0] = rt_fe3h_dialogue_text_step(c);", ""),
+    0x70005df264: (0x54000220, "extern _Bool rt_fe3h_forecast_notify_due(uint64_t, uint32_t); "
+                 "if (COND_EQ(c) || !rt_fe3h_forecast_notify_due(c->x[20], (uint32_t)c->x[21])) "
+                 "goto L_70005df2a8;", ""),
+    0x700050e9ac: (0x1e212000, "extern void rt_fe3h_layout_clock_begin(const Cpu *); rt_fe3h_layout_clock_begin(c);", ""),
+    0x700050e9f0: (0xb000acc8, "extern void rt_fe3h_layout_clock_end(void); rt_fe3h_layout_clock_end();", ""),
+    0x700050ea0c: (0x11000508, "extern uint32_t rt_fe3h_playtime_tick(uint64_t, uint32_t); "
+                 "c->x[8] = rt_fe3h_playtime_tick(c->x[19], (uint32_t)c->x[8]);", ""),
+    0x70007da81c: (0xbd402128, "extern void rt_fe3h_calendar_pane_track(const Cpu *); "
+                 "rt_fe3h_calendar_pane_track(c);", ""),
+    0x70007e6b80: (0x1e200820, "extern uint32_t rt_fe3h_layout_delta(uint64_t, uint32_t); "
+                 "c->v[0] = rt_fe3h_layout_delta(c->x[19], (uint32_t)c->v[0]);", ""),
+    0x700050f3d0: (0xf81b0ff9, "extern void rt_fe3h_render_packet_begin(const Cpu *); "
+                 "rt_fe3h_render_packet_begin(c);", ""),
+    0x7000522044: (0x3905267f, "", "extern void rt_fe3h_title_confirm(uint64_t); "
+                 "rt_fe3h_title_confirm(c->x[19]);"),
+    0x7000522100: (0xaa1303e0, "extern _Bool rt_fe3h_title_menu_due(uint64_t); "
+                 "if (!rt_fe3h_title_menu_due(c->x[19])) goto L_7000522110;", ""),
+    0x70005ea654: (0x3904a109, "", "extern void rt_fe3h_title_notice_start(const Cpu *); "
+                 "rt_fe3h_title_notice_start(c);"),
+    0x70006aea40: (0xd10103ff, "extern _Bool rt_fe3h_title_notice_due(uint64_t); "
+                 "if (!rt_fe3h_title_notice_due(c->x[0])) return;", ""),
+    0x70005fb8bc: (0x11000508, "extern uint32_t rt_fe3h_title_fade_step(uint64_t, uint32_t); "
+                 "uint32_t hold = (uint32_t)c->x[8], left = (uint32_t)c->x[9] - hold; "
+                 "uint32_t step = rt_fe3h_title_fade_step(c->x[0], 1); "
+                 "c->x[8] = hold + (step < left ? step : left);", ""),
+    0x70005fb8d0: (0xb9400108, "", "extern uint32_t rt_fe3h_title_fade_step(uint64_t, uint32_t); "
+                 "c->x[8] = rt_fe3h_title_fade_step(c->x[0], (uint32_t)c->x[8]);"),
+    0x70005fba48: (0x290f901f, "", "extern void rt_fe3h_battle_portrait_fade_begin(uint64_t); "
+                 "if (c->x[30] == 0x700049ee38ull || c->x[30] == 0x700049ee78ull) "
+                 "rt_fe3h_battle_portrait_fade_begin(c->x[0]);"),
+    0x7000521fec: (0x79400908, "", "extern uint32_t rt_fe3h_title_confirm_buttons(uint64_t, uint32_t); "
+                 "c->x[8] = rt_fe3h_title_confirm_buttons(c->x[19], (uint32_t)c->x[8]);"),
+    0x70005ee16c: (0xb9400288, "", "extern uint32_t rt_fe3h_dialogue_timer_begin(uint64_t, uint32_t); "
+                 "c->x[8] = rt_fe3h_dialogue_timer_begin(c->x[19], (uint32_t)c->x[8]);"),
+    0x70005ee1b4: (0xb9400288, "", "extern uint32_t rt_fe3h_dialogue_timer_step(uint64_t, uint32_t); "
+                 "c->x[8] = rt_fe3h_dialogue_timer_step(c->x[19], (uint32_t)c->x[8]);"),
+    0x70005eddbc: (0xb942c269, "", "extern uint32_t rt_fe3h_dialogue_release_read(uint64_t, uint32_t); "
+                 "c->x[9] = rt_fe3h_dialogue_release_read(c->x[19], (uint32_t)c->x[9]);"),
+    0x70005edf60: (0xb942c009, "", "extern uint32_t rt_fe3h_dialogue_release_read(uint64_t, uint32_t); "
+                 "c->x[9] = rt_fe3h_dialogue_release_read(c->x[0], (uint32_t)c->x[9]);"),
+    0x7000466b2c: (0x2a0003f6, "",
+                 "extern void rt_fe3h_dialogue_voice_pending(uint64_t, uint32_t); "
+                 "rt_fe3h_dialogue_voice_pending(c->x[19], (uint32_t)c->x[22]);"),
+    0x700046499c: (0x8b080260, "", "extern _Bool rt_fe3h_dialogue_voice_due(uint64_t); "
+                 "if (!rt_fe3h_dialogue_voice_due(c->x[0])) goto L_70004649a4;"),
+    0x7000099710: (0xa9be4ff4, "extern _Bool rt_fe3h_battle_admission_due(uint64_t); "
+                 "if (!rt_fe3h_battle_admission_due(c->x[0])) { c->x[0] = 1; return; }", ""),
+    0x7000099810: (0xb97cc668, "extern _Bool rt_fe3h_battle_admission_due(uint64_t); "
+                 "if (!rt_fe3h_battle_admission_due(c->x[19])) goto L_700009986c;", ""),
+    0x7000097f6c: (0x387b6b29, "extern uint32_t rt_fe3h_battle_actor_cleanup_ready(uint64_t, uint32_t); "
+                 "c->x[0] = rt_fe3h_battle_actor_cleanup_ready(c->x[22], (uint32_t)c->x[0]);", ""),
+    # The battle reads first, then the parent reads the real child completion.
+    # Publish and consume only on their original passes through the UI tick.
+    0x700014269c: (0x340000c8, "extern uint32_t rt_fe3h_ui_elapsed_ticks(void); "
+                 "if (!(uint32_t)c->x[8] || !rt_fe3h_ui_elapsed_ticks()) goto L_70001426b4;", ""),
+    0x700017c0d4: (0xb8696909, "", "extern uint32_t rt_fe3h_ui_elapsed_ticks(void); "
+                 "if ((c->x[9] == 1 || c->x[9] == 2) && !rt_fe3h_ui_elapsed_ticks()) c->x[9] = 0;"),
+    0x700015a1e8: (0x91334100, "", "extern _Bool rt_fe3h_battle_action_due(uint64_t); "
+                 "if (!rt_fe3h_battle_action_due(c->x[0])) goto L_700015a400;"),
+    0x7000642f00: (0xf9002001, "", "extern void rt_fe3h_battle_defeat_request(uint64_t, uint64_t); "
+                 "if (c->x[30] == 0x70000e6464ull) rt_fe3h_battle_defeat_request(c->x[0], c->x[1]);"),
+    0x7000642f10: (0xf81c0ffc, "extern _Bool rt_fe3h_battle_defeat_request_due(uint64_t); "
+                 "if (!rt_fe3h_battle_defeat_request_due(c->x[0])) return;", ""),
+    0x70004a3a08: (0xf000b548, "extern _Bool rt_fe3h_battle_voice_bank_due(uint64_t); "
+                 "if (!rt_fe3h_battle_voice_bank_due(c->x[19] + 0x28)) goto L_70004a3a40;", ""),
+    0x70004a39e8: (0xb9002909, "extern _Bool rt_fe3h_battle_voice_bank_due(uint64_t); "
+                 "if (!rt_fe3h_battle_voice_bank_due(c->x[8] + 0x28)) goto L_70004a3a40;", ""),
+    0x7000161d94: (0xb9000348, "", "extern void rt_fe3h_battle_return_begin(uint64_t); "
+                 "rt_fe3h_battle_return_begin(c->x[26]);"),
+    0x7000161d9c: (0xd000ca35, "extern _Bool rt_fe3h_battle_return_due(uint64_t); "
+                 "if (!rt_fe3h_battle_return_due(c->x[26])) goto L_7000161c7c;", ""),
+    0x7000162aac: (0xd000ca28, "extern _Bool rt_fe3h_battle_cleanup_due(uint64_t); "
+                 "if (!rt_fe3h_battle_cleanup_due(c->x[26])) goto L_7000161c7c;", ""),
+    0x7000051810: (0x7e21d800, "", "extern uint32_t rt_fe3h_battle_model_removal_step(uint64_t, uint32_t); "
+                 "c->v[0] = rt_fe3h_battle_model_removal_step(c->x[19], (uint32_t)c->v[0]);"),
+    0x700018d8d0: (0xf81c0ff7, "extern _Bool rt_fe3h_battle_return_phase_due(uint64_t); "
+                 "if (!rt_fe3h_battle_return_phase_due(c->x[0])) return;", ""),
+    0x700004da58: (0x71000abf, "extern _Bool rt_fe3h_battle_motion_followup_due(uint64_t); "
+                 "if ((uint32_t)c->x[21] == 2 && !rt_fe3h_battle_motion_followup_due(c->x[20])) goto L_700004da74;", ""),
+    0x700004dbd4: (0x1e213800, "extern void rt_fe3h_battle_phase_span(Cpu *, uint64_t); "
+                 "if (c->x[30] == 0x700004d9d4ull) rt_fe3h_battle_phase_span(c, c->x[0]);", ""),
+    0x700004de1c: (0x1e213800, "extern void rt_fe3h_battle_phase_span(Cpu *, uint64_t); "
+                 "rt_fe3h_battle_phase_span(c, c->x[20]);", ""),
+    0x7000057bf8: (0x2d422508, "", "extern void rt_fe3h_battle_motion_lookahead(Cpu *); "
+                 "rt_fe3h_battle_motion_lookahead(c);"),
+    0x7000058140: (0xaa1803e0, "extern _Bool rt_fe3h_battle_clip_commit_due(const Cpu *); "
+                 "if (!rt_fe3h_battle_clip_commit_due(c)) c->x[24] = 0;", ""),
+    0x700004efb0: (0x3901d909, "extern void rt_fe3h_battle_actor_mark(uint64_t); "
+                 "rt_fe3h_battle_actor_mark(c->x[8]);", ""),
+    0x7000057b9c: (0x3901d808, "extern void rt_fe3h_battle_actor_mark(uint64_t); "
+                 "rt_fe3h_battle_actor_mark(c->x[0]);", ""),
+    0x700001aaa8: (0x3941d900, "", "extern uint32_t rt_fe3h_battle_actor_ready(uint64_t, uint64_t, uint32_t); "
+                 "c->x[0] = rt_fe3h_battle_actor_ready(c->x[8], c->x[30], (uint32_t)c->x[0]);"),
+    0x70006837b0: (0xa9be4ff4, "extern _Bool rt_fe3h_battle_level_due(uint64_t); "
+                 "if (!rt_fe3h_battle_level_due(c->x[0])) return;", ""),
+}
+
+# These helpers perform the guest operation with the corrected timing.
+FRAME_RATE_REPLACEMENTS = {
+    0x70005fb8bc, 0x7000161c60, 0x700050ea0c,
+    0x7000017838, 0x7000523dd4, 0x70005238a8, 0x70005bdd60, 0x70005df264, 0x700014269c,
+}
+
+
+def _frame_rate(gen, address):
+    from lifter import emit_asm_batch
+
+    _, before, after = FRAME_RATE_SITES[address]
+    if address in FRAME_RATE_REPLACEMENTS:
+        return "{ " + before + " }"
+    ins = gen.lift(address)
+    original = emit_asm_batch([ins.asm]) if ins.kind == 'asm' else ins.code
+    return "{ " + " ".join(part for part in (before, original, after) if part) + " }"
+
+
 # Digsanity (runtime/hle/digs.c): the shovel's dig commit (f_7000ddc530) spawns the hole actor (ObjHolesDug 0x1cd)
 # through f_7000d228d0(&out, transform x21, zone, &room, ...); right after it the hole (out at [sp+0x10]) and its
 # snapped tile-centre position (x21) tell the runtime which tile was dug - the first dig of a tile gives its item.
@@ -690,6 +894,10 @@ PATCHES = {}
 
 FE3H_MAIN_BUILD_ID = '89048449ba238c8cf565518b83bf02d3'
 FE3H_PATCH_GROUPS = []
+FE3H_PATCH_GROUPS.append((
+    {address: patch[0] for address, patch in FRAME_RATE_SITES.items()},
+    ('op', 'asm', 'bcond', 'blr'), _frame_rate,
+))
 
 
 def fe3h_patches(module):

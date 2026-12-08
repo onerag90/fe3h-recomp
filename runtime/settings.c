@@ -1,5 +1,6 @@
 #include "settings.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,7 +56,6 @@ Settings g_settings = {
     .rumble_strength = 100,
     .show_fps = false,
     .vsync = VSYNC_AUTO,
-    .frame_rate = 60,
     .bg_dim = true,
     .pad_menu_combo = true,
     .inv_keys = true,
@@ -218,10 +218,26 @@ static OutputSize read_output_size(const char *value) {
     return (OutputSize){(int)width, (int)height};
 }
 
+static _Atomic int frame_rate = 60;
+static bool present_interval_override;
+
+int settings_frame_rate(void) {
+    return atomic_load_explicit(&frame_rate, memory_order_relaxed);
+}
+
+int settings_game_frame_rate(void) {
+    return present_interval_override ? 60 : settings_frame_rate();
+}
+
+void settings_set_frame_rate(int rate) {
+    atomic_store_explicit(&frame_rate, rate, memory_order_relaxed);
+}
+
 void settings_load(void) {
     static bool loaded;
     if (loaded) return;
     loaded = true;
+    present_interval_override = getenv("LARECOMP_PRESENT_INTERVAL") != NULL;
     FILE *f = fopen(SETTINGS_FILE, "r");
     if (!f) { fe3h_settings(); return; }
     char line[256];
@@ -249,7 +265,14 @@ void settings_load(void) {
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
         else if (!strcmp(key, "vsync"))
             g_settings.vsync = !strcmp(val, "off") ? VSYNC_OFF : !strcmp(val, "on") ? VSYNC_ON : VSYNC_AUTO;
-        else if (!strcmp(key, "frame_rate")) g_settings.frame_rate = atoi(val) == 30 ? 30 : 60;
+        else if (!strcmp(key, "frame_rate")) {
+            int rate = atoi(val);
+#ifndef __APPLE__
+            if (rate == 90 || rate == 120) settings_set_frame_rate(rate);
+            else
+#endif
+                settings_set_frame_rate(rate == 30 ? 30 : 60);
+        }
         else if (!strcmp(key, "bg_dim")) g_settings.bg_dim = atoi(val) != 0;
         else if (!strcmp(key, "resolution_v2")) res_v2 = true;
         else if (!strcmp(key, "resolution")) {
@@ -384,7 +407,7 @@ void settings_save(void) {
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);
     fprintf(f, "show_fps = %d\n", g_settings.show_fps);
     fprintf(f, "vsync = %s\n", g_settings.vsync == VSYNC_OFF ? "off" : g_settings.vsync == VSYNC_ON ? "on" : "auto");
-    fprintf(f, "frame_rate = %d\n", g_settings.frame_rate);
+    fprintf(f, "frame_rate = %d\n", settings_frame_rate());
     fprintf(f, "bg_dim = %d\n", g_settings.bg_dim);
     fprintf(f, "upscaler = %s\n", g_settings.upscaler == UPSCALE_INTEGER ? "integer" :
                g_settings.upscaler == UPSCALE_METALFX ? "metalfx" : g_settings.upscaler == UPSCALE_FSR1 ? "fsr1" :
