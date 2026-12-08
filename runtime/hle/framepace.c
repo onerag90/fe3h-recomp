@@ -759,12 +759,25 @@ static _Thread_local struct {
     bool pending;
 } battle_move_return;
 
+static _Thread_local uint64_t battle_route_arrival_tick;
+
+void rt_fe3h_battle_route_arrived(uint64_t move, uint64_t count) {
+    if (move != FE3H_BATTLE_MANAGER + 0x5d0 || count != FE3H_BATTLE_MANAGER + 0x5bc ||
+        !fe3h_field_clock_active() || (int32_t)LD32(move) < (int32_t)LD32(count))
+        return;
+    // The pose may reach the endpoint between authored ticks. Assign that
+    // arrival to the next whole tick before the original completion check.
+    battle_route_arrival_tick = field_authored_tick + !field_tick_due;
+}
+
 bool rt_fe3h_battle_route_finish_due(uint64_t move, uint64_t path) {
-    // Integrate along the route on every field pass. Once at the end, the
-    // original solver's completion check belongs to an authored field tick.
-    return move != FE3H_BATTLE_MANAGER + 0x5d0 || path != FE3H_BATTLE_MANAGER + 0x514 ||
-           !fe3h_field_clock_active() || field_tick_due ||
-           (int32_t)LD32(move) < (int32_t)LD32(path + 0xa8);
+    if (move != FE3H_BATTLE_MANAGER + 0x5d0 || path != FE3H_BATTLE_MANAGER + 0x514) return true;
+    if (!fe3h_field_clock_active() || (int32_t)LD32(move) < (int32_t)LD32(path + 0xa8)) {
+        battle_route_arrival_tick = 0;
+        return true;
+    }
+    // Let the original solver see completion on the update after arrival.
+    return field_tick_due && field_authored_tick > battle_route_arrival_tick;
 }
 
 void rt_fe3h_battle_move_return(uint64_t manager) {

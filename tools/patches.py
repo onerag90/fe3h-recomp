@@ -421,6 +421,8 @@ FRAME_RATE_SITES = {
                  "memcpy(&c->v[0], &d, sizeof d);"),
     0x70000d1014: (0x4ea81d00, "extern _Bool rt_fe3h_battle_route_finish_due(uint64_t, uint64_t); "
                  "if (!rt_fe3h_battle_route_finish_due(c->x[20], c->x[21])) { c->x[0] = 0; goto L_70000d1550; }", ""),
+    0x70000d16ec: (0xb9000268, "", "extern void rt_fe3h_battle_route_arrived(uint64_t, uint64_t); "
+                 "rt_fe3h_battle_route_arrived(c->x[19], c->x[21]);"),
     0x700017396c: (0xb93cc668, "", "extern void rt_fe3h_battle_move_return(uint64_t); "
                  "rt_fe3h_battle_move_return(c->x[19]);"),
     # Keep the four tactical cut-in slots and their original seconds step on the same native update.
