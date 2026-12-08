@@ -706,11 +706,11 @@ static void addon_license_popup(AddonKind k, const AddonStatus &s, float scale) 
     ImGui::EndPopup();
 }
 
-// Below the Upscaler row, while the chosen upscaler still needs its vendor's files: the row that gets them
-// (runtime/addons.c), what it's doing, and how it went.
+// Offer AMD setup with FSR 1 selected so the player can install FSR 3 / 4 before choosing it.
+// XeSS and DLSS still show their own setup when selected.
 static void addon_rows(float scale) {
     int u = g_settings.upscaler;
-    if (!UPSCALE_TEMPORAL(u)) return;
+    if (u != UPSCALE_FSR1 && !UPSCALE_TEMPORAL(u)) return;
     AddonKind k = u == UPSCALE_XESS ? ADDON_XESS : u == UPSCALE_DLSS ? ADDON_DLSS : ADDON_FSR;
     AddonStatus s;
     addons_status(k, &s);
@@ -727,7 +727,7 @@ static void addon_rows(float scale) {
                                "itself off again. NVIDIA's licence is shown first: nothing is downloaded unless you accept it."
                      : fsr ? "Downloads AMD's FidelityFX file for AMD FSR 3 / 4 (36 MB) from AMD's GitHub page and puts it next to "
                            "fe3hrecomp.exe. AMD's licence is shown first: nothing is downloaded unless you accept it. Once "
-                           "only; FSR 3 / 4 work right away."
+                           "only; choose AMD FSR 3 or AMD FSR 4 after setup."
                      : xess ? "Downloads XeSS Super Resolution from Intel's GitHub page (78 MB) after you accept Intel's "
                               "licence. Restart the game after installation to use XeSS."
                      : "Downloads NVIDIA's DLSS files (63 MB) from NVIDIA's GitHub page, builds the small bridge the game "
@@ -762,8 +762,7 @@ static void addon_rows(float scale) {
         else if (s.state == ADDON_DONE) addons_cancel(k);  // (clears the message)
     }
     if (s.state == ADDON_WORKING &&
-        opt_action("Cancel", "", "Stops the download. Nothing is changed next to fe3hrecomp.exe; what was already "
-                                 "downloaded is kept for the next try."))
+        opt_action("Cancel", "", "Stops the download before installation. Downloaded files are kept for the next try."))
         addons_cancel(k);
     opt_indent(-1);
     addon_license_popup(k, s, scale);

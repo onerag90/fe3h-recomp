@@ -82,7 +82,7 @@ static const Addon k_addons[ADDON_COUNT] = {
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static AddonStatus g_st[ADDON_COUNT];
 static char *g_license[ADDON_COUNT];
-static volatile int g_cancel[ADDON_COUNT];
+static _Atomic bool g_cancel[ADDON_COUNT];
 static int g_done[ADDON_COUNT];       // set when its files went in (the next start, or right away: addons_ready)
 static bool g_committed[ADDON_COUNT];  // the files are going in: too late to cancel (under g_lock)
 
@@ -466,7 +466,7 @@ void addons_get_license(AddonKind k) {
 void addons_accept(AddonKind k) {
     AddonStatus s;
     addons_status(k, &s);
-    if (s.state != ADDON_LICENSE || addons_busy()) return;
+    if (s.state != ADDON_LICENSE || !addons_supported(k) || addons_busy()) return;
     start(k, true);
 }
 
