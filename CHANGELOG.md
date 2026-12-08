@@ -10,7 +10,11 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - **Linux (community-maintained):** the AppImage always keeps its game files, saves and settings in
   `~/.local/share/fe3hrecomp`, whichever folder it's started from. Before, starting it from a folder that held an
   `extracted` folder used that folder instead, so saves seemed to disappear or change. (#48)
-- Battle-map selection borders look smoother when using native-resolution anti-aliasing.
+- - Battle-map selection borders look smoother in the native-resolution anti-aliasing modes (DLAA, FSR Native AA,
+  XeSS AA). (#41, by MilqueAndToast)
+- The start screen and the F1 menu follow your A and B face-button bindings for Confirm and Back. (by MilqueAndToast)
+- **Windows:** with AMD FSR 1 selected, Settings > Video offers Get AMD FSR, so FSR 3 / 4 can be installed before
+  choosing them. (by MilqueAndToast)
 
 ## 0.2.11 (2026-12-08)
 

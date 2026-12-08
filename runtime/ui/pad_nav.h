@@ -2,10 +2,55 @@
 // From upstream LAS Recomp 99831c7, 619deb9 and 2f33c27, as small inline helpers (one copy per screen).
 #pragma once
 #include <SDL3/SDL.h>
+#include <array>
 #include <atomic>
 #include <math.h>
+#include <utility>
+#include "../input_bind.h"
 #include "imgui.h"
 #include "imgui_internal.h"  // (ImGuiKey_Gamepad_BEGIN / END)
+
+static inline bool is_face_button(int button) {
+    return button >= SDL_GAMEPAD_BUTTON_SOUTH && button <= SDL_GAMEPAD_BUTTON_NORTH;
+}
+
+struct MenuFaceBindings {
+    int confirm = SDL_GAMEPAD_BUTTON_EAST;
+    int back = SDL_GAMEPAD_BUTTON_SOUTH;
+};
+
+static inline MenuFaceBindings face_bindings(bool remap = true) {
+    if (remap) {
+        int confirm = bind_prompt_host(BIND_A), back = bind_prompt_host(BIND_B);
+        // Use a distinct face-button pair so the menus keep their navigation and recovery controls.
+        if (is_face_button(confirm) && is_face_button(back) && confirm != back) return {confirm, back};
+    }
+    return {};
+}
+
+static inline std::array<ImGuiKey, 4> face_keys(MenuFaceBindings bindings) {
+    std::array<ImGuiKey, 4> keys = {ImGuiKey_GamepadFaceRight, ImGuiKey_GamepadFaceDown,
+                                    ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceUp};
+    // Swap the displaced keys too, so text entry and window navigation retain their other face buttons.
+    std::swap(keys[SDL_GAMEPAD_BUTTON_EAST], keys[bindings.confirm]);
+    int old_back = bindings.confirm == SDL_GAMEPAD_BUTTON_SOUTH ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
+    std::swap(keys[old_back], keys[bindings.back]);
+    return keys;
+}
+
+static inline ImGuiKey ui_pad_navigation_key(int button) {
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return ImGuiKey_GamepadDpadUp;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return ImGuiKey_GamepadDpadDown;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return ImGuiKey_GamepadDpadLeft;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return ImGuiKey_GamepadDpadRight;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return ImGuiKey_GamepadL1;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return ImGuiKey_GamepadR1;
+    case SDL_GAMEPAD_BUTTON_START: return ImGuiKey_GamepadStart;
+    case SDL_GAMEPAD_BUTTON_BACK: return ImGuiKey_GamepadBack;
+    default: return ImGuiKey_None;
+    }
+}
 
 // The left stick as one direction (0 left, 1 right, 2 up, 3 down, -1 none). Only the direction pushed furthest counts,
 // pressed past half way and held until under 0.3: a tilt near the edge no longer flickers into many presses, and a push
@@ -54,3 +99,17 @@ static inline void ui_pad_release_all(ImGuiIO &io, UiStick &s) {
     for (int k = ImGuiKey_Gamepad_BEGIN; k < ImGuiKey_Gamepad_END; k++)
         io.KeysData[k - ImGuiKey_NamedKey_BEGIN].AnalogValue = 0;
 }
+
+struct UiMenuPad {
+    std::array<ImGuiKey, 4> faces = face_keys({});
+    bool capturing = false;
+
+    void sync(ImGuiIO &io, UiStick &stick, bool remap = true) {
+        auto current = face_keys(face_bindings(remap));
+        bool capture = bind_capture_active(NULL, NULL, NULL);
+        // Capture can swallow releases, and Reset can remap a face button while it is still down.
+        if (capture != capturing || current != faces) ui_pad_release_all(io, stick);
+        faces = current;
+        capturing = capture;
+    }
+};

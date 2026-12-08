@@ -72,7 +72,7 @@ static std::atomic<bool> g_want_fullscreen_apply{false};
 #endif
 
 struct QEvent {
-    enum { KEY, ANALOG, MOUSE_POS, MOUSE_BUTTON, WHEEL, TEXT, RELEASE_ALL } kind;
+    enum { KEY, PAD_FACE, ANALOG, MOUSE_POS, MOUSE_BUTTON, WHEEL, TEXT, RELEASE_ALL } kind;
     ImGuiKey key;
     bool down;
     float value, x, y;
@@ -147,25 +147,6 @@ static ImGuiKey key_from_scancode(SDL_Scancode sc) {
     case SDL_SCANCODE_Z: return ImGuiKey_Z;
     case SDL_SCANCODE_Q: return ImGuiKey_Q;  // previous tab
     case SDL_SCANCODE_E: return ImGuiKey_E;  // next tab
-    default: return ImGuiKey_None;
-    }
-}
-
-// Nintendo layout: the right face button (A) confirms, the bottom one (B) goes back.
-static ImGuiKey key_from_pad(Uint8 b) {
-    switch (b) {
-    case SDL_GAMEPAD_BUTTON_EAST: return ImGuiKey_GamepadFaceDown;   // activate
-    case SDL_GAMEPAD_BUTTON_SOUTH: return ImGuiKey_GamepadFaceRight; // cancel / back
-    case SDL_GAMEPAD_BUTTON_NORTH: return ImGuiKey_GamepadFaceUp;
-    case SDL_GAMEPAD_BUTTON_WEST: return ImGuiKey_GamepadFaceLeft;
-    case SDL_GAMEPAD_BUTTON_DPAD_UP: return ImGuiKey_GamepadDpadUp;
-    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return ImGuiKey_GamepadDpadDown;
-    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return ImGuiKey_GamepadDpadLeft;
-    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return ImGuiKey_GamepadDpadRight;
-    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return ImGuiKey_GamepadL1;
-    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return ImGuiKey_GamepadR1;
-    case SDL_GAMEPAD_BUTTON_START: return ImGuiKey_GamepadStart;
-    case SDL_GAMEPAD_BUTTON_BACK: return ImGuiKey_GamepadBack;
     default: return ImGuiKey_None;
     }
 }
@@ -285,8 +266,13 @@ bool menu_handle_event(const SDL_Event *e) {
             return true;
         }
         if (!capturing()) return false;
-        ImGuiKey k = key_from_pad(e->gbutton.button);
-        if (k != ImGuiKey_None) { QEvent q = {}; q.kind = QEvent::KEY; q.key = k; q.down = down; push(q); }
+        int button = e->gbutton.button;
+        if (is_face_button(button)) {
+            QEvent q = {}; q.kind = QEvent::PAD_FACE; q.button = button; q.down = down; push(q);
+        } else {
+            ImGuiKey k = ui_pad_navigation_key(button);
+            if (k != ImGuiKey_None) { QEvent q = {}; q.kind = QEvent::KEY; q.key = k; q.down = down; push(q); }
+        }
         return true;
     }
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
@@ -536,12 +522,12 @@ static void drain_events(ImGuiIO &io) {
     std::vector<QEvent> ev;
     ev.swap(q_events);
     pthread_mutex_unlock(&q_lock);
-    // a rebind (Controls tab) takes every release while it waits: the confirm press that started it, a stick let go
-    static bool capture_was;
-    if (bind_capture_active(NULL, NULL, NULL) != capture_was) capture_was = !capture_was, ui_pad_release_all(io, g_stick);
+    static UiMenuPad pad;
+    pad.sync(io, g_stick, g_open.load() && g_kbd.load() != 1);
     for (const QEvent &q : ev) {
         switch (q.kind) {
         case QEvent::KEY: io.AddKeyEvent(q.key, q.down); break;
+        case QEvent::PAD_FACE: io.AddKeyEvent(pad.faces[q.button], q.down); break;
         case QEvent::ANALOG: {
             bool lstick = q.key == ImGuiKey_GamepadLStickUp || q.key == ImGuiKey_GamepadLStickDown ||
                           q.key == ImGuiKey_GamepadLStickLeft || q.key == ImGuiKey_GamepadLStickRight;
@@ -1183,7 +1169,8 @@ static void tab_about(void) {
     header("Menu");
     ImGui::TextUnformatted("Open / close this menu:  F1, Esc, the controller's Home / Xbox / PlayStation button, or Back + Start");
     ImGui::TextUnformatted("(Back + Start: not while L / R are held - the game's soft reset - or when turned off above)");
-    ImGui::TextUnformatted("Switch tabs:  L / R  (Q / E)        Back:  B  (Esc)");
+    int back = face_bindings().back;
+    ImGui::Text("Switch tabs:  L / R  (Q / E)        Back:  %s  (Esc)", bind_pad_label(back, bind_label_family()));
     ImGui::TextUnformatted("Fullscreen:  F11 / Alt+Enter");
 }
 

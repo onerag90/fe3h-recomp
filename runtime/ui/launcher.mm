@@ -898,27 +898,6 @@ static bool menu_item(const char *label, bool enabled, bool *hovered = NULL, con
     return clicked;
 }
 
-// Controllers, as in the in-game menu (runtime/ui/menu.mm): read straight from SDL, Nintendo layout - the right face
-// button (A) confirms, the bottom one (B) goes back; d-pad / left stick move. (ImGui's own SDL gamepad handling is
-// switched off: it used the Xbox layout and, per the user, didn't work on the start screen.)
-static ImGuiKey launcher_pad_key(Uint8 b) {
-    switch (b) {
-    case SDL_GAMEPAD_BUTTON_EAST: return ImGuiKey_GamepadFaceDown;   // A: activate
-    case SDL_GAMEPAD_BUTTON_SOUTH: return ImGuiKey_GamepadFaceRight; // B: back
-    case SDL_GAMEPAD_BUTTON_NORTH: return ImGuiKey_GamepadFaceUp;
-    case SDL_GAMEPAD_BUTTON_WEST: return ImGuiKey_GamepadFaceLeft;
-    case SDL_GAMEPAD_BUTTON_DPAD_UP: return ImGuiKey_GamepadDpadUp;
-    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return ImGuiKey_GamepadDpadDown;
-    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return ImGuiKey_GamepadDpadLeft;
-    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return ImGuiKey_GamepadDpadRight;
-    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return ImGuiKey_GamepadL1;
-    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return ImGuiKey_GamepadR1;
-    case SDL_GAMEPAD_BUTTON_START: return ImGuiKey_GamepadStart;
-    case SDL_GAMEPAD_BUTTON_BACK: return ImGuiKey_GamepadBack;
-    default: return ImGuiKey_None;
-    }
-}
-
 static void launcher_pad_open_all(void) {
     int n = 0;
     SDL_JoystickID *ids = SDL_GetGamepads(&n);
@@ -928,8 +907,8 @@ static void launcher_pad_open_all(void) {
 }
 
 static UiStick g_stick;  // (the left stick as one direction: pad_nav.h)
-// true when the event was a controller event (handled here)
-static bool launcher_pad_event(const SDL_Event &e) {
+// Feed SDL controller events through the same menu mapping as the in-game overlay.
+static bool launcher_pad_event(const SDL_Event &e, UiMenuPad &pad) {
     ImGuiIO &io = ImGui::GetIO();
     switch (e.type) {
     case SDL_EVENT_GAMEPAD_ADDED:
@@ -937,7 +916,9 @@ static bool launcher_pad_event(const SDL_Event &e) {
         io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
         return true;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP: {
-        ImGuiKey k = launcher_pad_key(e.gbutton.button);
+        pad.sync(io, g_stick);
+        int button = e.gbutton.button;
+        ImGuiKey k = is_face_button(button) ? pad.faces[button] : ui_pad_navigation_key(button);
         if (k != ImGuiKey_None) io.AddKeyEvent(k, e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
         return true;
     }
@@ -1562,6 +1543,7 @@ extern "C" void launcher_run(const char *root) {
         fprintf(stderr, "[launcher] delete %.1f GB: %s -> %s\n", gb, ok ? "ok" : "refused", status.c_str());
         if (!status.empty()) { g_bg = 0; page = SETUP; }
     }
+    UiMenuPad pad;
     while (!play) {
         menu_apply_window_requests(win);  // (the Video tab's Fullscreen)
         {  // no update while the setup / a game-code build uses the program folder's helpers (lasgen, zig)
@@ -1589,7 +1571,7 @@ extern "C" void launcher_run(const char *root) {
         while (SDL_PollEvent(&e)) {
             menu_window_event(&e);
             if (page == SETTINGS && bind_capture_event(&e)) continue;  // (waiting for a new binding: controls_ui.mm)
-            if (!launcher_pad_event(e)) ImGui_ImplSDL3_ProcessEvent(&e);
+            if (!launcher_pad_event(e, pad)) ImGui_ImplSDL3_ProcessEvent(&e);
             if (e.type == SDL_EVENT_QUIT) exit(0);
         }
         // extraction finished: re-check, load the background
@@ -1637,10 +1619,7 @@ extern "C" void launcher_run(const char *root) {
             // controller presses launcher_pad_event fed in and turns gamepad navigation off: set it again while a
             // controller is connected
             if (SDL_HasGamepad()) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-            {   // a rebind takes every release while it waits (controls_ui.mm): nothing held when it starts or ends
-                static bool capture_was;
-                if (bind_capture_active(NULL, NULL, NULL) != capture_was) capture_was = !capture_was, ui_pad_release_all(io, g_stick);
-            }
+            pad.sync(io, g_stick);
             ui_nav_repeat(io, ui_text_busy());
             ImGui::NewFrame();
 
@@ -1843,10 +1822,13 @@ extern "C" void launcher_run(const char *root) {
                     if (prep_cancelling) snprintf(line, sizeof line, "Cancelling...");
                     else if (ph == 1) snprintf(line, sizeof line, "Reading the game files, building shaders: %d so far   %d%%", done, (int)(f * 100));
                     else snprintf(line, sizeof line, "Building shaders: %d of %d   %d%%", done, total, (int)(f * 100));
-                    static const char *const notes[] = {"This only needs to be done once and may take a few minutes.",
-                                                        "Experimental: some battle effects can't be prepared yet, the first",
-                                                        "battle may still stutter once; it's smooth from the second time on.",
-                                                        "B / Esc: cancel and play now (shaders are then built as you play)."};
+                    char cancel_note[160];
+                    snprintf(cancel_note, sizeof cancel_note, "%s / Esc: cancel and play now (shaders are then built as you play).",
+                             bind_pad_label(face_bindings().back, bind_label_family()));
+                    const char *const notes[] = {"This only needs to be done once and may take a few minutes.",
+                                                 "Experimental: some battle effects can't be prepared yet, the first",
+                                                 "battle may still stutter once; it's smooth from the second time on.",
+                                                 cancel_note};
                     const int nnotes = 4;
                     float fgs = ImGui::GetIO().FontGlobalScale;
                     float tfs = g_font_menu->FontSize * fgs * 0.75f, sfs = g_font_small->FontSize * fgs * 0.85f;
