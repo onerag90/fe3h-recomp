@@ -88,8 +88,15 @@ void rt_paths_init(void) {
     }
     char root[1024];
     const char *env = getenv("LARECOMP_DATA_ROOT");
+    // Started as an AppImage (its runtime sets $APPIMAGE): always the one data folder below, whichever folder it was
+    // started from. Before, an extracted/ in the starting folder made that folder the data root (dev mode), so saves and
+    // settings changed with the folder a player started it from (#48), and a player's own dump named extracted/ could
+    // become the data root.
+    const char *appimage = getenv("APPIMAGE");
+    bool packaged = appimage && *appimage;
+    bool start_has_extracted = is_dir("extracted");
     if (env && *env) snprintf(root, sizeof root, "%s", env);
-    else if (is_dir("extracted")) snprintf(root, sizeof root, "%s", g_start), g_dev = true;  // dev / portable: as before
+    else if (start_has_extracted && !packaged) snprintf(root, sizeof root, "%s", g_start), g_dev = true;  // a source checkout
     else {
 #ifdef _WIN32
         snprintf(root, sizeof root, "%s", g_exe_dir);
@@ -117,6 +124,9 @@ void rt_paths_init(void) {
     }
     if (!getcwd(g_root, sizeof g_root)) snprintf(g_root, sizeof g_root, "%s", root);
     fprintf(stderr, "[paths] data: %s\n", g_root);
+    if (packaged && start_has_extracted && !(env && *env) && !path_eq(g_start, g_root))
+        fprintf(stderr, "[paths] the starting folder %s has an extracted/ folder: not used (the AppImage keeps its data "
+                "in the folder above; LARECOMP_DATA_ROOT=<folder> chooses another)\n", g_start);
 }
 
 const char *rt_data_root(void) { return g_root; }

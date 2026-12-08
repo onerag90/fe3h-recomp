@@ -7,6 +7,9 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - When the game code doesn't build, the start screen no longer always says to free up 2 GB: it says so only when the
   disk is full, names the compiler's cache problem seen under Wine / Proton (Steam Deck), and otherwise points to the
   log. (#50)
+- **Linux (community-maintained):** the AppImage always keeps its game files, saves and settings in
+  `~/.local/share/fe3hrecomp`, whichever folder it's started from. Before, starting it from a folder that held an
+  `extracted` folder used that folder instead, so saves seemed to disappear or change. (#48)
 
 ## 0.2.11 (2026-12-08)
 
