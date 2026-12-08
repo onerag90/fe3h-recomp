@@ -2,15 +2,40 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.2.11 (2026-12-08)
 
-- Setting up the game files can no longer damage your own copy of the game when one of its files is open in
-  another program: setup stops with an error instead.
+### Mods
+- **Data patches in a mod's `exefs` folder** (`.ips` files, as for Atmosphere) are applied now, such as the ones some
+  translations include. Patches that change the game's code still can't apply, and the log says which files were
+  skipped. A mod with only an `exefs` folder can be switched on in the Mods tab. (reported and tested by da4vidpl)
+
+### Controls
 - **Menus with a controller:** the left stick moves the cursor one row at a time in the F1 menu too (it used to scroll
   the list), a held direction scrolls slower, and nothing stays "held" after closing the menu or changing a binding.
-- **Mods:** patches to the game's data in a mod's `exefs` folder (`.ips` files, as for Atmosphere) are applied now,
-  such as the ones some translations include. Patches that change the game's code still can't apply, and the log
-  says which files were skipped.
+  (from the base project, LAS Recomp)
+
+### Fixes
+- Setting up the game files can no longer damage your own copy of the game when one of its files is open in
+  another program: setup stops with an error instead. (from LAS Recomp)
+- After one session with the test switch `LARECOMP_VK_BIG_CS=1`, the very large battle-effect shaders were built and
+  used in every later session too, even with the switch off. Now they're only used while it's on. This was probably
+  in 0.2.10 as well.
+- Shader translation: jump tables are read further back and local memory is sized for some compute shaders.
+  No visible change is expected; a few shaders are translated again once after updating.
+- Buffer textures no longer request an image use some GPUs don't allow (reported by Vulkan's validation; no visible
+  problem known). (by MilqueAndToast)
+- From LAS Recomp: if the game code setup can't start with a Windows protection on, it retries with it off (seen on
+  Windows on ARM).
+
+### Linux (community-maintained)
+- The AppImage also runs on CPUs without AVX2, choosing the right game code for the CPU. (by MilqueAndToast)
+
+### For testers
+- The very large battle-effect shaders can be built with test switches (`LARECOMP_SCF_BAR=1`, `LARECOMP_SCF_BRX=1`,
+  `LARECOMP_SCF_DUP=1`, `LARECOMP_VK_BIG_CS=1`), all off by default. On NVIDIA they still take minutes and a lot of
+  memory to build, so they stay off for now.
+- New log and test switches: `LARECOMP_VK_PIPELINE_CACHE=0`, `LARECOMP_VK_SHADER_STATS=1`, `LARECOMP_DEPTH_CLAMP=1`,
+  `LARECOMP_BUFTEX_LOG=1`, `LARECOMP_BRX_LOG=1`.
 
 ## 0.2.10 (2026-12-05)
 
