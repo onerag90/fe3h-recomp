@@ -415,6 +415,10 @@ FRAME_RATE_SITES = {
     0x7000515bcc: (0x4ea81d00, "", "extern uint32_t rt_fe3h_frame_delta(uint32_t); "
                  "uint32_t d = rt_fe3h_frame_delta((uint32_t)c->v[0]); "
                  "memcpy(&c->v[0], &d, sizeof d); memcpy(&c->v[8], &d, sizeof d);"),
+    # The shared tactical route solver takes the original speed multiplier as a field step.
+    0x7000173618: (0x4ea81d00, "", "extern uint32_t rt_fe3h_frame_delta(uint32_t); "
+                 "uint32_t d = rt_fe3h_frame_delta((uint32_t)c->v[0]); "
+                 "memcpy(&c->v[0], &d, sizeof d);"),
     # Keep the four tactical cut-in slots and their original seconds step on the same native update.
     0x7000017d80: (0xd10203ff, "extern _Bool rt_fe3h_field_update_due(void); "
                  "if (!rt_fe3h_field_update_due()) return;", ""),
