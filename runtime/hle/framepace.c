@@ -753,10 +753,41 @@ bool rt_fe3h_forecast_notify_due(uint64_t panel, uint32_t idle) {
            LD64(panel + 0xb0) != 0x7000142450ull || LD64(panel + 0xb8);
 }
 
+static _Thread_local struct {
+    uint64_t tick;
+    uint32_t phase;
+    bool pending;
+} battle_move_return;
+
+bool rt_fe3h_battle_route_finish_due(uint64_t move, uint64_t path) {
+    // Integrate along the route on every field pass. Once at the end, the
+    // original solver's completion check belongs to an authored field tick.
+    return move != FE3H_BATTLE_MANAGER + 0x5d0 || path != FE3H_BATTLE_MANAGER + 0x514 ||
+           !fe3h_field_clock_active() || field_tick_due ||
+           (int32_t)LD32(move) < (int32_t)LD32(path + 0xa8);
+}
+
+void rt_fe3h_battle_move_return(uint64_t manager) {
+    if (manager != FE3H_BATTLE_MANAGER || !fe3h_field_clock_active()) return;
+    battle_move_return.tick = field_authored_tick;
+    battle_move_return.phase = LD32(FE3H_BATTLE_PHASE);
+    battle_move_return.pending = true;
+}
+
 // The manager consumes these handoffs on the update after their owners publish them.
 bool rt_fe3h_battle_admission_due(uint64_t manager) {
-    if (manager != FE3H_BATTLE_MANAGER || !fe3h_field_clock_active()) return true;
+    if (manager != FE3H_BATTLE_MANAGER) return true;
+    if (!fe3h_field_clock_active()) {
+        battle_move_return.pending = false;
+        return true;
+    }
     const uint32_t phase = LD32(FE3H_BATTLE_PHASE), pending = LD32(manager + 0x3cc4);
+    if (battle_move_return.pending) {
+        if (phase == battle_move_return.phase && pending == 2 &&
+            (!field_tick_due || battle_move_return.tick == field_authored_tick))
+            return false;
+        battle_move_return.pending = false;
+    }
     if (phase == 10 && pending == 14 && battle_return.state && LD32(battle_return.state) == 26)
         return field_tick_due && battle_return.cleanup_tick != field_authored_tick;
     if (phase == 14 && pending == 0 && LD32(manager + 0x3cc8) == 10)
