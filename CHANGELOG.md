@@ -10,6 +10,7 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - **Linux (community-maintained):** the AppImage always keeps its game files, saves and settings in
   `~/.local/share/fe3hrecomp`, whichever folder it's started from. Before, starting it from a folder that held an
   `extracted` folder used that folder instead, so saves seemed to disappear or change. (#48)
+- Battle-map selection borders look smoother when using native-resolution anti-aliasing.
 
 ## 0.2.11 (2026-12-08)
 

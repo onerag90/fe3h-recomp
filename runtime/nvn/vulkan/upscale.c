@@ -99,8 +99,8 @@ static bool late_cut_enabled(void) {
     return enabled;
 }
 
-// The current evaluate occurs at the cut. Only a successfully presented
-// subnative scene can qualify the next frame to move its cut.
+// The current evaluate occurs at the cut. A successfully presented native-size
+// or subnative scene can qualify the next frame to move its cut.
 static struct {
     int requested_provider, quality;
     bool ready;
@@ -1896,7 +1896,8 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
     g.out_h = oh;
     g.ui_w = ui_ow; g.ui_h = ui_oh;
     g.ui_nearest = ui_nearest;
-    scene_boundary.ready = ok && b->width < ow && b->height < oh &&
+    scene_boundary.ready = ok && ((b->width < ow && b->height < oh) ||
+                                  (b->width == ow && b->height == oh)) &&
                            scene_boundary.requested_provider == g_settings.upscaler &&
                            scene_boundary.quality == temporal_quality();
     ui.retained = output_ui;
