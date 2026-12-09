@@ -26,6 +26,13 @@ Reference sections first; then the sessions and releases, newest first.
   unless the contributor declines.
 - **Logs:** `fe3hrecomp.log` in the program folder (release builds; the previous three kept as `.1` to `.3`), or
   `run.log` when run from the shell with `--play > run.log 2>&1`. The log never contains game code.
+- **Rebuilding after `tools/` changes:** plain `make` doesn't regenerate the game code. It re-links the old generated
+  objects under the new GAMELIB_ID, so the start screen sees nothing to rebuild either (session 14: #38's setting was
+  missing from `build/fe3hgame.dll`). After anything changes `tools/` (a pull or merge, or switching to a PR branch and
+  back), run `make gen-main` before `make -j$(nproc)`. Check: `objdump -p build/fe3hgame.dll | grep -i <function>`.
+- **Testing a PR locally:** `git fetch forgejo pull/N/head:prN-test`, `git checkout prN-test`, `make gen-main`,
+  `make -j$(nproc)`; back with `git checkout fe3h`, `git branch -D prN-test`, `make gen-main`, `make -j$(nproc)`. A PR
+  based on an older `fe3h` lacks later merges, so regenerate both ways. Merging stays a squash on Forgejo.
 
 ## Game data
 - Game version 1.2.0, the player's own dump: `extracted/exefs` and `extracted/romfs` (3,696 files in a clean copy).
@@ -138,6 +145,42 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Setting up from a .nsp / .xci** instead of extracted exefs/ + romfs/. Those are encrypted: it needs the player's
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
+
+## Session 14, later (2026-12-08 / 09): fixes and merges, #58 tested
+- **Pushed:** 0156 (58c64ee8, #50: the start screen says why the game code didn't build: disk full, the compiler's
+  cache, or other), 0157 (3ce636a5, #48: the AppImage ignores an `extracted/` folder where it's started and always
+  uses `~/.local/share/fe3hrecomp`), 0158 (41df7431, the same for its log file; found by MilqueAndToast), 0159
+  (c156ec17, a contributor credited by handle only), 0160 (18c37d26, #38's CHANGELOG line).
+- **Squash-merged:** #42 (c042c79e, Native AA: smooth battle-map tile borders), #46 (0fae2fa8, Get AMD FSR row with
+  FSR 1 selected, safer add-on install, FSR fetch script), #51 (8a43ead9, start screen and F1 menu follow the A/B
+  bindings), #38 (0b6a8fee, Monastery NPC mesh detail; kajerwhom), #53 (3dc6e530, the on-screen keyboard follows the
+  A/B bindings). #51 and #53 are the fix for #49.
+- **#38, Monastery NPC mesh detail (Windows, Settings > Video, off by default):** keeps Monastery characters on their
+  most detailed model at a distance. Its game-code patches go only into main with build id `89048449...` (1.2.0) and
+  only when every word matches. Tested on the RX 9070: works. It applies only after quitting and restarting; wanted
+  later: applying it without a restart (to ask kajerwhom).
+- **#58, Debug part 1 (kajerwhom):** a Debug tab in the F1 menu: a simple / detailed overlay, F8 hitch reports
+  (`.txt` + `.json` in `debug-reports` in the data folder, never overwritten), automatic hitch capture (35 ms
+  threshold), Shift+F8 hides the overlay. Off by default; off, every hook is one atomic check. Tested by Brent on the
+  RX 9070 (PR head e59d4c1c, 2026-12-09): `make test-debug` passes, no change with Debug off, both overlays work, 7
+  report pairs (2 by F8, 5 automatic), 16.7-17.1 ms average frames; the biggest hitches (133 / 140 ms) fell during
+  pipeline builds. Reports hold timings, settings and build ids only (checked every field). Asked: a rebase, and the
+  Debug tab's list using the panel's full height (four rows visible at 1440p). Optional: the overwrite counts are
+  session totals shown under "Dropped-data counters"; Shift+F8 is taken even with Debug off; the CHANGELOG line's
+  wrap. #39 to become the Windows follow-up (PresentMon / PDH / NVML / HWiNFO) or be closed. After the rebase: check
+  what changed against e59d4c1c; a quick look at the Debug tab is enough if only the rebase and the layout changed.
+- **#50 (game code won't build, two Steam Deck reports, via Quiver Launcher and RecompLauncher):** the bundled Zig
+  0.17.0 fails under Wine / Proton with `manifest_create Unexpected` (WineHQ bug 59935). MilqueAndToast is testing
+  Clang against Zig under Proton.
+- **#48 (Mesa RADV, freeze at the first battle):** workaround PR #52 (WIP); `LARECOMP_VK_GPL=1` helped. MakaiHanta to
+  test the Linux PRs (#52, #55, #56, #57; a test AppImage on #54).
+- **Linux builds:** costly to maintain. Undecided: make the Proton path work first (#50), or a community Linux build
+  that MilqueAndToast looks after.
+- **kajerwhom is active again** (#58, #59, his #38 rework). Waiting on him: #37's NVIDIA check, #43's test 2 on an
+  RTX 3080, #58's rebase, #59 (WIP frame-rate caps / game clock), the separate 40 fps PR.
+- **Close with the next release's link:** #49, and #50 once fixed.
+- **Later:** the update check under Wine (no `curl.exe`); #44 if RecompLauncher supports Forgejo releases.
+- Patch numbering continues at 0162 (0161: these notes).
 
 ## Session 14 (2026-12-06 to 08): Batch B tested, exefs data patches, 0.2.11
 - **#43, AMD (MilqueAndToast, RX 9070 XT, 26.11.2, `2be36d50`):** defaults: no difference from 0.2.10 in the matched
