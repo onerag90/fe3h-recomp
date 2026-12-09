@@ -199,9 +199,11 @@ static void log_to_file_without_terminal(void) {
     if (isatty(STDERR_FILENO)) return;
     char dir[900];
     const char *env = getenv("LARECOMP_DATA_ROOT"), *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+    const char *appimage = getenv("APPIMAGE");  // (an AppImage: the data folder below, as rt_paths_init chooses, #48)
     struct stat st;
     if (env && *env) snprintf(dir, sizeof dir, "%s", env);
-    else if (stat("extracted", &st) == 0 && S_ISDIR(st.st_mode)) return;  // dev mode: wherever stderr goes already
+    else if (!(appimage && *appimage) && stat("extracted", &st) == 0 && S_ISDIR(st.st_mode))
+        return;  // dev mode (a source checkout): wherever stderr goes already
     else if (xdg && *xdg == '/') snprintf(dir, sizeof dir, "%s/fe3hrecomp", xdg);
     else snprintf(dir, sizeof dir, "%s/.local/share/fe3hrecomp", home && *home ? home : "/tmp");
     for (char *c = dir + 1; *c; c++)
