@@ -685,4 +685,43 @@ def _prompt_pos(gen, a):
 
 
 PATCHES[PROMPT_POS_SITE] = _prompt_pos
+# The inherited Link's Awakening patches above are inactive in FE3H.
 PATCHES = {}
+
+FE3H_MAIN_BUILD_ID = '89048449ba238c8cf565518b83bf02d3'
+FE3H_PATCH_GROUPS = []
+
+
+def fe3h_patches(module):
+    patches = dict(PATCHES)
+    if module.name != 'main' or module.nso.build_id != FE3H_MAIN_BUILD_ID:
+        return patches
+    for words, kinds, replacement in FE3H_PATCH_GROUPS:
+        if not all(module.in_text(address) and module.word(address) == word
+                   and module.lift(address).kind in kinds for address, word in words.items()):
+            continue
+        overlap = patches.keys() & words.keys()
+        if overlap:
+            sites = ', '.join(f'{address:#x}' for address in sorted(overlap))
+            raise ValueError(f'Overlapping FE3H patch sites: {sites}')
+        patches.update(dict.fromkeys(words, replacement))
+    return patches
+
+
+def _monastery_detail_load(gen, address):
+    stock = gen.lift(address).code
+    return ('#ifdef _WIN32\n'
+            '    { extern uint32_t rt_monastery_npc_lod_distance(uint64_t, uint32_t); '
+            'uint32_t distance = LD32(c->x[19] + 0x130); '
+            'c->v[0] = rt_monastery_npc_lod_distance(c->x[19], distance); }\n'
+            '#else\n'
+            f'    {stock}\n'
+            '#endif')
+
+
+# All three reads use the same scalar lift. A mismatched word or an assembly
+# lift keeps the original selector at every site.
+FE3H_PATCH_GROUPS.append((
+    dict.fromkeys((0x70000788f8, 0x7000078948, 0x70000789c8), 0xbd413260),
+    ('op',), _monastery_detail_load,
+))

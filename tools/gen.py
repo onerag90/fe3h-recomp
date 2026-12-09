@@ -50,6 +50,7 @@ class Module:
         self.cache = {}
         self.stats = Counter()
         self.mu = None
+        self.patches = fe3h_patches(self)
 
     def in_text(self, a):
         return self.lo <= a < self.hi and a % 4 == 0
@@ -487,9 +488,9 @@ class Module:
                 out.append('    else { ' + ' '.join(self.render_single(ins, a, jump, refs)) + ' } }')
                 last = 'op'
                 continue
-            if a in PATCHES:  # hand-written replacement for one instruction (tools/patches.py)
+            if a in self.patches:  # hand-written replacement for one instruction (tools/patches.py)
                 flush()
-                out.append('    ' + PATCHES[a](self, a))
+                out.append('    ' + self.patches[a](self, a))
                 last = 'op'
                 continue
             k = ins.kind
@@ -539,7 +540,7 @@ class Module:
         return last
 
 
-from patches import PATCHES
+from patches import fe3h_patches
 
 import json as _json
 import os as _os

@@ -12,6 +12,14 @@
 
 #define SETTINGS_FILE settings_file()
 
+#ifdef _WIN32
+static bool boot_monastery_npc_detail;
+
+bool settings_monastery_npc_detail_at_startup(void) {
+    return boot_monastery_npc_detail;
+}
+#endif
+
 // LARECOMP_SETTINGS=<path>: another settings file (test runs never touch the player's fe3hrecomp.ini). LAS's
 // larecomp.ini is moved over the first time.
 static const char *settings_file(void) {
@@ -219,6 +227,9 @@ void settings_load(void) {
             int n = atoi(val);
             g_settings.anisotropy = (n == 2 || n == 4 || n == 8 || n == 16) ? n : 0;
         }
+#ifdef _WIN32
+        else if (!strcmp(key, "monastery_npc_detail")) g_settings.monastery_npc_detail = !strcmp(val, "1");
+#endif
         else if (!strcmp(key, "shader_wait")) g_settings.shader_wait = !strcmp(val, "off") ? SHADER_WAIT_OFF :
                                                                     !strcmp(val, "full") ? SHADER_WAIT_FULL : SHADER_WAIT_BALANCED;
         else if (!strcmp(key, "inv_keys")) g_settings.inv_keys = atoi(val) != 0;
@@ -266,6 +277,9 @@ void settings_load(void) {
         else bind_settings_load(key, val);  // bind_pad_* / bind_key_*: runtime/hle/bindings.c
     }
     fclose(f);
+#ifdef _WIN32
+    boot_monastery_npc_detail = g_settings.monastery_npc_detail;
+#endif
     if (!tip_key) g_settings.menu_tip_seen = true;  // (a settings file from before the note: not a first launch)
     if (!aspect_key) g_settings.aspect_asked = true;  // (likewise: the aspect ratio was chosen already)
     // Before 0.1.3 the resolution setting had no effect (everything rendered at 1080p), and "match" was the saved default:
@@ -314,6 +328,9 @@ void settings_save(void) {
         fprintf(f, "anisotropic_filtering = %dx\n", g_settings.anisotropy);
     else
         fprintf(f, "anisotropic_filtering = off\n");
+#ifdef _WIN32
+    fprintf(f, "monastery_npc_detail = %d\n", g_settings.monastery_npc_detail);
+#endif
     static const char *const waits[] = {"off", "balanced", "full"};
     fprintf(f, "shader_wait = %s\n", waits[g_settings.shader_wait % 3]);
     if (g_settings.res_mode == RES_DYNAMIC) fprintf(f, "resolution = dynamic\n");

@@ -1016,6 +1016,11 @@ static void tab_display(void) {
                        "Off: the game's own setting. 2x - 16x: higher sampling quality, applied immediately."))
             g_settings.anisotropy = afv[ai];
     }
+#ifdef _WIN32
+    opt_toggle("Monastery NPC mesh detail", &g_settings.monastery_npc_detail, false,
+               "Keeps the most detailed mesh for eligible Monastery characters while they are present. "
+               "Higher detail can reduce FPS. Close Settings to save, then restart the app to apply.");
+#endif
     opt_toggle("Smooth portrait edges", &g_settings.smooth_portraits, false,
                "The diamond-shaped unit portraits on the battle map: a smooth edge instead of the small steps the "
                "game's own mask leaves along the diagonals (also on the Switch). Off: as the original.");

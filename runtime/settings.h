@@ -60,6 +60,9 @@ typedef struct {
     int xess_quality;    // UPQ_*: Intel XeSS keeps its own quality choice
     int antialias;       // AA_*: anti-aliasing of the game image before it is scaled to the window
     int anisotropy;      // 0 = Off (game's own), or 2 / 4 / 8 / 16x anisotropic filtering override on mipmapped color textures
+#ifdef _WIN32
+    bool monastery_npc_detail;  // prefer the most detailed mesh for active Monastery NPCs
+#endif
     int sharpness;       // SHARP_*: sharpening of the final image (Vulkan; macOS: MetalFX's own)
     int shader_wait;     // SHADER_WAIT_*: draws wait for shaders still building (no pop-in) or are skipped
     float volume;        // master volume, 1 = 100%
@@ -120,6 +123,9 @@ bool settings_fullscreen(void);
 void settings_set_fullscreen(bool fullscreen);
 void settings_load(void);
 void settings_save(void);
+#ifdef _WIN32
+bool settings_monastery_npc_detail_at_startup(void);
+#endif
 // The language code to serve the game ("es", "en-US", ...): the setting, or the host locale for LANG_AUTO
 const char *settings_language(void);
 // That code's name for the menu ("Spanish")
