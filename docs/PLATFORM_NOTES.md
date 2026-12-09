@@ -253,7 +253,7 @@ AMD + NVIDIA test before a release (the test-request issue).
   - #38 Monastery NPC mesh detail (kajerwhom): off by default, Windows only, gated on the 1.2.0 build id;
     `tools/patches.py` is in GAMELIB_SRCS, so players' game code rebuilds by itself. Asked: add to `PATCHES` instead
     of replacing it; FPS on vs off in a crowded Monastery (about 12 `ReadProcessMemory` calls per LOD check); the
-    credit name ("by Curtis" vs the handle); rebase. Covers the mesh part of #21.
+    credit name (the handle only); rebase. Covers the mesh part of #21.
   - #37 borderless fullscreen (MilqueAndToast): reaches every Windows player (surface capabilities 2, exclusive
     fullscreen disallowed on every swapchain, Automatic included). Asked kajerwhom for an RTX 3080 test; a CHANGELOG
     line (it undoes 0.2.10's display-mode switch for fixed fullscreen sizes); rebase.
