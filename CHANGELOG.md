@@ -16,6 +16,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - Battle-map selection borders look smoother in the native-resolution anti-aliasing modes (DLAA, FSR Native AA,
   XeSS AA). (#41, by MilqueAndToast)
 - The start screen and the F1 menu follow your A and B face-button bindings for Confirm and Back. (by MilqueAndToast)
+- The on-screen keyboard follows your A and B face-button bindings for typing and deleting, and shows the buttons to press.
+  (#49, by MilqueAndToast)
 - **Windows:** with AMD FSR 1 selected, Settings > Video offers Get AMD FSR, so FSR 3 / 4 can be installed before
   choosing them. (by MilqueAndToast)
 

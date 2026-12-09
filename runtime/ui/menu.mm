@@ -153,8 +153,8 @@ static ImGuiKey key_from_scancode(SDL_Scancode sc) {
 
 // ---- software keyboard (runtime/hle/swkbd.c: the game's name entry etc.) --------------------------------------
 // The game thread waits in menu_keyboard_run (re-presenting the last frame); this dialog takes the text: typed
-// directly when the player last used a keyboard, an on-screen keyboard (d-pad + A, B deletes, Start / + OK) when
-// they last used a controller.
+// directly when the player last used a keyboard, an on-screen keyboard (D-pad, bound A/B to type/delete, Start / + OK)
+// when they last used a controller.
 static std::atomic<int> g_kbd{0};  // 1 open, 2 confirmed, 3 cancelled
 static std::atomic<bool> g_last_pad{false};
 static char g_kbd_text[96];
@@ -523,7 +523,7 @@ static void drain_events(ImGuiIO &io) {
     ev.swap(q_events);
     pthread_mutex_unlock(&q_lock);
     static UiMenuPad pad;
-    pad.sync(io, g_stick, g_open.load() && g_kbd.load() != 1);
+    pad.sync(io, g_stick, capturing());
     for (const QEvent &q : ev) {
         switch (q.kind) {
         case QEvent::KEY: io.AddKeyEvent(q.key, q.down); break;

@@ -14,6 +14,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "osk.h"
+#include "pad_nav.h"
 #include "theme.h"
 
 static struct {
@@ -136,7 +137,10 @@ int osk_keys(char *text, size_t cap, int max_chars, bool appearing, float scale,
     if (ImGui::Button("Cancel", ImVec2(k * 2, k))) r = -1;
     ImGui::SameLine();
     if (ImGui::Button("OK", ImVec2(k * 2, k))) r = 1;
-    ImGui::TextDisabled("A  type      B  delete      Start / +  OK      (%d / %d)", len, max_chars);
+    MenuFaceBindings bindings = face_bindings();
+    int family = bind_label_family();
+    ImGui::TextDisabled("%s  type      %s  delete      Start / +  OK      (%d / %d)",
+                        bind_pad_label(bindings.confirm, family), bind_pad_label(bindings.back, family), len, max_chars);
     return r;
 }
 
