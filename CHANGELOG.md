@@ -4,7 +4,9 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ## Unreleased
 
-- On Windows, **Monastery NPC mesh detail** keeps eligible active Monastery characters on their highest-detail mesh. The Video setting defaults to Off and applies after restart. Rebuild the game code after updating. (by kajerwhom)
+- **Monastery NPC mesh detail** (Windows, Settings > Video, off by default): keeps Monastery characters on their
+  most detailed model at a distance; applies after a restart, at little cost in our test. The game code is rebuilt
+  once after updating. (by kajerwhom)
 - When the game code doesn't build, the start screen no longer always says to free up 2 GB: it says so only when the
   disk is full, names the compiler's cache problem seen under Wine / Proton (Steam Deck), and otherwise points to the
   log. (#50)
