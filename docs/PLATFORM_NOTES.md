@@ -180,7 +180,10 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   RTX 3080, #58's rebase, #59 (WIP frame-rate caps / game clock), the separate 40 fps PR.
 - **Close with the next release's link:** #49, and #50 once fixed.
 - **Later:** the update check under Wine (no `curl.exe`); #44 if RecompLauncher supports Forgejo releases.
-- Patch numbering continues at 0162 (0161: these notes).
+- **Start here next session:** check the repo for replies first (#58's rebase, MakaiHanta's Linux tests, MilqueAndToast's
+  Proton test for #50, kajerwhom on #37 / #43 / #59). Then, from our own queue: 236be602 ("barrier inside a branch
+  at 3e8", left over from Batch B), or session 12's leftovers (old issues to answer or close: #27, #2, #20 / #21).
+- Patch numbering continues at 0163 (0161 and 0162: these notes).
 
 ## Session 14 (2026-12-06 to 08): Batch B tested, exefs data patches, 0.2.11
 - **#43, AMD (MilqueAndToast, RX 9070 XT, 26.11.2, `2be36d50`):** defaults: no difference from 0.2.10 in the matched
