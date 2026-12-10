@@ -2,25 +2,39 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.2.12 (2026-12-10)
 
-- On Windows, fullscreen keeps your desktop display mode when you choose a fixed **Output resolution**.
+### Display
+- **Fullscreen with a chosen Output resolution** (Windows): the game now stays borderless at your desktop's
+  resolution and fits the picture inside it, so the display no longer switches modes when you choose a size, Alt+Tab
+  or press F11. Tested on AMD and NVIDIA. (by MilqueAndToast)
+
+### Settings
 - **Monastery NPC mesh detail** (Windows, Settings > Video, off by default): keeps Monastery characters on their
   most detailed model at a distance; applies after a restart, at little cost in our test. The game code is rebuilt
   once after updating. (by kajerwhom)
+
+### Upscalers
+- The yellow tile borders on battle maps are no longer dotted in the native-resolution anti-aliasing modes (DLAA,
+  FSR 3 / FSR 4 Native AA, XeSS AA). (#41, by MilqueAndToast; DLAA checked on an RTX 4090 by loveandpiece36)
+- **Windows:** with AMD FSR 1 selected, Settings > Video offers Get AMD FSR, so FSR 3 / 4 can be installed before
+  choosing them. (by MilqueAndToast)
+
+### Controls
+- The start screen and the F1 menu follow your A and B face-button bindings for Confirm and Back. (#49, by
+  MilqueAndToast)
+- The on-screen keyboard follows your A and B face-button bindings for typing and deleting, and shows the buttons to
+  press. (#49, by MilqueAndToast)
+
+### Setup
 - When the game code doesn't build, the start screen no longer always says to free up 2 GB: it says so only when the
   disk is full, names the compiler's cache problem seen under Wine / Proton (Steam Deck), and otherwise points to the
   log. (#50)
-- **Linux (community-maintained):** the AppImage always keeps its game files, saves, settings and log
-  in `~/.local/share/fe3hrecomp`, whichever folder it's started from. Before, starting it from a folder that held an
-  `extracted` folder used that folder instead, so saves seemed to disappear or change. (#48)
-- Battle-map selection borders look smoother in the native-resolution anti-aliasing modes (DLAA, FSR Native AA,
-  XeSS AA). (#41, by MilqueAndToast)
-- The start screen and the F1 menu follow your A and B face-button bindings for Confirm and Back. (by MilqueAndToast)
-- The on-screen keyboard follows your A and B face-button bindings for typing and deleting, and shows the buttons to press.
-  (#49, by MilqueAndToast)
-- **Windows:** with AMD FSR 1 selected, Settings > Video offers Get AMD FSR, so FSR 3 / 4 can be installed before
-  choosing them. (by MilqueAndToast)
+
+### Linux (community-maintained)
+- The AppImage always keeps its game files, saves, settings and log in `~/.local/share/fe3hrecomp`, whichever folder
+  it's started from. Before, starting it from a folder that held an `extracted` folder used that folder instead, so
+  saves seemed to disappear or change. (#48)
 
 ## 0.2.11 (2026-12-08)
 
