@@ -103,6 +103,8 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 | RADV under Proton | Device name may lack "RADV" ("AMD VANGOGH"). | Detect by driver ID, not name. |
 | NVIDIA (Windows) | Very large compute shaders: memory grew to ~8 GB over 20 min on a 16 GB laptop. | Skipped by default; only AMD's own driver builds them. |
 | NVIDIA 621.01 (Windows), RTX 3050 Ti laptop | The very large compute shaders, structured (Batch B switches): the first build of each takes 3-7 s, the second (another variant of the same shader) 55-93 s, several at once: commit 11.7-15 GB, back to ~6.5 GB once done. The 28,816-instruction one (02e56dfc) never finished its second build (4+ min, 14-15 GB). No freeze, 60 fps throughout (built on a thread). | Switches stay off (2026-12-08, session 14). |
+| NVIDIA 621.47 (Windows 11), RTX 3080 (kajerwhom, #43 test 2) | The same switches: cold, the first build of 02e56dfc (28,816 instructions) 27.8 s, a second build still running at 15.96 GiB commit (stopped at half RAM); warm, combat started another 28,816-instruction build, still running at the battle's end (14.83 GiB peak). No freezes, no light patches seen. | Switches stay off; #43 closed (2026-12-10, session 15). |
+| NVIDIA 621.47 (Windows 11), RTX 3080, validation layer | At shutdown: `vkQueuePresentKHR` / `vkQueueSubmit2` racing `vkDeviceWaitIdle`; the game still exits normally (kajerwhom, testing #37). Not seen on the RX 9070 with validation, on stock or #37 (session 15). | Nothing yet: low priority, probably our teardown, not #37. |
 | NVIDIA | Battle-map units / ground / water in 2x2-pixel blocks right of x = 1024 (guest pixels). The game passes fragment positions through half math (`hx()` → `hpack`/`packHalf2x16`); halves keep no fraction from 1024 up and NVIDIA rounds x + 0.5 to even where AMD truncates. | **Fixed in 0.2.0** (ImJacksLackOfBeetus's `snap_fp16_fragcoord`, translate.c): positions going into half math become floor + 0.25. `LARECOMP_FP16_SNAP` = 2 (default: wherever half math uses the position), 1 (only where every use is half math: left the unit shaders unsnapped and blocky on the RTX 3050 Ti), 0 off; in the translation cache key. Seen fixed: RTX 3050 Ti 1080p 1x; RX 9070 1x / 2x unchanged. 2x on NVIDIA not tested by us (the author tested 2x on an RTX 4090). |
 | AMD proprietary (Windows), 26.8.1 | Very large compute shaders built fresh (not from the driver's cache) never finished in a battle (280+ s); commit grew 7 -> 21 GB (RX 9070), 37 GB (RX 9060 XT, 16 GB: 0xC000012D). | Skipped by default on every GPU since 0.2.2 (`LARECOMP_VK_BIG_CS=1` builds them). Confirmed by `=0`: same battle flat at 7.4 GB (RX 9070, 2026-11-13). |
 | AMD proprietary (Windows), 26.11.2 | A pipeline cache saved by a device with pipeline libraries on, loaded by one without: the start screen draws black, the game faults the GPU (RX 9070). | One cache file per device setup (0110b). |
@@ -123,6 +125,11 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   the guest heap import). `[mem]` lines in the log (Windows) every 10 s; `[shader] large shader built in ...` per build.
 - Why the driver hangs on them now (they built in under 0.25 s around 0.1.5) is open. Ruled out: the 0.2.1 edge clamp
   (`LARECOMP_EDGE_CLAMP=0`: still stuck, still grew). Not tested: fp16 snap (only touches fragment shaders, so unlikely).
+- NVIDIA with the validation layer: a present / submit vs `vkDeviceWaitIdle` race at shutdown (driver table). Low
+  priority; the exit is normal.
+- Wine / Proton (Steam Deck): the bundled Zig 0.17.0 can't build the game code (`manifest_create Unexpected`, WineHQ
+  bug 59935, Wine's `NtLockFile`). In the 0.2.12 notes as a known issue. #50: MilqueAndToast's `zig.exe clang` +
+  `lld-link` route skips Zig's cache and worked for a test DLL under GE-Proton11-17; full setup next.
 
 ## Open after 0.2.4
 - **UI at the output size** with FSR 3 / 4 or DLSS: in 0.2.6 as an opt-in (PR #8, MilqueAndToast; see session 07).
@@ -145,6 +152,45 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Setting up from a .nsp / .xci** instead of extracted exefs/ + romfs/. Those are encrypted: it needs the player's
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
+
+## Session 15 (2026-12-10): #37 merged, 0.2.12 released
+- **Repo access in sessions:** WebFetch (robots.txt) and the workspace shell (proxy) can't reach git.onerag90.de.
+  The built-in browser works: open the repo with `preview_start`, then `fetch('/api/v1/...')` from the page
+  (issues, comments, PRs, commits, `compare/v0.2.11...fe3h`, raw files via `/raw/branch/fe3h/<path>`).
+- **#43 closed** after kajerwhom's RTX 3080 test 2 (driver table). Switches stay off; no next step planned.
+- **#37 (borderless fullscreen, MilqueAndToast) squash-merged as a89ae2c3.** kajerwhom tested f2d56e25 on the RTX
+  3080; the PR head f5f0c76c is the same change rebased (same 11 files, identical +/- lines). His validation run
+  flagged a shutdown race on NVIDIA, so Brent compared stock `fe3h` and #37 on the RX 9070 with
+  `LARECOMP_VK_VALIDATION=1` (fullscreen, monastery, 1280x720 then Automatic, Alt+F4): no shutdown warning in either,
+  the same other warnings (our 3.2 GB heap allocation over the 2 GB limit; AMD's FSR 4 shaders), both `window closed`.
+  Stock went `exclusive 1280x720` with a 2,045 ms frame; #37 stayed `borderless 2560x1440` (265 ms max). The low,
+  choppy frame rate in both runs was the validation layer (25-45 fps at 50-65k draws per 2 s, 60 fps at a few
+  thousand). The validation log keeps only the first 500 warnings (`device.c`): keep such runs short.
+- **#41 / #42:** loveandpiece36 had already confirmed DLAA fixed on their RTX 4090 (on #42, d3d57b94 build); the
+  session's holding comment on #41 wrongly asked for that again (Brent to edit it). Still open on #41: the "25-75%"
+  case (camera shake / fixed spatial scale, which #42 left open).
+- **#61 (MilqueAndToast, draft): Native dynamic resolution toggle.** Left alone until it leaves draft: waits on #56
+  for Linux Sharp menus, needs a rebase after #37 (`exec.c`, `menu.mm`), not tested on NVIDIA or the other temporal
+  upscalers. On by default as written, and while off it reports a fixed 1 ms GPU counter step to the game: decide the
+  default when it comes out of draft.
+- **#60 (AppImage in releases?):** answered: no promise; Linux is undecided between the Proton route (#50) and a
+  community build. The test AppImage on #54 not pointed to.
+- **Queue clean-up:** #27 (merged PR, 0.2.9) and #2 (closed 2026-11-26) dropped; they'd been copied forward since
+  session 09. #27's Deck check came in on #54 (MakaiHanta: sound fine in Game Mode; broken in desktop mode, a separate
+  problem). The Linux `extracted` developer-setup item is implemented by 0157 / 0158 (`paths.c`, `linux.c`: with
+  `$APPIMAGE` set, always `~/.local/share/fe3hrecomp`); waiting for a Linux test on #48. 236be602 ("barrier inside a
+  branch at 3e8") parked with the rest of the big-shader work: it only matters with the switches on.
+- **0163: 0.2.12 (2026-12-10, a14ea9b9, tag v0.2.12):** #37, #38 (game code rebuilt once after updating), #42, #46's
+  Get AMD FSR row, #51 / #53 (#49), 0156 (#50's message), 0157 / 0158 (#48). Smoke-tested from the zip in
+  `D:\fe3h-test`. Release notes keep the slower-development line; known issues add Wine / Proton (#50).
+- **After the release:** replies with the link on #49, #21 and #48; close each once the reporter confirms (playbook).
+- **Waiting on contributors:** #58's rebase and Debug-tab layout (kajerwhom); #59 (WIP frame-rate caps; a player asked
+  him about shader precompilation, unanswered); the separate 40 fps PR; #20 (MilqueAndToast this weekend, Snake to test
+  at 3440x1440); #50's full Proton setup (MilqueAndToast); MakaiHanta on the Linux PRs (#52, #55-#57); #54's FSR 3
+  ghosting (kajerwhom is cataloguing motion vectors, weeks).
+- **Start here next session:** check the repo for replies (#58, #50, #41's 25-75%, the release replies). Then: #58 once
+  rebased; #61 if it leaves draft.
+- Patch numbering continues at 0165 (0164: these notes).
 
 ## Session 14, later (2026-12-08 / 09): fixes and merges, #58 tested
 - **Pushed:** 0156 (58c64ee8, #50: the start screen says why the game code didn't build: disk full, the compiler's
