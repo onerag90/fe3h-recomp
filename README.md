@@ -178,8 +178,9 @@ Translation mods replace one English text: the US one (Settings > Game > Languag
 ### Settings and logs
 
 - On Windows, pick **Settings > Video > Output resolution** and select **Apply resolution**.
-  Windowed choices fit the screen's usable area including the window borders. Fullscreen choices use display modes.
-  **Automatic** uses a resizable window or borderless fullscreen. **Internal resolution** controls how the game renders.
+  Windowed choices fit the screen's usable area including the window borders. Fullscreen uses a borderless window
+  at the desktop resolution and fits the chosen game output to it. **Automatic** follows the window or desktop.
+  **Internal resolution** controls how the game renders into that output.
 - **F1** (or Minus + Plus on a controller) opens the settings overlay. Internal resolution starts at 1x (1080p). On a
   fast GPU, "Match display" or higher gives a sharper image; on a laptop, a Steam Deck or an older GPU, 75% or Dynamic
   keeps battles much smoother (the battle lighting's cost grows with the pixel count). 150% or 200% renders above

@@ -515,11 +515,12 @@ test-mods:
 	build/test_mods
 
 ifeq ($(PLATFORM),windows)
-# Output modes (runtime/ui/window_output.mm) with deterministic SDL display/window fixtures.
+# Output modes and drawable fitting with deterministic SDL display/window fixtures.
 .PHONY: test-window-output
 test-window-output:
 	@mkdir -p $(B)
-	$(CXX) -std=c++17 -O1 -Wall -Wextra -Iruntime $(DEPINC) -x c++ \
-		tools/test_window_output.cpp runtime/ui/window_output.mm -o $(B)/test_window_output.exe
+	$(CC) -std=gnu11 -O1 -Iruntime $(DEPINC) -c runtime/nvn/output_scale.c -o $(B)/test_output_scale.o
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -Iruntime $(DEPINC) -pthread -x c++ \
+		tools/test_window_output.cpp runtime/ui/window_output.mm -x none $(B)/test_output_scale.o -lm -o $(B)/test_window_output.exe
 	env -u LARECOMP_WINDOW -u LARECOMP_HIDDEN $(B)/test_window_output.exe
 endif

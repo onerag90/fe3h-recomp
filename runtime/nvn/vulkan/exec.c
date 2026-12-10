@@ -6473,8 +6473,9 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, uint32_t ow, 
     return post_view(result);
 }
 
-// Inside the window image's rendering (device.c vk_frame_begin): the game image into (vx, vy, vw, vh).
-void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, float vw, float vh, float pv[8]) {
+// Post-process at the selected game output size, then fit that canvas into the swapchain.
+void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, float vw, float vh,
+                     VkExtent2D output, float pv[8]) {
     if (!b || !b->image || (b->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT)) return;
     uint32_t ow = (uint32_t)lround(pv[6] > 0 ? vw / pv[6] : vw);
     uint32_t oh = (uint32_t)lround(pv[7] > 0 ? vh / pv[7] : vh);
@@ -6488,9 +6489,11 @@ void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, floa
     uint32_t ui_ow = nearest && pv[6] > 0 ? (uint32_t)lround(w_fit / pv[6]) : ow;
     uint32_t ui_oh = nearest && pv[7] > 0 ? (uint32_t)lround(h_fit / pv[7]) : oh;
     VkImageView src = post_process(cb, b, ow, oh, ui_ow, ui_oh, nearest, up, down);
+    bool pixel_aligned = output_fit_canvas(g_vk.sc_extent.width, g_vk.sc_extent.height, output.width, output.height,
+                                           &x, &y, &w_fit, &h_fit);
     VkPipeline p = present_pipeline(g_vk.sc_format);
     VkDescriptorSet ds = vk_alloc_set(present_set_layout);
-    VkDescriptorImageInfo ii = {vk_default_sampler(!nearest), src, VK_IMAGE_LAYOUT_GENERAL};
+    VkDescriptorImageInfo ii = {vk_default_sampler(!(nearest && pixel_aligned)), src, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0, .descriptorCount = 1,
                               .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
     vkUpdateDescriptorSets(g_vk.dev, 1, &w, 0, NULL);

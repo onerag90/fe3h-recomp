@@ -4,6 +4,7 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ## Unreleased
 
+- On Windows, fullscreen keeps your desktop display mode when you choose a fixed **Output resolution**.
 - **Monastery NPC mesh detail** (Windows, Settings > Video, off by default): keeps Monastery characters on their
   most detailed model at a distance; applies after a restart, at little cost in our test. The game code is rebuilt
   once after updating. (by kajerwhom)

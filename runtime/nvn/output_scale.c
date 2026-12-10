@@ -62,6 +62,16 @@ static void dyn_update(double now, double gpu_ms) {
 
 double output_scale_dynamic_factor(void) { return g_dyn; }
 
+bool output_fit_canvas(double dw, double dh, double ow, double oh, double *vx, double *vy, double *vw, double *vh) {
+    if (dw == ow && dh == oh) return true;
+    double scale = fmin(dw / ow, dh / oh);
+    *vx = (dw - ow * scale) / 2 + *vx * scale;
+    *vy = (dh - oh * scale) / 2 + *vy * scale;
+    *vw *= scale;
+    *vh *= scale;
+    return scale == floor(scale) && *vx == floor(*vx) && *vy == floor(*vy);
+}
+
 bool output_integer_viewport(unsigned rw, unsigned rh, float crop[4], double *vx, double *vy, double *vw, double *vh) {
     if (g_settings.upscaler != UPSCALE_INTEGER || g_settings.res_mode == RES_DYNAMIC) return false;
     // Select texels whose centers lie inside the intended crop, then align the UVs to their edges.

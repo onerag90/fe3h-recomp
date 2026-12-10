@@ -14,3 +14,6 @@ double output_scale_dynamic_factor(void);
 
 // Fit and center the selected source texels in the cropped viewport. False keeps the original crop and viewport.
 bool output_integer_viewport(unsigned rw, unsigned rh, float crop[4], double *vx, double *vy, double *vw, double *vh);
+
+// Map an output viewport to the drawable, preserving the canvas aspect ratio. True preserves integer sampling.
+bool output_fit_canvas(double dw, double dh, double ow, double oh, double *vx, double *vy, double *vw, double *vh);

@@ -8,6 +8,12 @@
 #include <optional>
 #include <string>
 
+extern "C" {
+#include "nvn/output_scale.h"
+Settings g_settings;
+bool ups_xess_input_size(uint32_t, uint32_t, int, uint32_t *, uint32_t *) { return false; }
+}
+
 struct SDL_Window {
     SDL_DisplayID display = 1;
     SDL_DisplayID restored_display = 0;
@@ -15,7 +21,7 @@ struct SDL_Window {
     SDL_WindowFlags flags = 0;
     std::optional<SDL_DisplayMode> mode;
     float density = 1.0f;
-    bool bounds_available = true, borders_available = true, density_available = true, fail_mode = false;
+    bool bounds_available = true, borders_available = true, density_available = true, fail_fullscreen = false;
     unsigned limit_resizes = 0;
 };
 
@@ -69,13 +75,13 @@ const char *SDL_GetError() { return "test window operation failed"; }
 const SDL_DisplayMode *SDL_GetWindowFullscreenMode(SDL_Window *w) { return w->mode ? &*w->mode : nullptr; }
 bool SDL_SetWindowFullscreenMode(SDL_Window *w, const SDL_DisplayMode *mode) {
     ++fullscreen_mode_changes;
-    if (mode) w->mode = *mode;
-    else w->mode.reset();
-    if (w->fail_mode) { w->fail_mode = false; return false; }
+    assert(!mode);
+    w->mode.reset();
     return true;
 }
 bool SDL_SetWindowFullscreen(SDL_Window *w, bool fullscreen) {
     ++fullscreen_changes;
+    if (w->fail_fullscreen) { w->fail_fullscreen = false; return false; }
     if (fullscreen && !(w->flags & SDL_WINDOW_FULLSCREEN)) w->restored = w->size;
     if (!fullscreen && (w->flags & SDL_WINDOW_FULLSCREEN)) {
         w->size = w->restored;
@@ -191,30 +197,33 @@ int main() {
     logged("[display] Output applied (request): windowed 1280x720 px\n");
     fullscreen(true);
     assert(window_output_snapshot().fullscreen && saved_fullscreen && !window.mode);
+    assert(!window_output_fullscreen_size().width);
     size(2560, 1440);
     assert(window_output_snapshot().sizes.size() == 5 && has_size(2560, 1440) && has_size(3440, 1440));
     logged("[display] Output applied (request): borderless 2560x1440 px\n");
+    const auto before_fixed = fullscreen_changes;
     choose(3440, 1440);
-    assert(window.mode && window.mode->refresh_rate == 120);
-    size(3440, 1440);
-    logged("[display] Output applied (request): exclusive 3440x1440 px\n");
-    window.fail_mode = true;
-    choose(1920, 1080);
-    assert(window.mode && window.mode->w == 3440 && window.mode->refresh_rate == 120 && saved.width == 3440);
+    assert(!window.mode && window_output_fullscreen_size().width == 3440);
+    assert(fullscreen_changes == before_fixed && fullscreen_mode_changes == 0);
+    size(2560, 1440);
+    logged("[display] Output applied (request): borderless 2560x1440 px\n");
+    window.fail_fullscreen = true;
+    fullscreen(false);
+    assert(!window.mode && saved_fullscreen && saved.width == 3440 && window_output_fullscreen_size().width == 3440);
     assert(window_output_snapshot().status == OutputStatus::Rejected);
-    size(3440, 1440);
+    size(2560, 1440);
     logged("[display] Couldn't apply output resolution (request): test window operation failed\n"
-           "[display] Output rolled back (request): exclusive 3440x1440 px\n");
+           "[display] Output rolled back (request): borderless 2560x1440 px\n");
 
     wide_connected = false;
     refresh(&window);
-    assert(window_output_snapshot().fullscreen && !window.mode && saved.width == 3440);
+    assert(window_output_snapshot().fullscreen && !window.mode && saved.width == 3440 && !window_output_fullscreen_size().width);
     size(2560, 1440);
     logged("[display] Output applied (recovery, automatic fallback): borderless 2560x1440 px\n");
     wide_connected = true;
     refresh(&window);
-    assert(window.mode && window.mode->w == 3440);
-    logged("[display] Output applied (recovery): exclusive 3440x1440 px\n");
+    assert(!window.mode && window_output_fullscreen_size().width == 3440);
+    logged("[display] Output applied (recovery): borderless 2560x1440 px\n");
     fullscreen(false);
     assert(!window.mode && !saved_fullscreen && !window_output_snapshot().fullscreen);
     assert(saved.width == 3440 && !window_output_snapshot().selected.width);
@@ -222,16 +231,18 @@ int main() {
     size(1280, 720);
     logged("[display] Output applied (request, automatic fallback): windowed 1280x720 px\n");
     fullscreen(true);
-    assert(window.mode && saved_fullscreen && saved.width == 3440);
-    logged("[display] Output applied (request): exclusive 3440x1440 px\n");
+    assert(!window.mode && saved_fullscreen && saved.width == 3440);
+    logged("[display] Output applied (request): borderless 2560x1440 px\n");
     choose(1920, 1080);
-    logged("[display] Output applied (request): exclusive 1920x1080 px\n");
+    assert(window_output_fullscreen_size().width == 1920 && window_output_fullscreen_size().height == 1080);
+    logged("[display] Output applied (request): borderless 2560x1440 px\n");
     fullscreen(false);
     size(1920, 1080);
     assert(!saved_fullscreen && saved.width == 1920 && window_output_snapshot().selected.width == 1920);
+    assert(!window_output_fullscreen_size().width);
     logged("[display] Output applied (request): windowed 1920x1080 px\n");
     fullscreen(true);
-    logged("[display] Output applied (request): exclusive 1920x1080 px\n");
+    logged("[display] Output applied (request): borderless 2560x1440 px\n");
     window.restored_display = 2;
     fullscreen(false);
     assert(window.display == 2 && !saved_fullscreen && saved.width == 1920 && !has_size(1920, 1080));
@@ -239,6 +250,17 @@ int main() {
     logged("[display] Output applied (request, automatic fallback): windowed 1280x720 px\n");
     refresh(&window);
     logged("");
+
+    SDL_Window startup;
+    saved_fullscreen = true;
+    window_output_apply(&startup);
+    assert(startup.size.width == 2560 && window_output_fullscreen_size().width == 1920);
+    logged("[display] Output applied (startup): borderless 2560x1440 px\n");
+    window_output_request_size({});
+    window_output_apply(&startup);
+    assert(!saved.width && !window_output_fullscreen_size().width && startup.size.width == 2560);
+    logged("[display] Output applied (request): borderless 2560x1440 px\n");
+    saved_fullscreen = false;
 
     SDL_Window dense;
     dense.density = 2.0f;
@@ -295,5 +317,20 @@ int main() {
     assert(hidden.flags == SDL_WINDOW_HIDDEN && !saved_fullscreen);
     assert(fullscreen_changes == before_failed_fullscreen);
     logged("");
+    // The physical drawable may have a different size or aspect from the game canvas.
+    double x = 440, y = 0, w = 2560, h = 1440;
+    assert(!output_fit_canvas(1720, 900, 3440, 1440, &x, &y, &w, &h));
+    assert(x == 220 && y == 90 && w == 1280 && h == 720);
+    assert(output_fit_canvas(1720, 900, 1720, 900, &x, &y, &w, &h));
+    assert(x == 220 && y == 90 && w == 1280 && h == 720);
+    x = 320; y = 120; w = 640; h = 480;
+    assert(output_fit_canvas(2560, 1440, 1280, 720, &x, &y, &w, &h));
+    assert(x == 640 && y == 240 && w == 1280 && h == 960);
+    x = 0; y = 0; w = 1920; h = 1080;
+    assert(!output_fit_canvas(3440, 1440, 1920, 1080, &x, &y, &w, &h));
+    assert(x == 440 && y == 0 && w == 2560 && h == 1440);
+    x = 0; y = 0; w = 1280; h = 720;
+    assert(!output_fit_canvas(2561, 1440, 1280, 720, &x, &y, &w, &h));
+    assert(x == 0.5 && y == 0 && w == 2560 && h == 1440);
     puts("test_window_output: passed");
 }

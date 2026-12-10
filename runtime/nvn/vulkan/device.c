@@ -13,7 +13,12 @@
 #include "../../platform.h"
 #include "../../settings.h"
 #include "../../ui/menu.h"
+#include "../../ui/window_output.h"
 #include "vk.h"
+#ifdef _WIN32
+#include <windows.h>
+#include <vulkan/vulkan_win32.h>
+#endif
 #include "upscale.h"
 #include "../output_scale.h"
 #include "../renderer.h"
@@ -23,6 +28,10 @@ static SDL_Window *window;
 static atomic_bool ui_ready;
 static VkDebugUtilsMessengerEXT messenger;
 static bool has_ext(VkExtensionProperties *e, uint32_t n, const char *name);
+#ifdef _WIN32
+static bool surface_caps2_enabled;
+static PFN_vkGetPhysicalDeviceSurfacePresentModes2EXT borderless_present_modes;
+#endif
 
 static bool extension_enabled(const char *const *list, uint32_t n, const char *name) {
     for (uint32_t i = 0; i < n; i++) if (!strcmp(list[i], name)) return true;
@@ -67,6 +76,11 @@ static void create_instance(void) {
     VK_CHECK(vkEnumerateInstanceExtensionProperties(NULL, &na, ia));
     uint32_t n_ext = 0;
     for (Uint32 i = 0; i < n_sdl; i++) ext[n_ext++] = sdl_ext[i];
+#ifdef _WIN32
+    if (!extension_enabled(ext, n_ext, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) &&
+        has_ext(ia, na, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME))
+        ext[n_ext++] = VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME;
+#endif
     {   // what NVIDIA DLSS needs (upscale.c; none without an NVIDIA driver), when the driver has it
         const char *ue[32];
         int nu = ups_instance_extensions(ue, 32);
@@ -121,6 +135,9 @@ static void create_instance(void) {
         validate = false;
         r = vkCreateInstance(&ci, NULL, &g_vk.inst);
     }
+#ifdef _WIN32
+    surface_caps2_enabled = extension_enabled(ext, ci.enabledExtensionCount, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+#endif
     free(ext);
     if (r != VK_SUCCESS) FATAL("vkCreateInstance: %d (is a Vulkan 1.3 driver installed?)\n", r);
     if (validate) {
@@ -315,6 +332,14 @@ static void create_device(void) {
     VK_CHECK(vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, ep));
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+#ifdef _WIN32
+    borderless_present_modes = NULL;
+    if (surface_caps2_enabled && has_ext(ep, ne, VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME)) {
+        borderless_present_modes = (PFN_vkGetPhysicalDeviceSurfacePresentModes2EXT)
+            vkGetInstanceProcAddr(g_vk.inst, "vkGetPhysicalDeviceSurfacePresentModes2EXT");
+        if (borderless_present_modes) ext[n_ext++] = VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME;
+    }
+#endif
     // (the output-resolution UI's one-pass depth / stencil copy, upscale.c: enabled wherever offered, since the menu can
     // turn that UI on during a session; an enabled extension changes nothing by itself)
     bool stencil_export = has_ext(ep, ne, VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME);
@@ -701,7 +726,7 @@ void vk_pipeline_cache_save(void) {
 }
 
 // ================================================================== swapchain
-static VkPresentModeKHR present_mode(void) {
+static VkPresentModeKHR present_mode(const VkPhysicalDeviceSurfaceInfo2KHR *surface_info) {
     // MAILBOX by default: the game paces itself (vi.c's emulated 60 Hz vsync), and with FIFO every submission
     // queued behind the one waiting for a window image, so the game's fence waits followed the presentation engine:
     // a throttled / captured / busy compositor slowed the whole game (4-21 fps with the GPU mostly idle; mailbox:
@@ -709,27 +734,60 @@ static VkPresentModeKHR present_mode(void) {
     const char *e = getenv("LARECOMP_VK_PRESENT");
     VkPresentModeKHR want = !e || !strcmp(e, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR
                           : !strcmp(e, "immediate") ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
-    uint32_t n = 0;
-    vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.phys, g_vk.surface, &n, NULL);
     VkPresentModeKHR m[16];
-    if (n > 16) n = 16;
-    vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.phys, g_vk.surface, &n, m);
+    uint32_t n = sizeof m / sizeof *m;
+    VkResult result;
+#ifdef _WIN32
+    if (surface_info) result = borderless_present_modes(g_vk.phys, surface_info, &n, m);
+    else
+#else
+    (void)surface_info;
+#endif
+        result = vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.phys, g_vk.surface, &n, m);
+    if (result != VK_SUCCESS && result != VK_INCOMPLETE) return VK_PRESENT_MODE_FIFO_KHR;
     for (uint32_t i = 0; i < n; i++) if (m[i] == want) return want;
     return VK_PRESENT_MODE_FIFO_KHR;
 }
 
 static void create_swapchain(void) {
+    const VkPhysicalDeviceSurfaceInfo2KHR *surface_info = NULL;
+#ifdef _WIN32
+    // Keep drivers that offer implicit fullscreen exclusive on the borderless path as well.
+    VkSurfaceFullScreenExclusiveInfoEXT borderless = {
+        .sType = VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT,
+        .fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT};
+    VkPhysicalDeviceSurfaceInfo2KHR info = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR, .pNext = &borderless, .surface = g_vk.surface};
+    if (borderless_present_modes) surface_info = &info;
+#endif
     VkSurfaceCapabilitiesKHR caps;
-    VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_vk.phys, g_vk.surface, &caps));
+#ifdef _WIN32
+    if (surface_info) {
+        VkSurfaceCapabilities2KHR caps2 = {.sType = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR};
+        VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilities2KHR(g_vk.phys, surface_info, &caps2));
+        caps = caps2.surfaceCapabilities;
+    } else
+#endif
+        VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_vk.phys, g_vk.surface, &caps));
     int w, h;
     SDL_GetWindowSizeInPixels(window, &w, &h);
     VkExtent2D ext = caps.currentExtent.width != UINT32_MAX ? caps.currentExtent : (VkExtent2D){(uint32_t)w, (uint32_t)h};
     if (!ext.width || !ext.height) return;  // minimised
-    uint32_t nf = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(g_vk.phys, g_vk.surface, &nf, NULL);
     VkSurfaceFormatKHR fmts[64];
-    if (nf > 64) nf = 64;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(g_vk.phys, g_vk.surface, &nf, fmts);
+    uint32_t nf = sizeof fmts / sizeof *fmts;
+    VkResult formats_result;
+#ifdef _WIN32
+    if (surface_info) {
+        VkSurfaceFormat2KHR fmts2[64] = {0};
+        for (uint32_t i = 0; i < nf; i++) fmts2[i].sType = VK_STRUCTURE_TYPE_SURFACE_FORMAT_2_KHR;
+        formats_result = vkGetPhysicalDeviceSurfaceFormats2KHR(g_vk.phys, surface_info, &nf, fmts2);
+        if (formats_result == VK_SUCCESS || formats_result == VK_INCOMPLETE)
+            for (uint32_t i = 0; i < nf; i++) fmts[i] = fmts2[i].surfaceFormat;
+    } else
+#endif
+        formats_result = vkGetPhysicalDeviceSurfaceFormatsKHR(g_vk.phys, g_vk.surface, &nf, fmts);
+    if (formats_result != VK_INCOMPLETE) VK_CHECK(formats_result);
+    if (!nf) FATAL("Vulkan surface offers no formats\n");
     // scanout shows the bytes the game wrote (see the raw views in the present pass): a UNORM swapchain like Metal's
     VkSurfaceFormatKHR sf = fmts[0];
     for (uint32_t i = 0; i < nf; i++)
@@ -739,11 +797,12 @@ static void create_swapchain(void) {
     if (count > 8) count = 8;
     VkSwapchainKHR old = g_vk.swapchain;
     VkSwapchainCreateInfoKHR ci = {
-        .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = g_vk.surface, .minImageCount = count,
+        .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .pNext = surface_info ? surface_info->pNext : NULL,
+        .surface = g_vk.surface, .minImageCount = count,
         .imageFormat = sf.format, .imageColorSpace = sf.colorSpace, .imageExtent = ext, .imageArrayLayers = 1,
         .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = caps.currentTransform,
-        .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = present_mode(), .clipped = VK_TRUE,
+        .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = present_mode(surface_info), .clipped = VK_TRUE,
         .oldSwapchain = old};
     VK_CHECK(vkCreateSwapchainKHR(g_vk.dev, &ci, NULL, &g_vk.swapchain));
     for (uint32_t i = 0; i < g_vk.sc_count; i++) vkDestroyImageView(g_vk.dev, g_vk.sc_views[i], NULL);
@@ -793,6 +852,14 @@ static void image_barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, V
 
 typedef struct { uint32_t image; VkSemaphore acquired; bool ok; } Frame;
 static Frame cur_frame;
+
+static VkExtent2D game_output_extent(VkExtent2D drawable) {
+#ifdef _WIN32
+    OutputSize fixed = window_output_fullscreen_size();
+    if (fixed.width && fixed.height) return (VkExtent2D){fixed.width, fixed.height};
+#endif
+    return drawable;
+}
 
 // Acquire the next window image and begin rendering into it (cleared to `clear`). Returns false when there is
 // nothing to draw into (minimised window).
@@ -906,7 +973,8 @@ void vk_save_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h) 
 
 // ================================================================== game presentation (metal.m backend_present)
 // Draws the game's image into the window with the widescreen crop, then the overlay menu.
-extern void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, float vw, float vh, float pv[8]);
+extern void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, float vw, float vh,
+                            VkExtent2D output, float pv[8]);
 void renderer_submit(void);
 void renderer_set_scale(float sx, float sy);
 uint64_t renderer_present_count(void);
@@ -951,7 +1019,8 @@ static void backend_present_locked(NvnTexture *t) {
         if (warned++ < 20) LOG("[vk] acquire blocked %llums\n", (unsigned long long)(nd / 1000000));
     }
     if (have) {
-        double dw = g_vk.sc_extent.width, dh = g_vk.sc_extent.height;
+        VkExtent2D output = game_output_extent(g_vk.sc_extent);
+        double dw = output.width, dh = output.height;
         extern void widescreen_frame_end(uint64_t frame);
         widescreen_frame_end(total_frames);
         extern void widescreen_set_factor(float f);
@@ -969,7 +1038,7 @@ static void backend_present_locked(NvnTexture *t) {
         VkCommandBuffer cb = vk_cmd();
         float pv[8] = {renderer_origin_lower_left() ? 1.0f : 0.0f, 0, 0, 0, crop[0], crop[1], crop[2], crop[3]};
         memcpy(g_shot_crop, crop, sizeof crop);
-        vk_present_draw(cb, b, (float)vx, (float)vy, (float)vw, (float)vh, pv);
+        vk_present_draw(cb, b, (float)vx, (float)vy, (float)vw, (float)vh, output, pv);
         static long menu_at = -1;
         if (menu_at < 0) menu_at = getenv("LARECOMP_MENU_AT") ? atol(getenv("LARECOMP_MENU_AT")) : 0;
         if (menu_at && (long)total_frames + 1 == menu_at) { extern void menu_test_open(void); menu_test_open(); }

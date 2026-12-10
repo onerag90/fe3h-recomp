@@ -786,10 +786,10 @@ static void output_resolution_row(const WindowOutput &output, ImVec2 output_size
     const char *status = output.status == OutputStatus::Unavailable ? "\n\nThe requested size is unavailable on this display." :
                          output.status == OutputStatus::Rejected ? "\n\nCould not apply the selected mode." : "";
     snprintf(detail, sizeof detail,
-             "Choose a size, then select Apply resolution. Automatic uses a resizable window or borderless fullscreen."
-             " Windowed sizes must fit the usable screen area with the window borders."
-             " With a chosen fullscreen size, Alt+Tab keeps the display at that resolution."
-             " Automatic keeps the desktop resolution."
+             "Choose a size, then select Apply resolution."
+             " Fullscreen stays at the desktop resolution and fits the chosen game output to the screen."
+             " In a window, fixed sizes must fit with the window borders."
+             " Automatic follows the window or desktop resolution."
              "\n\nCurrent output: %.0f x %.0f.%s", output_size.x, output_size.y, status);
     static std::string last_detail;
     if (last_detail != detail) {
@@ -812,13 +812,14 @@ static void output_resolution_row(const WindowOutput &output, ImVec2 output_size
 static void tab_display(void) {
     float scale = ImGui::GetFontSize() / 34;
     const ImGuiIO &io = ImGui::GetIO();
-    const ImVec2 output_size(io.DisplaySize.x * io.DisplayFramebufferScale.x,
-                            io.DisplaySize.y * io.DisplayFramebufferScale.y);
+    ImVec2 output_size(io.DisplaySize.x * io.DisplayFramebufferScale.x,
+                       io.DisplaySize.y * io.DisplayFramebufferScale.y);
     opt_begin("##video", scale);
     opt_section("Display");
 #ifdef _WIN32
     WindowOutput output = window_output_snapshot();
     bool fs = output.fullscreen;
+    if (fs && output.selected.width) output_size = ImVec2((float)output.selected.width, (float)output.selected.height);
 #else
     bool fs = settings_fullscreen();
 #endif

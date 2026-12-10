@@ -2,11 +2,18 @@
 
 #ifdef _WIN32
 #include <SDL3/SDL_video.h>
-#include <vector>
 
+#ifdef __cplusplus
 extern "C" {
+#endif
 #include "../settings.h"
+
+// Fixed game output while borderless. Zero follows the drawable size.
+OutputSize window_output_fullscreen_size(void);
+#ifdef __cplusplus
 }
+
+#include <vector>
 
 enum class OutputStatus { Ready, Unavailable, Rejected };
 
@@ -25,4 +32,5 @@ void window_output_display_changed();
 WindowOutput window_output_snapshot();
 void window_output_request_size(OutputSize size);
 void window_output_request_fullscreen(bool fullscreen);
+#endif
 #endif
