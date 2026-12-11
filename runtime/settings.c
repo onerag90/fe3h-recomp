@@ -67,18 +67,34 @@ Settings g_settings = {
 // reads back (runtime/services/am.c), exactly as it does on the console. Codes as the Switch reports them.
 // English comes in two versions: en-US reads the US text, en-GB the European one (the ENG_E folders, which
 // translation mods such as the Russian one replace).
-const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "en-GB", "es", "fr", "de", "it", "nl", "ru",
-                                                   "ko", "zh-CN", "zh-TW"};
-const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English (US)", "English (UK)", "Spanish",
-                                                   "French", "German", "Italian", "Dutch", "Russian", "Korean",
+const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "en-GB", "es", "es-419", "fr", "fr-CA", "de",
+                                                   "it", "nl", "ru", "ko", "zh-CN", "zh-TW"};
+const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English (US)", "English (UK)", "Spanish (Spain)",
+                                                   "Spanish (Latin America)", "French (France)", "French (Canada)",
+                                                   "German", "Italian", "Dutch", "Russian", "Korean",
                                                    "Chinese (Simplified)", "Chinese (Traditional)"};
+
+#ifdef __linux__
+static const char *spanish_locale(const char *suffix) {
+    if (*suffix != '_') return "es";
+    const char *region = suffix + 1;
+    size_t len = strcspn(region, ".@");
+    static const char *const latin_american[] = {
+        "419", "AR", "BO", "CL", "CO", "CR", "CU", "DO", "EC", "GT", "HN",
+        "MX", "NI", "PA", "PE", "PR", "PY", "SV", "US", "UY", "VE",
+    };
+    for (size_t i = 0; i < sizeof latin_american / sizeof *latin_american; i++)
+        if (strlen(latin_american[i]) == len && !strncmp(region, latin_american[i], len)) return "es-419";
+    return "es";
+}
+#endif
 
 // LANG_AUTO: the host's own language (LANG=es_ES.UTF-8 -> es), en-US when it is none of the game's. Linux only:
 // macOS / Windows apps get no locale variables from the system, so Auto is English there (pick one in settings).
 static const char *host_language(void) {
 #ifndef __linux__
     return "en-US";
-#endif
+#else
     const char *e = getenv("LC_ALL");
     if (!e || !*e) e = getenv("LC_MESSAGES");
     if (!e || !*e) e = getenv("LANG");
@@ -86,13 +102,16 @@ static const char *host_language(void) {
     char l[8] = {0};
     size_t n = 0;
     for (const char *p = e; *p && *p != '.' && *p != '@' && *p != '_' && n < sizeof l - 1; p++) l[n++] = *p;
+    if (!strcmp(l, "es")) return spanish_locale(e + n);
+    if (!strcmp(l, "fr") && strcspn(e + n, ".@") == 3 && !strncmp(e + n, "_CA", 3)) return "fr-CA";
     static const struct { const char *loc, *code; } map[] = {{"ja", "ja"}, {"ko", "ko"}, {"ru", "ru"}, {"nl", "nl"},
-                                                             {"de", "de"}, {"it", "it"}, {"fr", "fr"}, {"es", "es"}};
+                                                             {"de", "de"}, {"it", "it"}, {"fr", "fr"}};
     for (size_t i = 0; i < sizeof map / sizeof *map; i++)
         if (!strcmp(l, map[i].loc)) return map[i].code;
     if (!strcmp(l, "zh")) return e[n] == '_' && e[n + 1] == 'T' ? "zh-TW" : "zh-CN";  // (TW / HK: traditional)
     if (!strcmp(l, "en") && !strncmp(e + n, "_GB", 3)) return "en-GB";
     return "en-US";
+#endif
 }
 
 const char *settings_language(void) {

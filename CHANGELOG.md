@@ -2,6 +2,12 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Settings
+- **Spanish (Latin America)** and **French (Canada)** are available for game text under Settings > Game > Language.
+  (#64, by MilqueAndToast)
+
 ## 0.2.12 (2026-12-10)
 
 ### Display
