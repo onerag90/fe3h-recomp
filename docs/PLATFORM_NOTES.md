@@ -104,7 +104,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 | NVIDIA (Windows) | Very large compute shaders: memory grew to ~8 GB over 20 min on a 16 GB laptop. | Skipped by default; only AMD's own driver builds them. |
 | NVIDIA 621.01 (Windows), RTX 3050 Ti laptop | The very large compute shaders, structured (Batch B switches): the first build of each takes 3-7 s, the second (another variant of the same shader) 55-93 s, several at once: commit 11.7-15 GB, back to ~6.5 GB once done. The 28,816-instruction one (02e56dfc) never finished its second build (4+ min, 14-15 GB). No freeze, 60 fps throughout (built on a thread). | Switches stay off (2026-12-08, session 14). |
 | NVIDIA 621.47 (Windows 11), RTX 3080 (kajerwhom, #43 test 2) | The same switches: cold, the first build of 02e56dfc (28,816 instructions) 27.8 s, a second build still running at 15.96 GiB commit (stopped at half RAM); warm, combat started another 28,816-instruction build, still running at the battle's end (14.83 GiB peak). No freezes, no light patches seen. | Switches stay off; #43 closed (2026-12-10, session 15). |
-| NVIDIA 621.47 (Windows 11), RTX 3080, validation layer | At shutdown: `vkQueuePresentKHR` / `vkQueueSubmit2` racing `vkDeviceWaitIdle`; the game still exits normally (kajerwhom, testing #37). Not seen on the RX 9070 with validation, on stock or #37 (session 15). | Nothing yet: low priority, probably our teardown, not #37. |
+| NVIDIA 621.47 (Windows 11), RTX 3080, validation layer | At shutdown: `vkQueuePresentKHR` / `vkQueueSubmit2` racing `vkDeviceWaitIdle`; the game still exits normally (kajerwhom, testing #37). Not seen on the RX 9070 with validation, on stock or #37 (session 15). | #63 (session 16): exit takes the backend lock first; AMD-validated by its author, NVIDIA pending. |
 | NVIDIA | Battle-map units / ground / water in 2x2-pixel blocks right of x = 1024 (guest pixels). The game passes fragment positions through half math (`hx()` → `hpack`/`packHalf2x16`); halves keep no fraction from 1024 up and NVIDIA rounds x + 0.5 to even where AMD truncates. | **Fixed in 0.2.0** (ImJacksLackOfBeetus's `snap_fp16_fragcoord`, translate.c): positions going into half math become floor + 0.25. `LARECOMP_FP16_SNAP` = 2 (default: wherever half math uses the position), 1 (only where every use is half math: left the unit shaders unsnapped and blocky on the RTX 3050 Ti), 0 off; in the translation cache key. Seen fixed: RTX 3050 Ti 1080p 1x; RX 9070 1x / 2x unchanged. 2x on NVIDIA not tested by us (the author tested 2x on an RTX 4090). |
 | AMD proprietary (Windows), 26.8.1 | Very large compute shaders built fresh (not from the driver's cache) never finished in a battle (280+ s); commit grew 7 -> 21 GB (RX 9070), 37 GB (RX 9060 XT, 16 GB: 0xC000012D). | Skipped by default on every GPU since 0.2.2 (`LARECOMP_VK_BIG_CS=1` builds them). Confirmed by `=0`: same battle flat at 7.4 GB (RX 9070, 2026-11-13). |
 | AMD proprietary (Windows), 26.11.2 | A pipeline cache saved by a device with pipeline libraries on, loaded by one without: the start screen draws black, the game faults the GPU (RX 9070). | One cache file per device setup (0110b). |
@@ -126,10 +126,11 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Why the driver hangs on them now (they built in under 0.25 s around 0.1.5) is open. Ruled out: the 0.2.1 edge clamp
   (`LARECOMP_EDGE_CLAMP=0`: still stuck, still grew). Not tested: fp16 snap (only touches fragment shaders, so unlikely).
 - NVIDIA with the validation layer: a present / submit vs `vkDeviceWaitIdle` race at shutdown (driver table). Low
-  priority; the exit is normal.
+  priority; the exit is normal. Fix proposed in #63 (session 16), waiting for kajerwhom's NVIDIA check.
 - Wine / Proton (Steam Deck): the bundled Zig 0.17.0 can't build the game code (`manifest_create Unexpected`, WineHQ
   bug 59935, Wine's `NtLockFile`). In the 0.2.12 notes as a known issue. #50: MilqueAndToast's `zig.exe clang` +
-  `lld-link` route skips Zig's cache and worked for a test DLL under GE-Proton11-17; full setup next.
+  `lld-link` route skips Zig's cache and worked for a test DLL under GE-Proton11-17; full setup next. PR #62
+  (session 16) waits for his end-to-end run under Proton.
 
 ## Open after 0.2.4
 - **UI at the output size** with FSR 3 / 4 or DLSS: in 0.2.6 as an opt-in (PR #8, MilqueAndToast; see session 07).
@@ -152,6 +153,40 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Setting up from a .nsp / .xci** instead of extracted exefs/ + romfs/. Those are encrypted: it needs the player's
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
+
+## Session 16 (2026-12-11): #65 merged; #63, #62, #56 reviewed
+- **After the 0.2.12 replies:** Brent closed #41 and #49 with the release link (#41's "25-75%" question / camera shake
+  left unanswered: reopen if loveandpiece36 comes back). #21: EndTimeWarrior asked about grass and which characters;
+  answered that 0.2.12's #38 is mesh detail only (Monastery, off by default), not pop-in (kajerwhom's NPC retention,
+  no PR yet), and the grass is still prototypes. #60: answered, pointed to #62 for Proton.
+- **#63 (MilqueAndToast): shutdown race.** `quick_exit_handler` takes the backend lock (`vk_backend_stop`: blocks new
+  entries, waits up to 2 s; recursive mutex, a per-thread depth so the owner gets it at once) before
+  `vkDeviceWaitIdle` and the pipeline-cache save, and keeps it until `plat_terminate`. Busy after 2 s: skips both.
+  The only `vkQueueSubmit2` (`exec.c`) and `vkQueuePresentKHR` (`device.c`) are under that lock. Author: 10 clean
+  closes with validation on a 9070 XT (and one stock repro on AMD). Brent: exit test on the RX 9070
+  (`LARECOMP_VK_TRACE=1`, Alt+F4 in play and at the start screen). Waiting for kajerwhom's NVIDIA validation run.
+- **#65 (MilqueAndToast, for #64): squash-merged as 76020934.** Spanish (Latin America) `es-419` and French (Canada)
+  `fr-CA`; existing `es` / `fr` labelled Spain / France. Safe for saved settings: the ini stores the code. Both codes
+  were already in `hid_set.c`'s list; the game reads its US-region text (`USes`, `USfr`) for them, as on the console.
+  Linux Auto now maps Latin American Spanish locales (`es_MX`, `es_US`, ...) to `es-419` and `fr_CA` to `fr-CA`.
+  Later, if reported: the Mods tab's US / EU text hint exists for English only. #64 open until BloodyYisus confirms
+  MilqueAndToast's test build.
+- **#62 (MilqueAndToast, #50): `zig clang` directly under Wine / Proton.** Wine detected by `wine_get_version` in
+  ntdll; needs the slim release's runtime and two header folders, else `zig cc` as before; `LARECOMP_ZIG_DIRECT=1/0`
+  forces it on / off. Native Windows unchanged. A forced Windows build reached the title screen (v3; v2 spot
+  checks). Asked: rebase, a player-worded CHANGELOG line, and a `zig cc -###` comparison (whether `zig cc` itself
+  adds `-DNDEBUG`, which the direct path sets). Merge after his end-to-end run under Proton.
+- **#56 (MilqueAndToast): Sharp menus and text on Linux.** Drops the Windows-only guards; temporal parts stay
+  Windows-only; with the option off Linux runs Windows' off path. Tested on CachyOS RADV 9070 XT (FSR 1, Prologue)
+  and llvmpipe. Opt-in, so merge after a rebase (CHANGELOG); nit: the Linux overlay line isn't cleared with a
+  temporal upscaler selected. Whichever of #55 / #56 lands second needs a one-line `menu.mm` fix.
+- **Merge conflicts:** most are the CHANGELOG's Unreleased spot. Forgejo has no web conflict editor. Options looked
+  at: a rebase by the author (current practice), resolving locally (push to the PR branch if maintainer edits are
+  allowed, or squash locally and close the PR), changelog lines in the PR description instead, or
+  `CHANGELOG.md merge=union`. Brent keeps the current practice for now.
+- **Start here next session:** replies on #63 (kajerwhom), #62 (Proton run, rebase), #56 (rebase), #64
+  (BloodyYisus), #58 (rebase). Merge #56 and #63 when ready.
+- Patch numbering continues at 0166 (0165: these notes).
 
 ## Session 15 (2026-12-10): #37 merged, 0.2.12 released
 - **Repo access in sessions:** WebFetch (robots.txt) and the workspace shell (proxy) can't reach git.onerag90.de.
