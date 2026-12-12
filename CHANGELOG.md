@@ -10,6 +10,10 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - **Linux:** Sharp menus and text is available in Video settings. It draws supported menus, text and HUD
   at output resolution. (by MilqueAndToast)
 
+### Setup
+- **Steam Deck / Proton:** the Windows version can now build the game code when running through Proton.
+  Previously it could fail with `manifest_create Unexpected`. (#50, by MilqueAndToast)
+
 ## 0.2.12 (2026-12-10)
 
 ### Display

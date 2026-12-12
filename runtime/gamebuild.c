@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "gamelib.h"
 #include "gamelib_target.h"
@@ -151,8 +154,26 @@ typedef struct {
     char fma[1100];
     char implib[1100];  // the .exe's import library (the runtime functions the game code calls)
     char zig_rt[1100];  // the release's zig: its runtime built ahead of time (zig/rt, tools/zig_slim.sh), "" = none
+    bool zig_direct;    // invoke `zig clang` directly instead of `zig cc` (avoids Zig's manifest cache on Wine/Proton)
+    char zig_inc[1100];   // zig/lib/include
+    char zig_libc[1100];  // zig/lib/libc/include/any-windows-any
 #endif
 } Tools;
+
+#ifdef _WIN32
+// Wine / Proton rejects Zig's cache-manifest NtLockFile call (WineHQ 59935), so `zig cc` fails on the first file (#50).
+// When the slim Zig package's prebuilt runtime and C headers are present, invoke Zig's embedded Clang driver (`zig clang`)
+// directly: it skips Zig's manifest cache entirely while `zig lld-link` already handles linking.
+static bool running_under_wine(void) {
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    return ntdll && GetProcAddress(ntdll, "wine_get_version") != NULL;
+}
+
+static bool want_zig_direct_clang(bool under_wine, const char *env_override) {
+    if (env_override && *env_override) return atoi(env_override) != 0;
+    return under_wine;
+}
+#endif
 
 static bool file_exists(const char *p) {
     struct stat st;
@@ -197,6 +218,18 @@ static bool find_tools(Tools *t) {
         } else if (rt_resource("zig" SEP "rt" SEP "link.rsp", NULL, t->zig_rt, sizeof t->zig_rt) ||
                    rt_resource("zig" SEP "rt-v2" SEP "link.rsp", NULL, t->zig_rt, sizeof t->zig_rt)) {
             return false;  // a slim installation needs the selected runtime, never the other target's
+        }
+        if (t->zig_rt[0] && want_zig_direct_clang(running_under_wine(), getenv("LARECOMP_ZIG_DIRECT"))) {
+            char inc_hdr[1100], libc_hdr[1100];
+            if (rt_resource("zig" SEP "lib" SEP "include" SEP "stdint.h", NULL, inc_hdr, sizeof inc_hdr) &&
+                rt_resource("zig" SEP "lib" SEP "libc" SEP "include" SEP "any-windows-any" SEP "corecrt.h", NULL,
+                            libc_hdr, sizeof libc_hdr)) {
+                inc_hdr[strlen(inc_hdr) - strlen(SEP "stdint.h")] = 0;
+                libc_hdr[strlen(libc_hdr) - strlen(SEP "corecrt.h")] = 0;
+                snprintf(t->zig_inc, sizeof t->zig_inc, "%s", inc_hdr);
+                snprintf(t->zig_libc, sizeof t->zig_libc, "%s", libc_hdr);
+                t->zig_direct = true;
+            }
         }
     }
 #endif
@@ -245,6 +278,24 @@ bool gamebuild_missing(char *what, size_t what_size, bool *flattened) {
 
 static void compiler(Args *a, const Tools *t) {
     add(a, t->cc);
+#ifdef _WIN32
+    if (t->zig_direct) {
+        add(a, "clang");
+        add(a, "--target=x86_64-unknown-windows-gnu");
+        add(a, "-nostdinc");
+        add(a, "-D__MSVCRT_VERSION__=0xE00");
+        add(a, "-D_WIN32_WINNT=0x0a00");
+        add(a, "-D__CRT__NO_INLINE");
+        add(a, "-DNDEBUG");
+        add(a, "-fno-omit-frame-pointer");
+        add(a, "-mno-omit-leaf-frame-pointer");
+        add(a, "-isystem");
+        add(a, t->zig_inc);
+        add(a, "-isystem");
+        add(a, t->zig_libc);
+        return;
+    }
+#endif
     if (t->zig) add(a, "cc");
     if (t->zig && ZIG_TARGET[0]) add(a, "-target"), add(a, ZIG_TARGET);
 }
@@ -329,14 +380,24 @@ static void add_unit(Units *us, const char *src, const char *work, const char *s
 static void add_cflags(Args *a, const Tools *t, bool cpu_only) {
     char buf[1024];
     snprintf(buf, sizeof buf, "%s", t->target->cflags);
+    bool zig_cc = t->zig;
+#ifdef _WIN32
+    if (t->zig_direct) zig_cc = false;  // direct `zig clang` takes Clang's -march=, not zig cc's -mcpu=
+#endif
     for (char *f = strtok(buf, " "); f; f = strtok(NULL, " ")) {
         bool march = !strncmp(f, "-march=", 7);
-        if (t->zig && march) {
+        if (zig_cc && march) {
             char cpu[128];
             snprintf(cpu, sizeof cpu, "-mcpu=%s", f + 7);
             for (char *c = cpu + 6; *c; c++) if (*c == '-') *c = '_';
             add(a, cpu);
-        } else if (march || !cpu_only) {
+        }
+#ifdef _WIN32
+        else if (t->zig_direct && !cpu_only && !strcmp(f, "-O1")) {
+            add(a, "-O2");  // Match zig cc for the shipped gamebuild optimization flag.
+        }
+#endif
+        else if (march || !cpu_only) {
             add(a, f);
         }
     }
@@ -387,7 +448,11 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
     rt_remove_game_file(game_dir, t.target->name);
     rt_remove_game_file(game_dir, id_name);
     mkdir(work, 0755);
-    if (t.zig) {  // its caches in the work folder too (deleted below), not ~/.cache: hundreds of MB, used once
+    bool use_zig_cache = t.zig;
+#ifdef _WIN32
+    if (t.zig_direct) use_zig_cache = false;
+#endif
+    if (use_zig_cache) {  // its caches in the work folder too (deleted below), not ~/.cache: hundreds of MB, used once
         char zc[1200];
         snprintf(zc, sizeof zc, "%s" SEP "zig-cache", work);
 #ifdef _WIN32
@@ -399,7 +464,11 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
 #endif
     }
     LOG("[gamebuild] generator %s%s%s, compiler %s%s, %d jobs\n", t.gen, t.gen_script[0] ? " " : "", t.gen_script,
-        t.cc, t.zig ? " cc" : "", o->jobs);
+        t.cc,
+#ifdef _WIN32
+        t.zig_direct ? " clang (direct)" :
+#endif
+        t.zig ? " cc" : "", o->jobs);
 
     // 1. the generator, both modules at once; their finished files are compiled while it goes on
     // (FE3H: subsdk0 too - glslc, runtime/gamelib.h)

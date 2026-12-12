@@ -523,4 +523,11 @@ test-window-output:
 	$(CXX) -std=c++17 -O1 -Wall -Wextra -Iruntime $(DEPINC) -pthread -x c++ \
 		tools/test_window_output.cpp runtime/ui/window_output.mm -x none $(B)/test_output_scale.o -lm -o $(B)/test_window_output.exe
 	env -u LARECOMP_WINDOW -u LARECOMP_HIDDEN $(B)/test_window_output.exe
+
+# Game-code builder direct `zig clang` selection & argv checks for Wine / Proton (#50).
+.PHONY: test-gamebuild-zig
+test-gamebuild-zig:
+	@mkdir -p $(B)
+	$(CC) -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function -Iruntime tools/test_gamebuild_zig.c -o $(B)/test_gamebuild_zig.exe
+	$(B)/test_gamebuild_zig.exe
 endif
