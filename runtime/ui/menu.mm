@@ -903,15 +903,16 @@ static void tab_display(void) {
         }
         if (opt_choice("Upscaler", &ui, ups, nup, up_default, ud)) g_settings.upscaler = upv[ui];
 #else
-        const char *ups[] = {"None - Bilinear", "Integer Scaling", "AMD FSR 1", "AMD FSR 3", "AMD FSR 4", "NVIDIA DLSS"
+        const char *ups[] = {"None - Bilinear", "Integer Scaling", "AMD FSR 1"
 #ifdef _WIN32
-                            , g_settings.upscaler == UPSCALE_XESS && ups_xess_needs_restart()
+                            , "AMD FSR 3", "AMD FSR 4", "NVIDIA DLSS",
+                            g_settings.upscaler == UPSCALE_XESS && ups_xess_needs_restart()
                                   ? "Intel XeSS (restart required)" : "Intel XeSS"
 #endif
         };
-        static const int upv[] = {UPSCALE_BILINEAR, UPSCALE_INTEGER, UPSCALE_FSR1, UPSCALE_FSR3, UPSCALE_FSR4, UPSCALE_DLSS
+        static const int upv[] = {UPSCALE_BILINEAR, UPSCALE_INTEGER, UPSCALE_FSR1
 #ifdef _WIN32
-                                  , UPSCALE_XESS
+                                  , UPSCALE_FSR3, UPSCALE_FSR4, UPSCALE_DLSS, UPSCALE_XESS
 #endif
         };
         constexpr int nup = sizeof upv / sizeof upv[0];
@@ -922,14 +923,14 @@ static void tab_display(void) {
                          "How the image is scaled up to the window when it renders at a lower resolution. "
                          "AMD FSR 1: edge-aware upscaling and sharpening. Bilinear: smooths between pixels. "
                          "Integer Scaling: uses whole-number zoom with black borders. Uses smooth fitting with Dynamic resolution "
-                         "or when the picture is too large. "
-                         "AMD FSR 3, AMD FSR 4 (recent Radeon GPUs; FSR 3 where it isn't offered), NVIDIA DLSS (GeForce RTX)"
+                         "or when the picture is too large."
 #ifdef _WIN32
-                         ", and Intel XeSS"
-#endif
-                         ": temporal upscalers, "
+                         " AMD FSR 3, AMD FSR 4 (recent Radeon GPUs; FSR 3 where it isn't offered), NVIDIA DLSS (GeForce RTX)"
+                         ", and Intel XeSS: temporal upscalers, "
                          "the sharpest and most stable, and anti-aliasing as well - at Match display they smooth edges "
-                         "without scaling.");
+                         "without scaling."
+#endif
+                         );
         bool spatial = !UPSCALE_TEMPORAL(upv[ui]);
         if (spatial && (g_settings.res_mode == RES_S150 || g_settings.res_mode == RES_S200))
             n += snprintf(udm + n, sizeof udm - (size_t)n, "\n\nBilinear, Integer Scaling and FSR 1 aren't used at 150%% or 200%%: the game renders above your display's resolution.");
@@ -940,7 +941,6 @@ static void tab_display(void) {
         if (opt_choice("Upscaler", &ui, ups, nup, up_default, udm)) g_settings.upscaler = upv[ui];
 #ifdef _WIN32
         addon_rows(scale);
-#endif
         bool xess = g_settings.upscaler == UPSCALE_XESS;
         const char *qual[UPQ_N] = {ups_native_name(g_settings.upscaler), "Quality", "Balanced", "Performance", "Ultra Performance"};
         char qd[640];
@@ -966,6 +966,7 @@ static void tab_display(void) {
             opt_disable_next();
         }
         opt_choice("Upscaler quality", xess ? &g_settings.xess_quality : &g_settings.ups_quality, qual, UPQ_N, UPQ_QUALITY, qd);
+#endif
         {   // the output-resolution UI (upscale.c ups_ui_requested; LARECOMP_OUTPUT_UI overrides it for a session)
             char od[640];
             int on = snprintf(od, sizeof od,

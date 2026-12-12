@@ -1547,8 +1547,7 @@ const char *ups_status(int u) {
     }
     return "";
 #else
-    (void)u;
-    return temporal(u) ? "Not available on this platform." : "";
+    return temporal(u) ? "Not available on this platform. AMD FSR 1 is used instead." : "";
 #endif
 }
 

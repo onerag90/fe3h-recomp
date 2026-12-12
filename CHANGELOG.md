@@ -7,6 +7,7 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 ### Settings
 - **Spanish (Latin America)** and **French (Canada)** are available for game text under Settings > Game > Language.
   (#64, by MilqueAndToast)
+- **Linux:** Video settings show the upscalers available in the stock build, and Internal resolution controls render size. (#54, by MilqueAndToast)
 - **Linux:** Sharp menus and text is available in Video settings. It draws supported menus, text and HUD
   at output resolution. (by MilqueAndToast)
 
