@@ -126,11 +126,11 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Why the driver hangs on them now (they built in under 0.25 s around 0.1.5) is open. Ruled out: the 0.2.1 edge clamp
   (`LARECOMP_EDGE_CLAMP=0`: still stuck, still grew). Not tested: fp16 snap (only touches fragment shaders, so unlikely).
 - NVIDIA with the validation layer: a present / submit vs `vkDeviceWaitIdle` race at shutdown (driver table). Low
-  priority; the exit is normal. Fix proposed in #63 (session 16), waiting for kajerwhom's NVIDIA check.
+  priority; the exit is normal. Fix proposed in #63 (session 16), waiting for kajerwhom's NVIDIA check and a rebase.
 - Wine / Proton (Steam Deck): the bundled Zig 0.17.0 can't build the game code (`manifest_create Unexpected`, WineHQ
   bug 59935, Wine's `NtLockFile`). In the 0.2.12 notes as a known issue. #50: MilqueAndToast's `zig.exe clang` +
-  `lld-link` route skips Zig's cache and worked for a test DLL under GE-Proton11-17; full setup next. PR #62
-  (session 16) waits for his end-to-end run under Proton.
+  `lld-link` route skips Zig's cache and worked for a test DLL under GE-Proton11-17. Fixed by #62 (merged
+  2026-12-12, 29df95bd), not in a release yet: tested end to end in a Fedora VM (software Vulkan), no Steam Deck yet.
 
 ## Open after 0.2.4
 - **UI at the output size** with FSR 3 / 4 or DLSS: in 0.2.6 as an opt-in (PR #8, MilqueAndToast; see session 07).
@@ -153,6 +153,42 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Setting up from a .nsp / .xci** instead of extracted exefs/ + romfs/. Those are encrypted: it needs the player's
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
+
+## Session 16, later (2026-12-12): #56, #62, #55 merged; #34 narrowed
+- **Server outage:** git.onerag90.de returned 502 for a while: the server's disk was full of nightly backups. Fixed on
+  the server (backup retention, log size limits); nothing in the repo was affected.
+- **#56 (Sharp menus and text on Linux) squash-merged as 29652469.** Rebased by the author, with the Linux overlay line
+  cleared (a6aef62). MakaiHanta: sharp text worked with FSR 1 and FSR 3 in their test AppImage. The toggle's help text
+  names no temporal upscaler, so it reads right on Linux.
+- **#62 (direct Clang under Wine / Proton, #50) squash-merged as 29df95bd.** b9d22e7 matches what `zig cc -###` adds:
+  `-DNDEBUG`, `-O2` for the targets' `-O1`, frame pointers. End to end: the Windows 0.2.12 app set up from scratch
+  under GE-Proton 11-17 (Fedora VM, software Vulkan), picked direct Clang, built and reached the title screen. The
+  log says `[gamebuild] ... clang (direct)` on that path; `make test-gamebuild-zig` covers the choice and the flags.
+  middle_pickup offered a Steam Deck test: the next release's link goes on #62 and #50.
+- **#55 (hide unavailable upscalers on Linux) squash-merged as a423e596.** The author rebased it after #56 with the
+  `menu.mm` fix (the `#endif` now ends before Sharp menus and text, which stays on Linux). Linux lists Bilinear,
+  Integer Scaling and FSR 1; Upscaler quality is Windows-only; a temporal upscaler saved earlier shows and runs as FSR 1.
+  Windows unchanged. Merged without MakaiHanta's Linux test: it only removes options that never worked there. Its
+  CHANGELOG line isn't wrapped: fix when dating the release.
+- **Checked after the three merges** (RX 9070): build, `make test-gamebuild-zig` passed, monastery; Video settings
+  unchanged on Windows.
+- **#34 (WIP, FSR 3 / 4 on Linux) narrowed, as the author proposed:** FSR 4 only, through the bridge, active only with
+  FSR 4 selected; FSR 3 comes natively from AMD's MIT sources in #57. Licence: the FidelityFX SDK v2.4.0 licence lists
+  `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` under its MIT part, which settles the DLLs. Still
+  asked: the Windows-touching parts in their own PR, the bridge pinned to a commit with a hash after ffx-vk-linux #1,
+  hashes re-checked on load, a retry after a transient failure, credits, the bridge's licence in the description.
+  Stays out of the official AppImage.
+- **#57 (draft, native FSR 3.1.6 on Linux):** waited on #55; the author rebases next. Its RADV runs used
+  `LARECOMP_VK_GPL=1` to dodge #48's crash, which #52 addresses.
+- **#52 (RADV first-battle crash, #48):** rebased, merges cleanly, not reviewed in full. On automatically on RADV with
+  pipeline libraries off (a new default there); MakaiHanta's crash was confirmed fixed only with `LARECOMP_VK_GPL=1`,
+  not with this PR. Needs a check on affected hardware (MakaiHanta is pausing FE3H: on their Deck the recomp runs about
+  half as fast as the emulator).
+- **No change:** #63 now conflicts (CHANGELOG), still waiting for kajerwhom's NVIDIA run; #58 conflicts; #64 waits for
+  BloodyYisus.
+- **Start here next session:** replies on #63 (kajerwhom, rebase), #57 (rebase), #34 (rework), #64, #58. Review #52
+  and find a RADV tester. Then 0.2.13 for the Proton fix (#62), with the Deck test from middle_pickup.
+- Patch numbering continues at 0167 (0166: these notes).
 
 ## Session 16 (2026-12-11): #65 merged; #63, #62, #56 reviewed
 - **After the 0.2.12 replies:** Brent closed #41 and #49 with the release link (#41's "25-75%" question / camera shake
