@@ -966,7 +966,6 @@ static void tab_display(void) {
             opt_disable_next();
         }
         opt_choice("Upscaler quality", xess ? &g_settings.xess_quality : &g_settings.ups_quality, qual, UPQ_N, UPQ_QUALITY, qd);
-#ifdef _WIN32
         {   // the output-resolution UI (upscale.c ups_ui_requested; LARECOMP_OUTPUT_UI overrides it for a session)
             char od[640];
             int on = snprintf(od, sizeof od,
@@ -982,7 +981,6 @@ static void tab_display(void) {
             }
             opt_toggle("Sharp menus and text", &g_settings.output_ui, false, od);
         }
-#endif
 #endif
     }
 #ifndef __APPLE__

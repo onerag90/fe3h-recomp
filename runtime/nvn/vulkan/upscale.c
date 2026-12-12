@@ -357,11 +357,7 @@ bool ups_ui_requested(void) {
 }
 
 bool ups_ui_enabled(void) {
-#ifdef _WIN32
     return ups_ui_requested() && (!g.vp_ok || (g.armed && g.cut));
-#else
-    return false;
-#endif
 }
 
 static const char *ui_image_restriction(const TexBackend *b) {
@@ -1573,10 +1569,8 @@ int ups_effective_upscaler(void) {
 }
 
 bool ups_tracks_draws(void) {
-#ifdef _WIN32
     // Find the camera even for modes that do not jitter.
     if (ups_ui_requested()) return true;
-#endif
     return ups_temporal_selected();
 }
 
@@ -1779,7 +1773,6 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
 #endif
 }
 
-#ifdef _WIN32
 static bool ui_matches_present(uint32_t w, uint32_t h, bool nearest) {
     if (ui.image.width != w || ui.image.height != h || ui.nearest_seed != nearest) return false;
     if (ui.result == UI_MENU) return true;
@@ -1791,7 +1784,6 @@ static bool ui_matches_present(uint32_t w, uint32_t h, bool nearest) {
 static VkImageView ui_present_view(void) {
     return ui.result == UI_MENU ? view_of(&ui.image, VK_IMAGE_ASPECT_COLOR_BIT) : vk_raw_color_view(&ui.image);
 }
-#endif
 
 // Returns a promoted attachment, the ordinary temporal result, or NULL for ordinary spatial scanout.
 // Ends frame tracking and records the actual result for the overlay.
@@ -1799,7 +1791,6 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
                         uint32_t ui_ow, uint32_t ui_oh, bool ui_nearest, bool *skip_post) {
     VkImageView res = VK_NULL_HANDLE;
     *skip_post = false;
-#ifdef _WIN32
     // A paused re-present cannot qualify the next temporal scene.
     ups_scene_boundary_reset();
     // A paused game can re-present without new guest draws. The backing copy has lost raster detail.
@@ -1812,7 +1803,9 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
         return ui_present_view();
     }
     ui.retained = false;
+#ifdef _WIN32
     if (!g.cut && ui.dirty) xs.frame_failure = NULL;
+#endif
     bool same_phase = (ui.result == UI_MENU) == !g.vp_ok;
     bool output_ui = ui.active && ups_ui_enabled() && fitted && ui.color->backend == b &&
                      same_phase && ui_matches_present(ui_ow, ui_oh, ui_nearest);
@@ -1859,23 +1852,29 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
     else if (ui.dirty) ui.filtered_base = VK_NULL_HANDLE;
     *skip_post = output_ui || (!res && b && b->image == ui.filtered_base);
     {   // (upscaler overlay: what ran this frame)
-        int u = g_settings.upscaler;
         if (output_ui && ui.result == UI_MENU)
             snprintf(g_dbg, sizeof g_dbg, "native draws");
         else if (output_ui && ui.result == UI_SPATIAL)
             snprintf(g_dbg, sizeof g_dbg, "%s scene", ui.spatial_mode == UPSCALE_FSR1 ? "FSR 1"
                 : ui.nearest_seed ? "Integer Scaling" : "bilinear");
         else if (!ups_temporal_selected()) g_dbg[0] = 0;
-        else if (!ok && u == UPSCALE_XESS && xs.frame_failure)
-            snprintf(g_dbg, sizeof g_dbg, "fallback: AMD FSR 1 (%s)", xs.frame_failure);
-        else if (!ok) snprintf(g_dbg, sizeof g_dbg, "idle (no 3D scene this frame)");
-        else if (u == UPSCALE_XESS)
-            snprintf(g_dbg, sizeof g_dbg, "XeSS-SR %u.%u.%u%s %ux%u -> %ux%u", xs.version.major, xs.version.minor,
-                     xs.version.patch, xs.active.qualitySetting == XESS_QUALITY_SETTING_AA ? " (AA)" : "", g.rw, g.rh, ow, oh);
-        else snprintf(g_dbg, sizeof g_dbg, "%s %ux%u -> %ux%u",
-                      u == UPSCALE_DLSS ? (ng.q == FE3H_DLSS_DLAA ? "DLSS (DLAA)" : "DLSS")
-                                        : fx.kind == UPSCALE_FSR4 ? "FSR 4" : "FSR 3",
-                      g.rw, g.rh, ow, oh);
+#ifdef _WIN32
+        else {
+            int u = g_settings.upscaler;
+            if (!ok && u == UPSCALE_XESS && xs.frame_failure)
+                snprintf(g_dbg, sizeof g_dbg, "fallback: AMD FSR 1 (%s)", xs.frame_failure);
+            else if (!ok) snprintf(g_dbg, sizeof g_dbg, "idle (no 3D scene this frame)");
+            else if (u == UPSCALE_XESS)
+                snprintf(g_dbg, sizeof g_dbg, "XeSS-SR %u.%u.%u%s %ux%u -> %ux%u", xs.version.major, xs.version.minor,
+                         xs.version.patch, xs.active.qualitySetting == XESS_QUALITY_SETTING_AA ? " (AA)" : "", g.rw, g.rh, ow, oh);
+            else snprintf(g_dbg, sizeof g_dbg, "%s %ux%u -> %ux%u",
+                          u == UPSCALE_DLSS ? (ng.q == FE3H_DLSS_DLAA ? "DLSS (DLAA)" : "DLSS")
+                                            : fx.kind == UPSCALE_FSR4 ? "FSR 4" : "FSR 3",
+                          g.rw, g.rh, ow, oh);
+        }
+#else
+        else g_dbg[0] = 0;
+#endif
         if (output_ui) {
             size_t n = strlen(g_dbg);
             snprintf(g_dbg + n, sizeof g_dbg - n, "; UI %ux%u (%u draws)", ui_ow, ui_oh, ui.draws);
@@ -1905,9 +1904,6 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
     if (!ok && ups_trace_enabled())
         LOG("[ups] not upscaled: armed %d cut %d vp %d b %ux%u\n", g.armed, g.cut, g.vp_ok, b ? b->width : 0, b ? b->height : 0);
     frame_end(ok, ow, oh);
-#else
-    (void)cb; (void)b; (void)ow; (void)oh; (void)ui_ow; (void)ui_oh; (void)ui_nearest; (void)skip_post;
-#endif
     return res;
 }
 
