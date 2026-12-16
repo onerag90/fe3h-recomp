@@ -15,6 +15,9 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - **Steam Deck / Proton:** the Windows version can now build the game code when running through Proton.
   Previously it could fail with `manifest_create Unexpected`. (#50, by MilqueAndToast)
 
+### Fixes
+- **Vulkan:** Closing the game while it is still drawing is now handled more safely. (by MilqueAndToast)
+
 ## 0.2.12 (2026-12-10)
 
 ### Display

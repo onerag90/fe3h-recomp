@@ -409,6 +409,8 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
 // presenting draws. Only GPU waits happen inside, never a wait on another guest thread.
 static pthread_mutex_t backend_mu;
 static pthread_once_t backend_mu_once = PTHREAD_ONCE_INIT;
+static _Atomic bool backend_stopping;
+static __thread int backend_lock_depth;
 static void backend_mu_init(void) {
     pthread_mutexattr_t a;
     pthread_mutexattr_init(&a);
@@ -418,9 +420,31 @@ static void backend_mu_init(void) {
 }
 void vk_backend_lock(void) {
     pthread_once(&backend_mu_once, backend_mu_init);
+    if (backend_lock_depth == 0) {
+        while (atomic_load_explicit(&backend_stopping, memory_order_acquire)) SDL_Delay(1);
+    }
     pthread_mutex_lock(&backend_mu);
+    backend_lock_depth++;
 }
-void vk_backend_unlock(void) { pthread_mutex_unlock(&backend_mu); }
+void vk_backend_unlock(void) {
+    backend_lock_depth--;
+    pthread_mutex_unlock(&backend_mu);
+}
+// Hold off new backend entries from other threads and wait up to timeout_ms for any in-flight backend call to finish.
+// Leaves backend_mu locked on success so no further submissions or presents race vkDeviceWaitIdle during exit.
+bool vk_backend_stop(uint64_t timeout_ms) {
+    pthread_once(&backend_mu_once, backend_mu_init);
+    atomic_store_explicit(&backend_stopping, true, memory_order_release);
+    uint64_t deadline = SDL_GetTicksNS() + timeout_ms * 1000000ull;
+    for (;;) {
+        if (pthread_mutex_trylock(&backend_mu) == 0) {
+            backend_lock_depth++;
+            return true;
+        }
+        if (SDL_GetTicksNS() >= deadline) return false;
+        SDL_Delay(1);
+    }
+}
 
 void renderer_submit(void) {
     vk_backend_lock();

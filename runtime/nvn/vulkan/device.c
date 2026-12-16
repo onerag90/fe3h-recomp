@@ -998,6 +998,7 @@ void backend_represent(void) {
 static void backend_present_locked(NvnTexture *t);
 void vk_backend_lock(void);
 void vk_backend_unlock(void);
+bool vk_backend_stop(uint64_t timeout_ms);
 void backend_present(NvnTexture *t) {  // (one thread at a time in the backend: exec.c vk_backend_lock)
     vk_backend_lock();
     backend_present_locked(t);
@@ -1177,11 +1178,15 @@ void vk_shaders_init(void);
 static void quick_exit_handler(void) {
     static int trace = -1;
     if (trace < 0) trace = getenv("LARECOMP_VK_TRACE") != NULL;
-    if (trace) LOG("[vk] exit: waiting for the GPU\n");
     if (g_vk.dev) {
-        vkDeviceWaitIdle(g_vk.dev);
-        if (trace) LOG("[vk] exit: saving the pipeline cache\n");
-        vk_pipeline_cache_save();
+        if (vk_backend_stop(2000)) {
+            if (trace) LOG("[vk] exit: waiting for the GPU\n");
+            vkDeviceWaitIdle(g_vk.dev);
+            if (trace) LOG("[vk] exit: saving the pipeline cache\n");
+            vk_pipeline_cache_save();
+        } else if (trace) {
+            LOG("[vk] exit: backend busy, skipping GPU wait and pipeline cache save\n");
+        }
     }
     if (trace) LOG("[vk] exit: terminating\n");
     fflush(stdout);
