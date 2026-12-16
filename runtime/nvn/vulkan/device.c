@@ -392,6 +392,7 @@ static void create_device(void) {
     // device's features below
     VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT gpl_on = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT, .graphicsPipelineLibrary = VK_TRUE};
+    bool radv_color_write_mask = false;
     {   // ways around building a whole pipeline per render state, for the first-run
         // stutter work: pipeline libraries (shader stages compiled once, linked per state), shader objects, and
         // extended dynamic state 3 (blend and write-mask state set at draw time: fewer pipelines per program)
@@ -410,6 +411,7 @@ static void create_device(void) {
         if (eds3_ext) { e3f.pNext = fchain; fchain = &e3f; }
         VkPhysicalDeviceFeatures2 lf = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = fchain};
         vkGetPhysicalDeviceFeatures2(g_vk.phys, &lf);
+        radv_color_write_mask = g_vk.radv && eds3_ext && e3f.extendedDynamicState3ColorWriteMask;
         VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT gplp = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_PROPERTIES_EXT};
         VkPhysicalDeviceProperties2 lp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = gpl_ext ? &gplp : NULL};
@@ -557,7 +559,18 @@ static void create_device(void) {
                                            .pNext = &f11};
     VkPhysicalDeviceFeatures2 f = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = fault ? (void *)&ff : (void *)&f11};
     if (g_vk.bias_unorm) { dbc.pNext = f.pNext; f.pNext = &dbc; }
+    VkPhysicalDeviceExtendedDynamicState3FeaturesEXT color_write_mask = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT,
+        .extendedDynamicState3ColorWriteMask = VK_TRUE};
     if (g_vk.gpl) { gpl_on.pNext = f.pNext; f.pNext = &gpl_on; }
+    else if (radv_color_write_mask) {
+        // Mesa 26.3.1 RADV can use a fragment shader epilog for dynamic depth before its cache is initialized (#48).
+        // Enabling this feature initializes the cache when pipeline libraries are off.
+        if (!extension_enabled(ext, n_ext, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME))
+            ext[n_ext++] = VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME;
+        color_write_mask.pNext = f.pNext;
+        f.pNext = &color_write_mask;
+    }
     VkPhysicalDeviceFeatures *b = &f.features, *h = &have.features;
     b->independentBlend = h->independentBlend;
     b->dualSrcBlend = h->dualSrcBlend;
@@ -627,6 +640,8 @@ static void create_device(void) {
         f13 = base_f13;
         VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
     }
+    if (!g_vk.gpl && radv_color_write_mask)
+        LOG("[vk] RADV: colour write mask feature on (#48 workaround)\n");
     free(ext);
     g_vk.shader_stencil_export = stencil_export;
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);

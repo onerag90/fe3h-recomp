@@ -17,6 +17,7 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ### Fixes
 - **Vulkan:** Closing the game while it is still drawing is now handled more safely. (by MilqueAndToast)
+- **Linux / Steam Deck (Mesa RADV):** fixed a crash when the first battle starts with Mesa 26.3.1. (#48, by MilqueAndToast)
 
 ## 0.2.12 (2026-12-10)
 
