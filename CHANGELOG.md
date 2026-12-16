@@ -2,22 +2,27 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.2.13 (2026-12-16)
+
+### Setup
+- **Steam Deck / Proton:** the Windows version can now build the game code when running through Proton.
+  Previously it could fail with `manifest_create Unexpected`. Tested under GE-Proton in a Linux virtual machine, not
+  yet on a Steam Deck. (#50, by MilqueAndToast)
 
 ### Settings
 - **Spanish (Latin America)** and **French (Canada)** are available for game text under Settings > Game > Language.
   (#64, by MilqueAndToast)
-- **Linux:** Video settings show the upscalers available in the stock build, and Internal resolution controls render size. (#54, by MilqueAndToast)
-- **Linux:** Sharp menus and text is available in Video settings. It draws supported menus, text and HUD
-  at output resolution. (by MilqueAndToast)
-
-### Setup
-- **Steam Deck / Proton:** the Windows version can now build the game code when running through Proton.
-  Previously it could fail with `manifest_create Unexpected`. (#50, by MilqueAndToast)
 
 ### Fixes
 - **Vulkan:** Closing the game while it is still drawing is now handled more safely. (by MilqueAndToast)
-- **Linux / Steam Deck (Mesa RADV):** fixed a crash when the first battle starts with Mesa 26.3.1. (#48, by MilqueAndToast)
+- **Linux / Steam Deck (Mesa RADV):** fixed a crash when the first battle starts with Mesa 26.3.1. (#48, by
+  MilqueAndToast)
+
+### Linux (community-maintained)
+- **Sharp menus and text** is available in Settings > Video. It draws supported menus, text and HUD at output
+  resolution. (by MilqueAndToast)
+- Settings > Video shows only the upscalers the Linux build has (None - Bilinear, Integer Scaling, AMD FSR 1), and
+  Internal resolution sets the render size. (#54, by MilqueAndToast)
 
 ## 0.2.12 (2026-12-10)
 
