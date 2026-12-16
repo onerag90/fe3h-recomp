@@ -126,11 +126,12 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Why the driver hangs on them now (they built in under 0.25 s around 0.1.5) is open. Ruled out: the 0.2.1 edge clamp
   (`LARECOMP_EDGE_CLAMP=0`: still stuck, still grew). Not tested: fp16 snap (only touches fragment shaders, so unlikely).
 - NVIDIA with the validation layer: a present / submit vs `vkDeviceWaitIdle` race at shutdown (driver table). Low
-  priority; the exit is normal. Fix proposed in #63 (session 16), waiting for kajerwhom's NVIDIA check and a rebase.
+  priority; the exit is normal. #63 merged (session 17, b1522e96, in 0.2.13): kajerwhom's RTX 3080 run couldn't
+  reproduce the warning even without it, so it counts as a safety improvement, not a confirmed fix.
 - Wine / Proton (Steam Deck): the bundled Zig 0.17.0 can't build the game code (`manifest_create Unexpected`, WineHQ
   bug 59935, Wine's `NtLockFile`). In the 0.2.12 notes as a known issue. #50: MilqueAndToast's `zig.exe clang` +
-  `lld-link` route skips Zig's cache and worked for a test DLL under GE-Proton11-17. Fixed by #62 (merged
-  2026-12-12, 29df95bd), not in a release yet: tested end to end in a Fedora VM (software Vulkan), no Steam Deck yet.
+  `lld-link` route skips Zig's cache and worked for a test DLL under GE-Proton11-17. Fixed by #62 (29df95bd), in
+  0.2.13: tested end to end in a Fedora VM (software Vulkan); no Steam Deck run yet (middle_pickup offered).
 
 ## Open after 0.2.4
 - **UI at the output size** with FSR 3 / 4 or DLSS: in 0.2.6 as an opt-in (PR #8, MilqueAndToast; see session 07).
@@ -153,6 +154,32 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Setting up from a .nsp / .xci** instead of extracted exefs/ + romfs/. Those are encrypted: it needs the player's
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
+
+## Session 17 (2026-12-15 / 16): #63, #52 merged, 0.2.13 released, #67 tested on AMD
+- **#40 closed** by kajerwhom as superseded: the 40 fps option is now #67; above-60 work continues in draft #59.
+- **#63 (shutdown race) squash-merged as b1522e96.** kajerwhom: 40 exits with validation on the RTX 3080 (play, and
+  after Alt+Tab + F11), all clean on both the PR and its parent; the warning didn't reproduce, so the fix is
+  implemented, not validated. CHANGELOG reworded by the author to "handled more safely".
+- **#52 (Mesa RADV first-battle crash, #48) squash-merged as 249ab52c.** Reviewed against `device.c`: RADV only,
+  pipeline libraries off only, EDS3 extension added once and the colour write mask feature chained once (nothing else
+  enables EDS3; the XeSS retry path reuses the chain). The renderer never uses the feature: enabling it makes Mesa
+  26.3.1 set up its epilog cache. Applies on any RADV version, and under Proton too (RADV detection covers the Deck).
+  Author's before/after on CachyOS RX 9070 XT, Mesa 26.3.1, is the affected setup. Logs
+  `[vk] RADV: colour write mask feature on (#48 workaround)` when on; absent with AMD's own driver.
+- **#67 (40 FPS output option, kajerwhom):** reviewed; the default 60 path is unchanged (window shots and
+  `LARECOMP_MENU_AT` moved to helpers, same logic), off by default, hidden on macOS, no other users of the old
+  `g_settings.frame_rate`. 40 shows 2 of every 3 frames (gaps alternate ~17 / 33 ms) and the game still renders 60,
+  so it saves little work. Brent's RX 9070 run: 60 unchanged before and after; 40 held 39.8-40.4 with FSR 4, FSR 3
+  and FSR 1; full rate while the F1 menu is open (by design); clean restart and exit. Not checked: 40 remembered after
+  a restart. Asked the author what players gain and for help text in players' words; not merged yet.
+- **0.2.13 (2026-12-16, 4aa87c61, tag v0.2.13):** #62 (Proton), #65 (es-419 / fr-CA), #63, #52,
+  and on Linux #56 and #55. Release notes: Proton tested in a VM only, reports wanted on #50; the slower-development
+  line stays; known issues: the missing battle-effect layer, Deck under Proton untested.
+- **Store listing:** RecompLauncher store text and an original icon (three banners, no game artwork) drafted.
+- **Start here next session:** replies with the release link on #50 / #62 (middle_pickup, lenkotarski, CikaZ87),
+  #48, #64 (BloodyYisus), #60; close each once the reporter confirms. Then #67 (kajerwhom's answer), #57 (rebase),
+  #34 (rework), #58, #59, #61.
+- Patch numbering continues at 0169 (0167: release 0.2.13; 0168: these notes).
 
 ## Session 16, later (2026-12-12): #56, #62, #55 merged; #34 narrowed
 - **Server outage:** git.onerag90.de returned 502 for a while: the server's disk was full of nightly backups. Fixed on
