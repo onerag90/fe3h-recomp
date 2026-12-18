@@ -103,6 +103,11 @@ static _Thread_local uint64_t last_step_ns, field_tick_remainder_ns;
 static _Thread_local uint64_t field_authored_tick;
 static _Thread_local bool field_tick_due;
 static _Thread_local float step_scale = 1.0f;
+// The step is sampled as the update begins, because the battle manager moves actors before the field update runs.
+// The field update then commits that same sample, with its authored tick.
+static _Thread_local uint64_t step_sample_ns;
+static _Thread_local bool field_updated;
+static _Thread_local float field_step_scale = 1.0f;
 
 static _Thread_local struct {
     double remainder;
@@ -959,7 +964,7 @@ void rt_fe3h_battle_motion_lookahead(Cpu *c) {
     memcpy(&age, &c->v[9], sizeof age);
     memcpy(&step, &c->v[8], sizeof step);
     unsigned previous, current;
-    if (step != step_scale || !fe3h_battle_motion_span(age, step, &previous, &current)) return;
+    if (step != field_step_scale || !fe3h_battle_motion_span(age, step, &previous, &current)) return;
     age = (float)current;
     step = 1.0f;
     memcpy(&c->v[9], &age, sizeof age);
@@ -1067,8 +1072,27 @@ uint32_t rt_fe3h_layout_delta(uint64_t clip, uint32_t original) {
     return ui_clock.layout_step;
 }
 
+static float fe3h_step_scale(uint64_t elapsed) {
+    const uint64_t step = elapsed < FE3H_STOCK_PERIOD_NS ? elapsed : FE3H_STOCK_PERIOD_NS;
+    return (float)((double)step / FE3H_STOCK_PERIOD_NS);
+}
+
+static void fe3h_step_begin(void) {
+    const bool follows_field_update = field_updated;
+    field_updated = false;
+    step_sample_ns = 0;
+    // Only continue a running field clock. A first update, a rate change or a pause keeps the field update's own rules.
+    if (!follows_field_update || !fe3h_field_clock_active() || limiter_rate != step_rate || fe3h_clock_rate() != step_rate)
+        return;
+    const uint64_t now = plat_now_ns();
+    if (now < last_step_ns) return;
+    step_sample_ns = now;
+    step_scale = fe3h_step_scale(now - last_step_ns);
+}
+
 void rt_fe3h_render_packet_begin(const Cpu *c) {
     static _Thread_local Fe3hElapsedClock packet_clock;
+    fe3h_step_begin();
     const int rate = rt_fe3h_active_high_rate();
     if (rate < 0) {
         packet_clock.last_ns = 0;
@@ -1229,7 +1253,9 @@ uint32_t rt_fe3h_frame_age(const Cpu *c, uint32_t original) {
     if (atomic_load_explicit(&screen_phase, memory_order_relaxed) == SCREEN_OPENING)
         atomic_store_explicit(&screen_phase, SCREEN_GAMEPLAY, memory_order_relaxed);
     const int rate = fe3h_clock_rate();
-    const uint64_t now = high_rate(rate) && limiter_rate == rate ? plat_now_ns() : 0;
+    const uint64_t now = !high_rate(rate) || limiter_rate != rate ? 0 : step_sample_ns ? step_sample_ns : plat_now_ns();
+    step_sample_ns = 0;
+    field_updated = true;
     const bool continued = now && last_step_ns && step_rate == rate && now >= last_step_ns;
     const uint64_t elapsed = continued ? now - last_step_ns : FE3H_STOCK_PERIOD_NS;
 
@@ -1240,7 +1266,7 @@ uint32_t rt_fe3h_frame_age(const Cpu *c, uint32_t original) {
     field_tick_due = total >= FE3H_STOCK_PERIOD_NS;
     field_tick_remainder_ns = total - (field_tick_due ? FE3H_STOCK_PERIOD_NS : 0);
     field_authored_tick += field_tick_due;
-    step_scale = (float)((double)step / FE3H_STOCK_PERIOD_NS);
+    step_scale = field_step_scale = fe3h_step_scale(elapsed);
     last_step_ns = now;
     step_rate = rate;
     return rt_fe3h_frame_delta(original);
