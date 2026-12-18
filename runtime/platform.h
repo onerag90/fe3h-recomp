@@ -41,6 +41,7 @@ void plat_thread_realtime(uint64_t period_ns);  // periodic timing thread (vsync
 // ---- process
 void plat_init(void);                                // first thing in main()
 bool plat_exe_path(char *buf, size_t size);
+const char *plat_wine_version(void);  // the Windows build under Wine / Proton: Wine's version; else NULL
 void plat_exec(char *const argv[]);  // replace the process (NULL = same command line); returns only on failure
 void plat_exec_wait(bool on);  // Windows: plat_exec waits for the new process and exits with its code
 #if defined(_WIN32) || defined(__linux__)

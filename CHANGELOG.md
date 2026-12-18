@@ -2,6 +2,12 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Log
+- The log always starts with the version, and says when the Windows version runs under Wine or Proton. Before, the
+  version only appeared when the update check ran.
+
 ## 0.2.13 (2026-12-16)
 
 ### Setup

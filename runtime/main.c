@@ -194,6 +194,20 @@ int main(int argc, char **argv) {
         else if (argv[i][0] != '-') root = arg_root;
     }
     rt_paths_init();  // the data root becomes the working directory (runtime/paths.h)
+    {  // which build this log is from (it used to show only when the update check ran)
+        extern const char *launcher_version(void);
+        const char *wine = plat_wine_version();
+#ifdef _WIN32
+        LOG("[version] " RT_APP_NAME " %s (Windows%s%s)\n", launcher_version(), wine ? ", under Wine / Proton: Wine " : "",
+            wine ? wine : "");
+#elif defined(__APPLE__)
+        LOG("[version] " RT_APP_NAME " %s (macOS)\n", launcher_version());
+        (void)wine;
+#else
+        LOG("[version] " RT_APP_NAME " %s (Linux)\n", launcher_version());
+        (void)wine;
+#endif
+    }
 #ifndef __APPLE__
     // --prepare-shaders (test, with LARECOMP_VK_GPL=1): build the game's shaders from the game files, then exit
     // (runtime/nvn/vulkan/exec.c vk_prepare_shaders). The window stays hidden; progress goes to the log.

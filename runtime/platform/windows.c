@@ -617,5 +617,11 @@ bool plat_remove_tree(const char *dir) {
     return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
 }
 
+const char *plat_wine_version(void) {  // (Wine's ntdll has an export Windows' doesn't)
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    FARPROC p = ntdll ? GetProcAddress(ntdll, "wine_get_version") : NULL;
+    return p ? ((const char *(__cdecl *)(void))(void *)p)() : NULL;
+}
+
 // End the process at once, skipping DLL teardown (from an atexit handler, after flushing). Exit status 0.
 void plat_terminate(void) { TerminateProcess(GetCurrentProcess(), 0); }

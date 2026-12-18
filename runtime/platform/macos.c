@@ -174,6 +174,7 @@ static int rm_entry(const char *path, const struct stat *sb, int flag, struct FT
     (void)sb, (void)flag, (void)ftw;
     return remove(path);
 }
+const char *plat_wine_version(void) { return NULL; }
 bool plat_replace_file(const char *from, const char *to) { return rename(from, to) == 0; }
 bool plat_remove_tree(const char *dir) { return nftw(dir, rm_entry, 16, FTW_DEPTH | FTW_PHYS) == 0; }
 
