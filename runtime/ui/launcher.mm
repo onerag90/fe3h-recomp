@@ -183,7 +183,8 @@ static bool g_update_popup;  // (the corner link was clicked: open the update wi
 static void update_window(bool ask) {  // ask: the one-time question too (the main page)
     if (g_update_popup) ImGui::OpenPopup("##update"), g_update_popup = false;
     static bool test_run = getenv("LARECOMP_LAUNCHER_SHOT") || getenv("LARECOMP_LAUNCHER_AUTOPLAY");  // (no question in tests)
-    if (ask && g_settings.update_check == UPDATE_ASK && !test_run && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
+    if (ask && g_settings.update_check == UPDATE_ASK && !updater_no_check() && !test_run &&
+        !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
         ImGui::OpenPopup("##updask");
     if (popup_begin("##updask", 820)) {  // the one-time question
         ImGui::TextColored(THEME_GOLD, "Check for updates?");
@@ -1074,7 +1075,12 @@ static void prelaunch_tab(float sc) {
     ImGui::Spacing();
     ImGui::Spacing();
     heading("Updates");
-    {  // runtime/updater.c: the start screen's check, and a check now
+    if (const char *no = updater_no_check()) {  // (Wine / Proton)
+        ImGui::PushTextWrapPos(0);
+        ImGui::Text("This is version %s. %s", FE3H_VERSION, no);
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button("Release page")) SDL_OpenURL(updater_release_page());
+    } else {  // runtime/updater.c: the start screen's check, and a check now
         bool on = g_settings.update_check == UPDATE_ON;
         if (ImGui::Checkbox("Check for updates when " RT_APP_NAME " starts", &on)) {
             g_settings.update_check = on ? UPDATE_ON : UPDATE_OFF;

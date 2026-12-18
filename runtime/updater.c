@@ -145,6 +145,21 @@ static const char *curl_path(void) {
 #endif
 }
 
+// Wine / Proton has no curl.exe: every check ended as "offline, or the server didn't answer" there. Looked up once.
+const char *updater_no_check(void) {
+    static int have = -1;
+    static char msg[300];
+    if (have < 0) {
+        if (plat_wine_version())
+            snprintf(msg, sizeof msg, "Checking for updates doesn't work under Wine or Proton. New versions are in "
+                                      "RecompLauncher and on the release page.");
+        else snprintf(msg, sizeof msg, "Checking for updates needs curl, which isn't on this PC (%s). New versions are on "
+                                       "the release page.", curl_path());
+        have = exists(curl_path());
+    }
+    return have ? NULL : msg;
+}
+
 // curl <url> -o <out>: true on success. The download's errors go to <out>.log. max_s 0: a download, which may take as
 // long as it needs while it moves (stalled under 1 KB/s for a minute: given up), retried twice
 static PlatProc curl_start(const char *url, const char *out, int max_s) {
@@ -225,6 +240,8 @@ void updater_check(const char *current) {
     UpdState s = g_st.state;
     pthread_mutex_unlock(&g_lock);
     if (s == UPD_CHECKING || (s >= UPD_DOWNLOADING && s != UPD_FAILED)) return;  // (busy, or an update under way / done)
+    const char *no = updater_no_check();
+    if (no) { set_state(UPD_CHECK_FAILED, no); return; }
     set_state(UPD_CHECKING, "");
     LOG("[update] checking %s (this is %s)\n", base_url() ? base_url() : "git.onerag90.de", g_current);
     pthread_t t;

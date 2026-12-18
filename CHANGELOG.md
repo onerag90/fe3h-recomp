@@ -4,6 +4,10 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ## Unreleased
 
+### Updates
+- **Steam Deck / Proton:** Settings > Game files now says that update checks don't work there and links to the release
+  page, and the start screen no longer offers them. Before, the check failed as if you were offline.
+
 ### Log
 - The log always starts with the version, and says when the Windows version runs under Wine or Proton. Before, the
   version only appeared when the update check ran.

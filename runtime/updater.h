@@ -31,6 +31,7 @@ typedef struct {
 
 void updater_startup(void);                 // at start: removes what a finished update left (old files, .update/)
 void updater_check(const char *current);    // in the background: the newest release vs this version ("0.2.1")
+const char *updater_no_check(void);         // why checks can't work here (no curl: Wine / Proton), else NULL
 void updater_install(void);                 // in the background, from UPD_AVAILABLE: download, verify, swap the files
 void updater_status(UpdStatus *out);
 bool updater_can_install(void);             // Windows, run from a release folder (files.txt next to fe3hrecomp.exe)
