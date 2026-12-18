@@ -8,6 +8,10 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - **DLC:** the start screen and Settings > Game files say when some packs are missing ("1 of 6 DLC packs"), and no
   longer count a pack folder without its `romfs` folder, which the game skips.
 
+### Upscalers
+- **Steam Deck / Proton:** Get AMD FSR, Get NVIDIA DLSS and Get Intel XeSS are greyed out and say that these downloads
+  don't work there. Before, they failed when pressed. AMD FSR 1 needs no download.
+
 ### Updates
 - **Steam Deck / Proton:** Settings > Game files now says that update checks don't work there and links to the release
   page, and the start screen no longer offers them. Before, the check failed as if you were offline.

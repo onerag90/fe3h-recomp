@@ -181,6 +181,7 @@ static bool find_tools(Tools *t) {
 
 bool addons_supported(AddonKind k) {
 #ifdef _WIN32
+    if (updater_no_check()) return false;  // (no curl.exe to download with: Wine / Proton)
     if (k != ADDON_DLSS) return true;
     static int have = -1;  // (asked by the menu every frame: looked up once)
     if (have < 0) { Tools t; have = find_tools(&t); }
@@ -193,6 +194,10 @@ bool addons_supported(AddonKind k) {
 
 const char *addons_unsupported_why(AddonKind k) {
 #ifdef _WIN32
+    if (updater_no_check())
+        return plat_wine_version() ? "This download doesn't work under Wine or Proton. AMD FSR 1 needs no download."
+                                   : "This download needs Windows' own curl.exe, which isn't on this PC. AMD FSR 1 needs no "
+                                     "download.";
     if (k == ADDON_DLSS)
         return "This build has no compiler for setting up DLSS (release builds do). Building from source: "
                "tools/fetch_dlss_sdk.sh, then make (upscaling.md).";

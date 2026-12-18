@@ -120,8 +120,8 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   session 18. One report, cause unknown, can block progress.
 - **Wrong terrain textures after loading a map**, until a restart (report 195937, 0.2.12, RTX 5070 Ti, NVIDIA 621.01;
   Abyss almost every time): see session 18. Not the black tiles of a cold start, which go away.
-- Wine / Proton has no `curl.exe`: no update check (said in Settings since 0170); Get AMD FSR / NVIDIA DLSS / Intel
-  XeSS use it too, so they probably fail there (not tested).
+- Wine / Proton has no `curl.exe`: no update check (said in Settings since 0170), and no Get AMD FSR / NVIDIA DLSS /
+  Intel XeSS (greyed out since 0173). Neither message seen under Proton yet.
 - Pipeline libraries (`LARECOMP_VK_GPL=1`, test only; Prepare Shaders with them): on AMD 26.11.2 a plain start after
   libraries-on sessions hangs until AMD's shader cache is reset, and the RX 6800 XT showed a frozen picture for
   seconds on a battle's title card. The black start screen was fixed by 0115. See sessions 11 and 12.
@@ -191,7 +191,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Start here next session:** answers on the reports above, 193690 and 195937 first. #50 (was it built on the Deck?).
   #67 (kajerwhom's answer, help text, 40 kept after a restart), #57 (rebase), #34 (rework), #58 (rebase, Debug tab),
   #59 (calendar timing, Radeon), #61 (draft).
-- Patch numbering continues at 0173 (0172: these notes).
+- Patch numbering continues at 0174 (0172: these notes; 0173: the download buttons under Proton).
 
 ## Session 17 (2026-12-15 / 16): #63, #52 merged, 0.2.13 released, #67 tested on AMD
 - **#40 closed** by kajerwhom as superseded: the 40 fps option is now #67; above-60 work continues in draft #59.

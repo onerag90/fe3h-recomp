@@ -31,7 +31,7 @@ typedef struct {
     char msg[300];
 } AddonStatus;
 
-bool addons_supported(AddonKind k);         // this build can fetch it (Windows; DLSS: the shipped compiler is there)
+bool addons_supported(AddonKind k);         // it can be fetched here (Windows with curl; DLSS: a compiler too)
 const char *addons_unsupported_why(AddonKind k);  // when not: what to do instead
 bool addons_ready(AddonKind k);             // its files are next to the exe (fetched now or before)
 void addons_get_license(AddonKind k);       // in the background: the vendor's licence text, then ADDON_LICENSE

@@ -737,6 +737,7 @@ static void addon_rows(float scale) {
     default: break;
     }
     if (!addons_supported(k)) {
+        snprintf(value, sizeof value, "Not available");
         snprintf(desc + n, sizeof desc - (size_t)n, "\n\n%s", addons_unsupported_why(k));
         opt_disable_next();
     } else if (addons_busy() && s.state != ADDON_LICENSE) {
