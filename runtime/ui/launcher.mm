@@ -435,6 +435,25 @@ static bool is_pack_id(const std::string &n) {
     for (char c : n) if (!isxdigit((unsigned char)c)) return false;
     return true;
 }
+// The packs in <game files>/dlc the game will see (as runtime/services/aoc.c: a folder without its romfs is left out).
+// The whole set is six, ids ...79001 to ...79006: fewer is said, as players took "1 DLC pack" for all of it.
+#define DLC_PACKS 6
+static std::vector<std::string> own_dlc(void) {
+    std::vector<std::string> packs;
+    std::string dir = g_root + "/dlc";
+    if (DIR *d = opendir(dir.c_str())) {
+        while (struct dirent *e = readdir(d)) {
+            std::string n = e->d_name;
+            if (is_pack_id(n) && (is_dir(dir + "/" + n + "/romfs") || file_exists(dir + "/" + n + "/romfs.bin"))) packs.push_back(n);
+        }
+        closedir(d);
+    }
+    std::sort(packs.begin(), packs.end());
+    return packs;
+}
+static std::string dlc_count(int n) {  // "6 DLC packs", "1 of 6 DLC packs"
+    return std::to_string(n) + (n < DLC_PACKS ? " of " + std::to_string(DLC_PACKS) : "") + " DLC packs";
+}
 static void find_dlc(const std::string &dir, int depth, std::vector<std::string> &packs) {
     if (depth > 3 || !packs.empty()) return;
     DIR *d = opendir(dir.c_str());
@@ -1045,22 +1064,11 @@ static void prelaunch_tab(float sc) {
     {  // the packs in <game files>/dlc (runtime/services/aoc.c): each folder named by its content id
         static std::vector<std::string> packs;  // (content ids)
         static bool scanned;
-        if (!scanned) {
-            scanned = true;
-            std::string dir = g_root + "/dlc";
-            if (DIR *d = opendir(dir.c_str())) {
-                while (struct dirent *e = readdir(d)) {
-                    std::string n = e->d_name;
-                    if (n.size() == 16 && is_dir(dir + "/" + n)) packs.push_back(n);
-                }
-                closedir(d);
-            }
-            std::sort(packs.begin(), packs.end());
-        }
+        if (!scanned) scanned = true, packs = own_dlc();
         if (packs.empty()) {
             ImGui::TextUnformatted("No DLC found.");
         } else {  // (one line; the content ids on hover - 0.2.1 listed them, one per line)
-            ImGui::Text("%d pack%s installed.", (int)packs.size(), packs.size() == 1 ? "" : "s");
+            ImGui::Text("%s installed.", dlc_count((int)packs.size()).c_str());
             if (ImGui::IsItemHovered()) {
                 std::string ids;
                 for (auto &pk : packs) ids += (ids.empty() ? "" : "\n") + pk;
@@ -2108,15 +2116,8 @@ extern "C" void launcher_run(const char *root) {
                 ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 1), "Game files ready.");
                 ImGui::SetCursorPosX(x0);
                 static int ndlc = -1;  // (the packs in <game files>/dlc: runtime/services/aoc.c)
-                if (ndlc < 0) {
-                    ndlc = 0;
-                    if (DIR *d = opendir((g_root + "/dlc").c_str())) {
-                        while (struct dirent *e = readdir(d))
-                            if (strlen(e->d_name) == 16 && is_dir(g_root + "/dlc/" + e->d_name)) ndlc++;
-                        closedir(d);
-                    }
-                }
-                if (ndlc) ImGui::TextColored(ImVec4(0.66f, 0.76f, 0.98f, 1), "Nintendo Switch  \xc2\xb7  v1.2.0  \xc2\xb7  %d DLC pack%s", ndlc, ndlc == 1 ? "" : "s");
+                if (ndlc < 0) ndlc = (int)own_dlc().size();
+                if (ndlc) ImGui::TextColored(ImVec4(0.66f, 0.76f, 0.98f, 1), "Nintendo Switch  \xc2\xb7  v1.2.0  \xc2\xb7  %s", dlc_count(ndlc).c_str());
                 else ImGui::TextColored(ImVec4(0.66f, 0.76f, 0.98f, 1), "Nintendo Switch  \xc2\xb7  v1.2.0");
 #ifndef __APPLE__
                 if (vk_prepare_available()) {  // (Prepare Shaders: done for this version and these settings, or not)

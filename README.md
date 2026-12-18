@@ -144,7 +144,7 @@ extracted/dlc/010055D009F79002/romfs/...
 ```
 Each `romfs` folder holds the DLC's extracted files (the same kind of extraction as the base game's romfs), not the
 `.nsp` itself. The game sees every pack there as installed and reads it straight from its folder. The start screen
-shows how many packs it found ("v1.2.0 · 6 DLC packs").
+shows how many packs it found ("v1.2.0 · 6 DLC packs", or "1 of 6 DLC packs" when some are missing).
 
 ### Cheats
 
