@@ -116,6 +116,12 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 | Windows (winpthreads) | A thread's stack size is passed as its commit size: 256 MiB committed per game thread, 0xC000012D (commit limit) on a 16 GB PC after a while. | **Fixed in 0.2.1**: `_beginthreadex` with `STACK_SIZE_PARAM_IS_A_RESERVATION` (upstream 517a19f). Commit size halved on the RX 9070 PC. The reporter's remaining growth was the large compute shaders (row above, 0.2.2). |
 
 ## Known open issues
+- **Endless loading at the Chapter 2 mission** (RecompLauncher report 193690, 0.2.11, RX 7900 XTX, AMD 26.11.2): see
+  session 18. One report, cause unknown, can block progress.
+- **Wrong terrain textures after loading a map**, until a restart (report 195937, 0.2.12, RTX 5070 Ti, NVIDIA 621.01;
+  Abyss almost every time): see session 18. Not the black tiles of a cold start, which go away.
+- Wine / Proton has no `curl.exe`: no update check (said in Settings since 0170); Get AMD FSR / NVIDIA DLSS / Intel
+  XeSS use it too, so they probably fail there (not tested).
 - Pipeline libraries (`LARECOMP_VK_GPL=1`, test only; Prepare Shaders with them): on AMD 26.11.2 a plain start after
   libraries-on sessions hangs until AMD's shader cache is reset, and the RX 6800 XT showed a frozen picture for
   seconds on a battle's title card. The black start screen was fixed by 0115. See sessions 11 and 12.
@@ -154,6 +160,38 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Setting up from a .nsp / .xci** instead of extracted exefs/ + romfs/. Those are encrypted: it needs the player's
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
+
+## Session 18 (2026-12-18): RecompLauncher reports, 0169 to 0171
+- **RecompLauncher:** FE3H Recomp is listed there, and its players' reports come with a log and their PC. None of the
+  first seven is from 0.2.13. Replies drafted for all.
+- **193690, Chapter 2 endless loading:** 2 h 23 min into one session: autosave, a save to slot03, then the loading
+  screen at a steady 60 fps (28 draws a frame, nothing uploaded) for 12 min until closed. The seven earlier auto + slot03
+  saves were each followed within seconds by a prio 39 worker thread and uploads; this time there was neither, so the
+  load never started. Commit flat at 7.1 GB, no errors, no mods. `LARECOMP_HANG_DUMP` stayed quiet: the main thread kept
+  running. Asked: retry from that save on 0.2.13, the save folder, how the files were extracted. If it happens again:
+  a log with `LARECOMP_HANG_WATCH=30`. Guesses: a rare timing problem, or a bad game file.
+- **195937, wrong terrain textures:** nothing in the log shows it. Guess: a texture kept from before its memory was
+  reused. `upload_texture` (textures.c) trusts write tracking plus a 4,096-byte sample; the periodic full hash is the
+  safety net, but its 4 MB a frame budget means a texture over 4 MB never gets it (read in the code, not shown to be
+  the cause). Test: `LARECOMP_TEX_FULLHASH=1`, and screenshots before / after a restart. Brent's saves don't reach
+  Abyss yet; Cindered Shadows may do. No fix until a test says so.
+- **189953 (Steam Deck, 0.2.10), 162377 (Fedora, RX 7900 XTX), 165381 (CachyOS, RX 9070 XT, 0.2.9):** the Proton
+  `manifest_create Unexpected` build failure, fixed by #62 in 0.2.13. The CachyOS one has Mesa 26.3.1 (#48, #52) too.
+- **180543, stutter (0.2.9, Xeon E5-2689, RX 470, v2 game code):** mostly CPU-bound: 18-26 fps, about the same at
+  1080p and 960x540, `wait` 3-4 ms per 2 s in the busiest scenes. Plus 40 slow pipeline builds (79 s of driver time, one
+  29 s). Unexplained: two stretches at ~18 fps instead of ~24 with no logged change.
+- **207422, "DLC doesn't work" (0.2.12):** only pack ...79001 installed; it loaded fine.
+- **#50, CikaZ87's Steam Deck log (0.2.13, under Proton):** starts, draws right, 7 min, clean exit, the #48 workaround
+  on (Mesa 26.2.0-devel). The game code was already built, so the Deck build itself isn't confirmed. 45-50 fps in light
+  scenes, mostly 17-23 in heavy ones at 1080p for a 1280x720 picture; 28-37 around 720p and below, maybe in
+  another scene.
+- **0169:** `[version]` line in every log, with Wine's version. **0170:** no update question or check without curl, and
+  Settings > Game files says why. **0171:** "1 of 6 DLC packs"; pack folders without `romfs` aren't counted. Checked by
+  Brent on the RX 9070 PC; 0170's message not seen under Proton.
+- **Start here next session:** answers on the reports above, 193690 and 195937 first. #50 (was it built on the Deck?).
+  #67 (kajerwhom's answer, help text, 40 kept after a restart), #57 (rebase), #34 (rework), #58 (rebase, Debug tab),
+  #59 (calendar timing, Radeon), #61 (draft).
+- Patch numbering continues at 0173 (0172: these notes).
 
 ## Session 17 (2026-12-15 / 16): #63, #52 merged, 0.2.13 released, #67 tested on AMD
 - **#40 closed** by kajerwhom as superseded: the 40 fps option is now #67; above-60 work continues in draft #59.
