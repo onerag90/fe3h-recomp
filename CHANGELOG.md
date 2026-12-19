@@ -20,6 +20,10 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - The log always starts with the version, and says when the Windows version runs under Wine or Proton. Before, the
   version only appeared when the update check ran.
 
+### Settings
+- **F1 > Debug** adds Simple and Detailed overlays, frame history, and F8 hitch reports.
+  Collection, the overlay, and automatic capture default to Off. (by kajerwhom)
+
 ## 0.2.13 (2026-12-16)
 
 ### Setup

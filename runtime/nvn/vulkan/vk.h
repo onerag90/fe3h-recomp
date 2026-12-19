@@ -94,6 +94,7 @@ typedef struct TexBackend {
     uint64_t data_hash, sample_hash, checked_frame, full_frame;
     uint32_t wgen;  // page write tracking generation at the last upload check (textures.c)
     bool scalable, presented;
+    uint64_t debug_write, debug_presented;
     uint64_t touched_frame, frame_cleared;
     uint32_t level_gen;
     float sx, sy;          // allocated size / guest size (what drawing and sampling scale by: textures.c create_image)

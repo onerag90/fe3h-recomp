@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "vk.h"
+#include "../../debug/fe3h_debug.h"
 #include "upscale.h"
 #include "../../settings.h"
 #include "../astc.h"
@@ -702,7 +703,14 @@ TexBackend *vk_tex(NvnTexture *t, bool for_render) {
     return b;
 }
 
-void renderer_mark_gpu_owned(NvnTexture *t) { tex_backend(t)->gpu_owned = true; }
+void renderer_mark_gpu_owned(NvnTexture *t) {
+    TexBackend *b = tex_backend(t);
+    b->gpu_owned = true;
+    if (fe3h_debug_epoch()) {
+        static uint64_t writes;
+        b->debug_write = ++writes;
+    }
+}
 bool renderer_is_gpu_owned(NvnTexture *t) { return tex_backend(t)->gpu_owned; }
 void backend_pool_written(uint64_t addr, uint64_t size) { (void)addr; (void)size; }
 

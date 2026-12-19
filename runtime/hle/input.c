@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "../hle.h"
+#include "../debug/fe3h_debug.h"
 #include "../nvn/nvn.h"
 #include "../nvn/renderer.h"
 #include "../settings.h"
@@ -717,6 +718,8 @@ static void fill_state(Cpu *c) {
         LOG("[input] watching controller object %llx\n", c->x[1] - 8);
     }
     bool menu = menu_input_captured();  // the overlay menu / name entry has the controls (typing there isn't for the game)
+    // FE3H 1.2.0 reads the primary pad here once per observed world update.
+    if (!menu && c->x[30] == UINT64_C(0x700053ab1c)) fe3h_debug_game_tick();
     uint64_t held = key_buttons | pad_buttons;
     atomic_fetch_and(&press_unseen, ~held);  // (the game sees these now)
     static uint64_t tap, tap_frame;  // (pressed and released since the last poll: held for the rest of this frame)

@@ -17,6 +17,7 @@
 #include "imgui.h"
 #include "option_rows.h"
 #include "window_output.h"
+#include "../debug/fe3h_debug.h"
 #include "imgui_internal.h"  // (NavCursorVisible)
 #include "osk.h"
 #include "pad_nav.h"
@@ -195,6 +196,12 @@ bool menu_handle_event(const SDL_Event *e) {
     bool typing = g_kbd.load() == 1 || (g_open.load() && g_text_busy.load());
     switch (e->type) {
     case SDL_EVENT_KEY_DOWN:
+        if (!typing && !capturing() && !e->key.repeat) {
+            if (e->key.scancode == SDL_SCANCODE_F8 && (e->key.mod & SDL_KMOD_SHIFT)) {
+                return fe3h_debug_toggle_overlay_hotkey();
+            }
+            if (fe3h_debug_hotkey(e->key.scancode)) return true;
+        }
         if (!e->key.repeat && (e->key.scancode == SDL_SCANCODE_F1 ||
                                (e->key.scancode == SDL_SCANCODE_ESCAPE && !g_open.load()))) {
             if (!typing) set_open(!g_open.load());  // (Esc with the menu open goes to ImGui below: it cancels a field)
@@ -1251,6 +1258,8 @@ extern "C" int menu_keyboard_run(const char *initial, int max_len, char *out, in
     return ok;
 }
 
+#include "debug_menu.inc"
+
 // The tab bar and its pages, into the current window: the in-game menu, and the start screen's Settings (in_game
 // false: nothing of the game is loaded yet - the tabs that need it are greyed out; prelaunch: the start screen's own
 // first tab, game files and fonts, drawn by launcher.mm).
@@ -1267,6 +1276,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
     static const int order[] = {8, 0, 1, 6, 9};
     for (int i : order)  // (Quit: in game only - the start screen has its own QUIT, and an eleventh tab cut names short)
         if (i != 9 || !prelaunch) tabs[ntabs++] = {names[i], i, in_game || (i != 2 && i != 4 && i != 5)};
+    if (in_game) tabs[ntabs++] = {"Debug", 11, true};
     if (prelaunch) tabs[ntabs++] = {"Mods", 10, true};  // (start screen only, last: mods apply when the game starts)
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;
@@ -1363,6 +1373,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                 case 8: tab_about(); break;
                 case 9: tab_quit(scale, in_game); break;
                 case 10: launcher_mods_tab(scale); break;
+                case 11: tab_debug(); break;
                 }
                 static const char *scroll_test = getenv("LARECOMP_MENU_SCROLL");  // test hook: page scroll, 0..1
                 if (scroll_test) ImGui::SetScrollY(ImGui::GetScrollMaxY() * (float)atof(scroll_test));
@@ -1453,11 +1464,12 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     const double tw = target_w, th = target_h;
 #endif
     bool open = g_open.load();
+    bool show_debug = !open && fe3h_debug_overlay_visible() && fe3h_debug_epoch();
     bool inv = !open && inventory_overlay_wanted();
     bool trk = !open && tracker_overlay_wanted();
     bool chaos = !open && chaos_overlay_wanted();
     bool kbd = g_kbd.load() == 1;
-    if (!open && !kbd && !g_settings.show_fps && !inv && !trk && !chaos && !g_upscaler_overlay) {
+    if (!open && !kbd && !g_settings.show_fps && !inv && !trk && !chaos && !g_upscaler_overlay && !show_debug) {
         if (g_inited) {
             pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock);
             ImGui::SetCurrentContext(g_ctx);
@@ -1528,6 +1540,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::End();
     }
 
+    if (show_debug) debug_overlay(io, scale);
     if (g_upscaler_overlay) upscaler_overlay_draw(io, scale, tw, th);
 
     if (trk) tracker_overlay_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont());

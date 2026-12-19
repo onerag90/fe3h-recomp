@@ -9,6 +9,11 @@
 #include "input_bind.h"
 #include "paths.h"
 #include "hle/cheatvm.h"
+#include "debug/fe3h_debug.h"
+
+bool g_debug_enabled, g_debug_fresh_overlay, g_debug_overlay_detailed;
+bool g_debug_auto_hitch, g_debug_event_timeline;
+int g_debug_overlay_corner = 2, g_debug_hitch_key = 8, g_debug_hitch_threshold = DEBUG_HITCH_DEFAULT_MS;
 
 #define SETTINGS_FILE settings_file()
 
@@ -292,6 +297,23 @@ void settings_load(void) {
         else if (!strcmp(key, "diff_hero")) g_settings.diff_hero = atoi(val) != 0;
         else if (!strcmp(key, "tunic")) { for (int i = 0; i < N_TUNIC_COLOURS; i++) if (!strcmp(val, g_tunic_colours[i])) g_settings.tunic = i; }
         else if (!strcmp(key, "hearts")) { for (int i = 0; i < N_HEART_COLOURS; i++) if (!strcmp(val, g_heart_colours[i])) g_settings.hearts = i; }
+        else if (!strcmp(key, "debug_collect")) g_debug_enabled = atoi(val) != 0;
+        else if (!strcmp(key, "debug_fresh_overlay")) g_debug_fresh_overlay = atoi(val) != 0;
+        else if (!strcmp(key, "debug_overlay_mode")) g_debug_overlay_detailed = !strcmp(val, "detailed");
+        else if (!strcmp(key, "debug_overlay_corner")) {
+            const int corner = atoi(val);
+            if (corner >= 0 && corner < 4) g_debug_overlay_corner = corner;
+        }
+        else if (!strcmp(key, "debug_hitch_key")) {
+            const int keycode = atoi(val);
+            if (keycode == 6 || keycode == 7 || keycode == 8 || keycode == 10 || keycode == 12) g_debug_hitch_key = keycode;
+        }
+        else if (!strcmp(key, "debug_event_timeline")) g_debug_event_timeline = atoi(val) != 0;
+        else if (!strcmp(key, "debug_auto_hitch")) g_debug_auto_hitch = atoi(val) != 0;
+        else if (!strcmp(key, "debug_hitch_threshold_ms")) {
+            const int ms = atoi(val);
+            if (ms >= DEBUG_HITCH_MIN_MS && ms <= DEBUG_HITCH_MAX_MS) g_debug_hitch_threshold = ms;
+        }
         else if (cheatvm_settings_load(key, val)) {}  // cheat.<name>: runtime/hle/cheatvm.c
         else bind_settings_load(key, val);  // bind_pad_* / bind_key_*: runtime/hle/bindings.c
     }
@@ -299,6 +321,7 @@ void settings_load(void) {
 #ifdef _WIN32
     boot_monastery_npc_detail = g_settings.monastery_npc_detail;
 #endif
+    fe3h_debug_configure();
     if (!tip_key) g_settings.menu_tip_seen = true;  // (a settings file from before the note: not a first launch)
     if (!aspect_key) g_settings.aspect_asked = true;  // (likewise: the aspect ratio was chosen already)
     // Before 0.1.3 the resolution setting had no effect (everything rendered at 1080p), and "match" was the saved default:
@@ -390,6 +413,10 @@ void settings_save(void) {
     fprintf(f, "diff_damage = %.2f\ndiff_ohko = %d\ndiff_hero = %d\n", g_settings.diff_damage, g_settings.diff_ohko,
             g_settings.diff_hero);
     fprintf(f, "tunic = %s\nhearts = %s\n", g_tunic_colours[g_settings.tunic], g_heart_colours[g_settings.hearts]);
+    fprintf(f, "debug_collect = %d\ndebug_fresh_overlay = %d\ndebug_overlay_mode = %s\ndebug_overlay_corner = %d\n",
+            g_debug_enabled, g_debug_fresh_overlay, g_debug_overlay_detailed ? "detailed" : "simple", g_debug_overlay_corner);
+    fprintf(f, "debug_hitch_key = %d\ndebug_event_timeline = %d\ndebug_auto_hitch = %d\ndebug_hitch_threshold_ms = %d\n",
+            g_debug_hitch_key, g_debug_event_timeline, g_debug_auto_hitch, g_debug_hitch_threshold);
     bind_settings_save(f);
     cheatvm_settings_save(f);
     fprintf(f, "rando_seed = %s\n", g_settings.rando_seed);

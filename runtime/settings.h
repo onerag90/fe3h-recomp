@@ -121,6 +121,11 @@ OutputSize settings_output_size(void);  // {0, 0}: Automatic
 void settings_set_output_size(OutputSize size);
 bool settings_fullscreen(void);
 void settings_set_fullscreen(bool fullscreen);
+
+extern bool g_debug_enabled, g_debug_fresh_overlay, g_debug_overlay_detailed;
+extern bool g_debug_auto_hitch, g_debug_event_timeline;
+extern int g_debug_overlay_corner, g_debug_hitch_key, g_debug_hitch_threshold;
+
 void settings_load(void);
 void settings_save(void);
 #ifdef _WIN32

@@ -15,6 +15,7 @@
 #include "../../ui/menu.h"
 #include "../../ui/window_output.h"
 #include "vk.h"
+#include "../../debug/fe3h_debug.h"
 #ifdef _WIN32
 #include <windows.h>
 #include <vulkan/vulkan_win32.h>
@@ -764,6 +765,9 @@ static VkPresentModeKHR present_mode(const VkPhysicalDeviceSurfaceInfo2KHR *surf
     return VK_PRESENT_MODE_FIFO_KHR;
 }
 
+static uint64_t debug_swapchain_generation;
+static VkPresentModeKHR debug_vk_present_mode;
+
 static void create_swapchain(void) {
     const VkPhysicalDeviceSurfaceInfo2KHR *surface_info = NULL;
 #ifdef _WIN32
@@ -820,6 +824,8 @@ static void create_swapchain(void) {
         .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = present_mode(surface_info), .clipped = VK_TRUE,
         .oldSwapchain = old};
     VK_CHECK(vkCreateSwapchainKHR(g_vk.dev, &ci, NULL, &g_vk.swapchain));
+    ++debug_swapchain_generation;
+    debug_vk_present_mode = ci.presentMode;
     for (uint32_t i = 0; i < g_vk.sc_count; i++) vkDestroyImageView(g_vk.dev, g_vk.sc_views[i], NULL);
     if (old) vkDestroySwapchainKHR(g_vk.dev, old, NULL);
     g_vk.sc_format = sf.format;
@@ -950,7 +956,7 @@ static void save_window_image(VkCommandBuffer cb, VkSpan *out) {
 }
 
 // End rendering into the window image and present it. shot_path: also save the window image as PNG.
-void vk_frame_end(const char *shot_path) {
+static void frame_end(const char *shot_path, DebugFrame *debug) {
     if (!cur_frame.ok) return;
     VkCommandBuffer cb = vk_cmd();
     vkCmdEndRendering(cb);
@@ -963,7 +969,18 @@ void vk_frame_end(const char *shot_path) {
     vk_submit_extra(cur_frame.acquired, done_sem[img], VK_NULL_HANDLE);
     VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &done_sem[img],
                            .swapchainCount = 1, .pSwapchains = &g_vk.swapchain, .pImageIndices = &img};
+    const uint64_t event = debug ? fe3h_debug_event_begin(DEBUG_EVENT_PRESENT, 0) : 0;
+    if (debug) debug->present_begin_ns = plat_now_ns();
     VkResult r = vkQueuePresentKHR(g_vk.queue, &pi);
+    if (debug) {
+        debug->stamp_ns = plat_now_ns();
+        debug->swapchain = debug_swapchain_generation;
+        debug->result = r;
+        debug->flags |= DEBUG_CALLED;
+        if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) debug->flags |= DEBUG_SUCCESS;
+        fe3h_debug_span(DEBUG_PRESENT, debug->stamp_ns - debug->present_begin_ns);
+        fe3h_debug_event_end(event);
+    }
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) recreate_swapchain();
     cur_frame.ok = false;
     extern void vk_gc_frame(void);
@@ -978,6 +995,8 @@ void vk_frame_end(const char *shot_path) {
         vk_save_png(shot_path, px, w, h);
     }
 }
+
+void vk_frame_end(const char *shot_path) { frame_end(shot_path, NULL); }
 
 void vk_save_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h) {
     SDL_Surface *s = SDL_CreateSurfaceFrom((int)w, (int)h, SDL_PIXELFORMAT_ABGR8888, (void *)rgba, (int)w * 4);
@@ -1005,31 +1024,44 @@ static NvnTexture *g_last_presented;
 const float *vk_shot_crop(void) { return g_shot_crop; }
 
 void backend_present(NvnTexture *t);
+static void backend_present_texture(NvnTexture *t, bool guest);
 void backend_represent(void) {
-    if (g_last_presented) backend_present(g_last_presented);
+    if (g_last_presented) backend_present_texture(g_last_presented, false);
     else SDL_Delay(16);
 }
 
-static void backend_present_locked(NvnTexture *t);
+static void backend_present_locked(NvnTexture *t, bool guest);
 void vk_backend_lock(void);
 void vk_backend_unlock(void);
 bool vk_backend_stop(uint64_t timeout_ms);
-void backend_present(NvnTexture *t) {  // (one thread at a time in the backend: exec.c vk_backend_lock)
+static void backend_present_texture(NvnTexture *t, bool guest) {
     vk_backend_lock();
-    backend_present_locked(t);
+    backend_present_locked(t, guest);
     vk_backend_unlock();
 }
+void backend_present(NvnTexture *t) { backend_present_texture(t, true); }
 // Upscalers (test tooling): LARECOMP_WINDOW_SHOT=<frame>[+<n>[*<stride>]] saves a series of window frames
 // (build/window_1.png ...), used to compare consecutive frames for jitter.
-static void backend_present_locked(NvnTexture *t) {
+static void backend_present_locked(NvnTexture *t, bool guest) {
+    const unsigned epoch = fe3h_debug_epoch();
+    const uint64_t render_start = epoch ? plat_now_ns() : 0;
+    DebugFrame debug;
+    if (epoch) {
+        debug = (DebugFrame){.offer = total_frames + 1, .flags = guest ? DEBUG_GUEST : 0};
+    }
     g_last_presented = t;
     TexBackend *b = vk_tex(t, true);
     b->presented = true;
     vk_end_pass();
     static const float black[4] = {0, 0, 0, 1};
     uint64_t t0 = SDL_GetTicksNS();
+    const uint64_t acquire = epoch ? fe3h_debug_event_begin(DEBUG_EVENT_ACQUIRE, 0) : 0;
     bool have = vk_frame_begin(black);
     uint64_t nd = SDL_GetTicksNS() - t0;
+    if (epoch) {
+        fe3h_debug_event_end(acquire);
+        fe3h_debug_span(DEBUG_ACQUIRE, nd);
+    }
     if (nd > 30000000) {
         static int warned;
         if (warned++ < 20) LOG("[vk] acquire blocked %llums\n", (unsigned long long)(nd / 1000000));
@@ -1073,7 +1105,11 @@ static void backend_present_locked(NvnTexture *t) {
         k /= win_stride;
         char sp[64];
         if (win_shots > 1) snprintf(sp, sizeof sp, "build/window_%ld.png", k + 1);
-        vk_frame_end(shot ? (win_shots > 1 ? sp : "build/window.png") : NULL);
+        frame_end(shot ? (win_shots > 1 ? sp : "build/window.png") : NULL, epoch ? &debug : NULL);
+        if (epoch && guest && (debug.flags & DEBUG_SUCCESS) && b->debug_write) {
+            debug.flags |= b->debug_write == b->debug_presented ? DEBUG_REUSED_SURFACE : DEBUG_SURFACE_WRITE;
+            b->debug_presented = b->debug_write;
+        }
         // The completed frame and its UI transfers still use the existing guest backing.
         renderer_set_scale((float)sx, (float)sy);
         ups_xess_retire_inactive();
@@ -1084,6 +1120,24 @@ static void backend_present_locked(NvnTexture *t) {
     }
     extern void vk_prof_frame(uint64_t frame, uint64_t present_ns);
     vk_prof_frame(total_frames, SDL_GetTicksNS() - t0);
+    if (epoch) {
+        if (!debug.stamp_ns) {
+            debug.stamp_ns = plat_now_ns();
+            debug.swapchain = debug_swapchain_generation;
+        }
+        if (menu_is_open()) debug.flags |= DEBUG_PAUSED;
+        debug.renderer_wall_ns = debug.stamp_ns - render_start;
+        extern uint64_t vk_debug_draw_count(void);
+        debug.draws = vk_debug_draw_count();
+        const DebugSettings settings = {.frame_rate = (unsigned)g_settings.frame_rate,
+            .internal_resolution = g_settings.res_mode, .upscaler = g_settings.upscaler,
+            .upscaler_quality = g_settings.ups_quality, .anti_aliasing = g_settings.antialias,
+            .present_mode = debug_vk_present_mode,
+            .output_width = (int)g_vk.sc_extent.width, .output_height = (int)g_vk.sc_extent.height,
+            .auto_hitch = g_debug_auto_hitch, .hitch_threshold_ms = g_debug_hitch_threshold,
+            .event_timeline = g_debug_event_timeline || g_debug_auto_hitch};
+        fe3h_debug_present(epoch, debug, &settings);
+    }
     frames++;
     total_frames++;
     g_frame_counter++;

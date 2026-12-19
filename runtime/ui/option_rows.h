@@ -8,7 +8,7 @@
 //   opt_end();
 #pragma once
 
-void opt_begin(const char *id, float scale);
+void opt_begin(const char *id, float scale, float reserve_below = 0);
 void opt_section(const char *title);
 bool opt_toggle(const char *label, bool *v, bool def, const char *desc);
 // wrap: past the last value back to the first (and the other way); false: stops at the ends

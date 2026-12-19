@@ -13,6 +13,7 @@
 #include "theme.h"
 
 static float g_scale = 1;
+static float g_pane_height;
 static std::string g_desc_hover, g_desc_focus, g_desc_shown;  // this frame's hovered / selected row, and the last shown
 static std::string g_desc_first;  // the page's first row (shown until a row is selected or hovered)
 
@@ -25,7 +26,7 @@ void opt_focus_first(bool on) { g_focus_req = on; }
 static bool g_held;  // the last row's left / right has been held a while (steppers go faster)
 void opt_indent(int step) { g_indent = g_indent + step < 0 ? 0 : g_indent + step; }
 
-void opt_begin(const char *id, float scale) {
+void opt_begin(const char *id, float scale, float reserve_below) {
     g_scale = scale;
     g_take_first = g_focus_req;
     g_focus_req = false;
@@ -33,8 +34,9 @@ void opt_begin(const char *id, float scale) {
     g_indent = 0;
     g_desc_hover.clear(), g_desc_focus.clear();
     ImVec2 avail = ImGui::GetContentRegionAvail();
+    g_pane_height = fmaxf(1, avail.y - reserve_below);
     ImGui::PushID(id);
-    ImGui::BeginChild("##rows", ImVec2(avail.x * 0.48f, avail.y), ImGuiChildFlags_None, ImGuiWindowFlags_NavFlattened);
+    ImGui::BeginChild("##rows", ImVec2(avail.x * 0.48f, g_pane_height), ImGuiChildFlags_None, ImGuiWindowFlags_NavFlattened);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 4 * scale));  // (rows close)
     g_desc_first.clear();
 }
@@ -228,13 +230,13 @@ void opt_end(void) {
     else if (!g_desc_focus.empty()) g_desc_shown = g_desc_focus;
     else if (g_desc_shown.empty()) g_desc_shown = g_desc_first;
     ImGui::SameLine(0, 0);
-    ImVec2 p = ImGui::GetCursorScreenPos(), avail = ImGui::GetContentRegionAvail();
+    ImVec2 p = ImGui::GetCursorScreenPos();
     float gap = 24 * g_scale;
-    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + gap * 0.5f, p.y), ImVec2(p.x + gap * 0.5f, p.y + avail.y),
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + gap * 0.5f, p.y), ImVec2(p.x + gap * 0.5f, p.y + g_pane_height),
                                         THEME_GOLD_SOFT_U32, 1.0f);
     ImGui::SetCursorScreenPos(ImVec2(p.x + gap, p.y));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * g_scale, 6 * g_scale));
-    ImGui::BeginChild("##desc", ImVec2(0, avail.y), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoNav);
+    ImGui::BeginChild("##desc", ImVec2(0, g_pane_height), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoNav);
     ImGui::PopStyleVar();
     ImGui::PushTextWrapPos(0);  // (at the body size: 1.3x until 0.2.2, larger than the rows it explains)
     ImGui::TextUnformatted(g_desc_shown.c_str());

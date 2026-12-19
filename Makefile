@@ -45,9 +45,11 @@ GEN_SRC  := $(wildcard $(GEN)/main/*.c) $(wildcard $(GEN)/sdk/*.c) $(wildcard $(
 GEN_OBJ  := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(GEN_SRC))) $(B)/obj/tools/gamelib_entry.o
 RT_SRC   := $(wildcard runtime/*.c) $(wildcard runtime/hle/*.c) $(wildcard runtime/services/*.c) \
             $(wildcard runtime/nvn/*.c) $(wildcard runtime/nvn/maxwell/*.c) runtime/platform/$(PLATFORM).c
+RT_SRC   += runtime/debug/fe3h_debug.c runtime/debug/debug_history.c
 RT_HDRS  := $(wildcard runtime/*.h) $(wildcard runtime/platform/*.h) $(wildcard runtime/nvn/*.h) \
             $(wildcard runtime/nvn/maxwell/*.h) $(wildcard runtime/nvn/vulkan/*.h) $(wildcard runtime/ui/*.h) \
             runtime/dlss/fe3h_dlss.h
+RT_HDRS  += $(wildcard runtime/debug/*.h runtime/debug/*.inc) runtime/ui/debug_menu.inc
 UI_SRC   := $(wildcard runtime/ui/*.mm)
 UI_OBJ   := $(patsubst runtime/%.mm,$(B)/rt/%.o,$(UI_SRC))
 IMGUI_OBJ := $(B)/imgui/imgui.o $(B)/imgui/imgui_draw.o $(B)/imgui/imgui_tables.o $(B)/imgui/imgui_widgets.o \
@@ -248,6 +250,24 @@ $(B)/rt/gamebuild.o: RTFLAGS += -DGAMELIB_SHARED='"$(GAMELIB_SHARED)"'
 $(B)/rt/%.o: runtime/%.c $(RT_HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(RTFLAGS) -c $< -o $@
+
+DEBUG_BUILD_ID ?= $(or $(shell git rev-parse --short=12 HEAD 2>/dev/null),unidentified)
+$(B)/.debug-build-id: force-build-config
+	@mkdir -p $(dir $@)
+	@if [ "$$(cat $@ 2>/dev/null)" != '$(DEBUG_BUILD_ID)' ]; then echo '$(DEBUG_BUILD_ID)' > $@; fi
+$(B)/rt/debug/fe3h_debug.o: $(B)/.debug-build-id
+$(B)/rt/debug/fe3h_debug.o: RTFLAGS += -DFE3H_DEBUG_BUILD_ID='"$(DEBUG_BUILD_ID)"'
+
+DEBUG_TEST_SUFFIX := $(if $(filter windows,$(PLATFORM)),.exe)
+DEBUG_TESTS := $(B)/debug-tests/fresh-history$(DEBUG_TEST_SUFFIX)
+
+.PHONY: test-debug
+test-debug: $(DEBUG_TESTS)
+	@for test in $(DEBUG_TESTS); do ./$$test || exit $$?; done
+
+$(B)/debug-tests/fresh-history$(DEBUG_TEST_SUFFIX): runtime/debug/test_fresh_history.c runtime/debug/debug_history.c runtime/debug/debug_history.h
+	@mkdir -p $(dir $@)
+	$(CC) -std=c11 -O2 $(filter %.c,$^) -lm -o $@
 
 # SMAA (third_party/smaa, MIT): the reference shader as a C string for runtime/nvn/smaa_data.c (both backends build
 # their passes from it); the non-ASCII bytes in its comments become '?', and its CRLF line ends plain LF (a CR left in

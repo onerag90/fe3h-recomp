@@ -15,6 +15,7 @@
 #include "../../kernel.h"
 #include "shaders.h"
 #include "vk.h"
+#include "../../debug/fe3h_debug.h"
 #include "upscale.h"
 #include "../output_scale.h"
 #include "../renderer.h"
@@ -39,6 +40,9 @@ static int prof = -1;
 static uint64_t prof_exec, prof_draw, prof_sets, prof_vtx, prof_submit, prof_pre, prof_key, prof_dyn, prof_tex, prof_up, prof_gpu;
 static VkQueryPool prof_qp;
 static uint64_t cum_exec, cum_wait, cum_draws, cum_submits;  // (profiling) never reset: hitch log
+uint64_t renderer_present_count(void);
+uint64_t vk_debug_draw_count(void) { return cum_draws; }
+static uint64_t debug_upload_accounted;
 static uint32_t prof_end_line[4096];  // passes ended, by the exec.c line that ended them (0: submit / present)
 uint64_t prof_views_created;  // textures.c vk_image_view cache misses
 uint64_t prof_up_ns = ~0ull;  // textures.c upload checks (~0: profiling off)
@@ -76,6 +80,7 @@ typedef struct {
     VkCommandBuffer main, upload;
     bool main_begun, upload_begun, ts;  // ts: GPU timestamps written (profiling)
     uint64_t seq;
+    unsigned debug_gpu_epoch;
     VkDescriptorPool pools[16];
     int npools, cur_pool;
 } Sub;
@@ -99,6 +104,7 @@ static pthread_mutex_t wait_tab_lock = PTHREAD_MUTEX_INITIALIZER;
 static void wait_account(uint64_t ns) {
     const char *why = wait_why ? wait_why : "other";
     wait_why = NULL;
+    fe3h_debug_wait(why, ns);
     pthread_mutex_lock(&wait_tab_lock);
     for (int i = 0; i < 12; i++)
         if (!wait_tab[i].why || wait_tab[i].why == why) { wait_tab[i].why = why; wait_tab[i].ns += ns; wait_tab[i].n++; break; }
@@ -193,8 +199,11 @@ static Sub *sub(void) {
         cq_resolve_done(s->seq);
         if (s->ts) {  // (profiling) GPU time of that submission
             uint64_t t[2];
-            if (vkGetQueryPoolResults(g_vk.dev, prof_qp, (uint32_t)cur_sub * 2, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] > t[0])
-                prof_gpu += (uint64_t)((double)(t[1] - t[0]) * g_vk.props.limits.timestampPeriod);
+            const bool valid = vkGetQueryPoolResults(g_vk.dev, prof_qp, (uint32_t)cur_sub * 2, 2, sizeof t, t, 8,
+                                                     VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] > t[0];
+            const uint64_t duration = valid ? (uint64_t)((double)(t[1] - t[0]) * g_vk.props.limits.timestampPeriod) : 0;
+            prof_gpu += duration;
+            fe3h_debug_gpu_retire(s->debug_gpu_epoch, s->seq, duration, valid);
             s->ts = false;
         }
         for (int i = 0; i < s->npools; i++) vkResetDescriptorPool(g_vk.dev, s->pools[i], 0);
@@ -241,7 +250,17 @@ VkCommandBuffer vk_cmd(void) {
             if (q->pool) vkCmdResetQueryPool(s->main, q->pool, 0, CQ_MAX);
         }
         gp_mark(s->main, "(submission start; includes GPU idle before it)");
-        if (prof && prof_qp) {
+        const bool debug_timing = fe3h_debug_gpu_enabled();
+        if (debug_timing && !prof_qp && g_vk.props.limits.timestampComputeAndGraphics) {
+            static bool tried;
+            if (!tried) {
+                tried = true;
+                VkQueryPoolCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+                    .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = SUBS * 2};
+                if (vkCreateQueryPool(g_vk.dev, &qi, NULL, &prof_qp) != VK_SUCCESS) prof_qp = VK_NULL_HANDLE;
+            }
+        }
+        if ((prof || debug_timing) && prof_qp) {
             vkCmdResetQueryPool(s->main, prof_qp, (uint32_t)cur_sub * 2, 2);
             vkCmdWriteTimestamp2(s->main, VK_PIPELINE_STAGE_2_NONE, prof_qp, (uint32_t)cur_sub * 2);
             s->ts = true;
@@ -384,11 +403,17 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
     {
         PROF_T0();
         dl_note("submit %llu", (unsigned long long)submit_seq + 1);
+        const uint64_t bytes = stat_upload_bytes - debug_upload_accounted;
+        debug_upload_accounted = stat_upload_bytes;
+        const uint64_t event = fe3h_debug_event_begin(bytes ? DEBUG_EVENT_UPLOAD_SUBMIT : DEBUG_EVENT_QUEUE_SUBMIT, bytes);
         uint64_t t0 = SDL_GetTicksNS();
         VkResult sr = vkQueueSubmit2(g_vk.queue, 1, &si, VK_NULL_HANDLE);
         submit_ns = SDL_GetTicksNS() - t0;
+        fe3h_debug_event_end(event);
         if (sr == VK_ERROR_DEVICE_LOST) vk_devlost_dump();
         VK_CHECK(sr);
+        fe3h_debug_span(DEBUG_SUBMIT, submit_ns);
+        s->debug_gpu_epoch = s->ts ? fe3h_debug_gpu_submit(s->seq, renderer_present_count() + 1) : 0;
         PROF_ADD(prof_submit);
     }
     pthread_mutex_lock(&seq_lock);
@@ -918,6 +943,7 @@ static bool wait_built(_Atomic int *state, uint64_t *waited_ns) {
     if (!left || *waited_ns >= wait_frame_ns) return false;
     if (atomic_load(&jobs_queued) > atomic_load(&nworkers)) return false;  // (a backlog: it won't be done in time)
     if (left > wait_frame_ns - *waited_ns) left = wait_frame_ns - *waited_ns;
+    const uint64_t event = fe3h_debug_event_begin(DEBUG_EVENT_SHADER_WAIT, 0);
     uint64_t t0 = SDL_GetTicksNS(), el = 0;
     struct timespec dl;
     clock_gettime(CLOCK_REALTIME, &dl);
@@ -928,6 +954,7 @@ static bool wait_built(_Atomic int *state, uint64_t *waited_ns) {
     while ((s = atomic_load(state)) == 0)
         if (pthread_cond_timedwait(&built_cond, &built_lock, &dl)) { s = atomic_load(state); break; }
     pthread_mutex_unlock(&built_lock);
+    fe3h_debug_event_end(event);
     el = SDL_GetTicksNS() - t0;
     *waited_ns += el;
     uint64_t all = atomic_load(&wait_budget_ns);
@@ -1044,6 +1071,7 @@ const char *renderer_stats(void) {
         }
     }
     stat_feedback_copies = stat_upload_bytes = 0;
+    debug_upload_accounted = 0;
     if (gc_count) {
         size_t n = strlen(stats_text);
         snprintf(stats_text + n, sizeof stats_text - n, ", heap chunks %d (%llu MB, %llu new), %llu misses", gc_count,
@@ -2578,7 +2606,9 @@ static void build_pipeline(void *arg) {
     Pipe *pp = arg;
     PipeKey *k = &pp->k;
     uint64_t t0 = SDL_GetTicksNS();
+    const uint64_t event = fe3h_debug_event_begin(DEBUG_EVENT_GRAPHICS_PIPELINE, 0);
     VkResult r = pipe_create(k, &pp->pipe);
+    fe3h_debug_event_end(event);
     bt_pipe(SDL_GetTicksNS() - t0, false);
     slow_build_log("pipeline of vs/fs", k->prog->code[1] ? k->prog->code[1] : k->prog->xh[1], k->prog->fi ? k->prog->fi->num_insts : 0, t0, t0);
     if (r != VK_SUCCESS) {
@@ -4689,7 +4719,9 @@ static void build_compute(void *arg) {
                                                 .pSpecializationInfo = &spec},
                                       .layout = cp->p.layout};
     if (g_vk_shader_stats) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;  // (LARECOMP_VK_SHADER_STATS)
+    const uint64_t event = fe3h_debug_event_begin(DEBUG_EVENT_COMPUTE_PIPELINE, 0);
     VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk_shader_stats ? VK_NULL_HANDLE : g_vk.pcache, 1, &ci, NULL, &cp->pipe);
+    fe3h_debug_event_end(event);
     if (r == VK_SUCCESS && g_vk_shader_stats) {
         char label[64];
         snprintf(label, sizeof label, "cs %llx (%d instructions)", (unsigned long long)cp->p.code[0], cp->si->num_insts);
@@ -6879,8 +6911,15 @@ static void exec_list(uint64_t handle, int depth) {
 
 void backend_execute(uint64_t handle) {
     vk_backend_lock();
+    const unsigned debug_epoch = fe3h_debug_epoch();
+    const uint64_t replay_begin = debug_epoch ? SDL_GetTicksNS() : 0;
+    const uint64_t event = debug_epoch ? fe3h_debug_event_begin(DEBUG_EVENT_REPLAY, 0) : 0;
     PROF_T0();
     exec_list(handle, 0);
+    if (debug_epoch) {
+        fe3h_debug_event_end(event);
+        fe3h_debug_span(DEBUG_REPLAY, SDL_GetTicksNS() - replay_begin);
+    }
     PROF_ADD(prof_exec);
     if (prof) cum_exec += SDL_GetTicksNS() - prof_t0_;
     static int sync_submit = -1;
