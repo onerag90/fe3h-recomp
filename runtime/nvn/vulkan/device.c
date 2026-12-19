@@ -1219,7 +1219,7 @@ static void backend_present_locked(NvnTexture *t, bool guest) {
         debug.renderer_wall_ns = debug.stamp_ns - render_start;
         extern uint64_t vk_debug_draw_count(void);
         debug.draws = vk_debug_draw_count();
-        const DebugSettings settings = {.frame_rate = (unsigned)g_settings.frame_rate,
+        const DebugSettings settings = {.frame_rate = (unsigned)settings_frame_rate(),
             .internal_resolution = g_settings.res_mode, .upscaler = g_settings.upscaler,
             .upscaler_quality = g_settings.ups_quality, .anti_aliasing = g_settings.antialias,
             .present_mode = debug_vk_present_mode,
