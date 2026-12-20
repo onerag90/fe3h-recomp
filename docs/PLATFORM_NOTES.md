@@ -119,7 +119,8 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Endless loading at the Chapter 2 mission** (RecompLauncher report 193690, 0.2.11, RX 7900 XTX, AMD 26.11.2): see
   session 18. One report, cause unknown, can block progress.
 - **Wrong terrain textures after loading a map**, until a restart (report 195937, 0.2.12, RTX 5070 Ti, NVIDIA 621.01;
-  Abyss almost every time): see session 18. Not the black tiles of a cold start, which go away.
+  Abyss almost every time): still there in 0.2.13; outdated textures and the vertex cache ruled out. Paused, needs the
+  player's save: see session 18, end. Not the black tiles of a cold start, which go away.
 - Wine / Proton has no `curl.exe`: no update check (said in Settings since 0170), and no Get AMD FSR / NVIDIA DLSS /
   Intel XeSS (greyed out since 0173). Neither message seen under Proton yet.
 - Pipeline libraries (`LARECOMP_VK_GPL=1`, test only; Prepare Shaders with them): on AMD 26.11.2 a plain start after
@@ -161,6 +162,42 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
+## Session 18, end (2026-12-20): #58, #68, #57 merged; #59 tested
+- **Merged:** #58 (Debug tab, F8 hitch reports; 62f6acaa), #68 (Sharp Menus: Vulkan attachment limits instead of the
+  3840x2160 cap; 31e13288), #57 (native FSR 3.1.6 on Linux; bca0eefd). #68 and #57 ran together with #59 on the RX 9070
+  at 1440p (Windows): FSR 3, FSR 4 and Sharp Menus active, no errors in the log. Outputs above 4K weren't tested here,
+  nor either PR on NVIDIA. #57's aarch64 AppImage (provider on by default) is untested.
+- **#59 (90 / 120 fps, kajerwhom), at 2f103322: not merged.** The four review points are done (40 removed, 60 left
+  alone, Experimental labels, `60 fps` log line); his hour of play at 120 is his own report. RX 9070 at 1440p: 60
+  unchanged, title / loading held at 30 only with 90 / 120, up to 120 fps in light scenes and mostly 80-110 in heavy
+  ones, animations at the right speed. **Too fast above 60: moving the battlefield cursor, and rotating the camera in
+  free-roam.** From reading: the patch corrects the battle camera and button repeat, and nothing was found for the
+  free-roam camera or stick movement of the cursor. Cursor moved with the stick or the d-pad: not noted yet. Merging it
+  means about 1,250 lines of timing code (framepace.c), and every player's game code rebuilds (tools/patches.py).
+- **#67 (40 fps):** on hold until #59 is in, then a new test on the RX 9070 (the approach changed).
+- **#69 (feedback snapshots reused, MilqueAndToast):** on by default, AMD only so far. Asked for: an NVIDIA test,
+  loading times before / after (registering and freeing textures now waits on the backend lock), video memory with
+  Internal resolution on Dynamic (up to 16 snapshots kept). kajerwhom asked to try it on his RTX 3080. Needs a rebase.
+- **#61 (native dynamic resolution, out of draft):** asked for: go by the upscaler that's running, not the one selected
+  (with FSR 1 as the fallback it's still forced off); leave the player's choice alone with Sharp Menus and Dynamic, or
+  say what breaks; an NVIDIA test. Needs a rebase.
+- **#34 (FSR 4 on Linux):** still a draft, needs a rebase onto the merged #57. **#39:** old, conflicts.
+- **195937, Abyss floor, paused:** the screenshots show whole floor pieces flat black or flat blue with sharp edges,
+  the crack detail still there. On 0.2.13 the floor was wrong with `LARECOMP_TEX_FULLHASH=1` and again with
+  `LARECOMP_NO_WRITE_WATCH=1` (which also turns the vertex cache off), so outdated texture contents, write tracking and
+  the vertex cache aren't the cause. No emptied pool slot was sampled either. Next: the player's save (asked, not
+  sent). Guess: the wrong texture or constants bound to those pieces. #69 also locks texture registration, so it's
+  worth a retest on a build with it. `LARECOMP_TEX_FULLHASH` writes no log line when on; it should.
+- **Test batch files for players: one line only.** Sent through RecompLauncher, line breaks are lost and the window
+  just closes. Join the commands with `&`: `cd /d "%~dp0" & set "LARECOMP_HANG_WATCH=30" & fe3hrecomp.exe > run.log 2>&1`
+- **Fixing a contributor's conflict ourselves** (CHANGELOG only, as for #57): if the PR allows maintainer edits, merge
+  `fe3h` into the fetched PR branch, resolve, `git push <their repo> prN:<their branch>`, then squash on Forgejo.
+- **Next release: held** (decided 2026-12-20). When 193690 or 195937 is fixed, when #59 is ready, or early to mid
+  January with what's there. #69 and #61 go in if ready. Close #54 (FSR 3 on Linux) once it's out.
+- **Start here next session:** replies on #59, #69, #61; 193690 (retry from the save on 0.2.13); the save for 195937;
+  #50 (built on the Deck?); whether 0.2.13 fixed the three Proton reports.
+- Patch numbering continues at 0175 (0174: these notes).
+
 ## Session 18 (2026-12-18): RecompLauncher reports, 0169 to 0171
 - **RecompLauncher:** FE3H Recomp is listed there, and its players' reports come with a log and their PC. None of the
   first seven is from 0.2.13. Replies drafted for all.
@@ -170,11 +207,11 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   load never started. Commit flat at 7.1 GB, no errors, no mods. `LARECOMP_HANG_DUMP` stayed quiet: the main thread kept
   running. Asked: retry from that save on 0.2.13, the save folder, how the files were extracted. If it happens again:
   a log with `LARECOMP_HANG_WATCH=30`. Guesses: a rare timing problem, or a bad game file.
-- **195937, wrong terrain textures:** nothing in the log shows it. Guess: a texture kept from before its memory was
-  reused. `upload_texture` (textures.c) trusts write tracking plus a 4,096-byte sample; the periodic full hash is the
-  safety net, but its 4 MB a frame budget means a texture over 4 MB never gets it (read in the code, not shown to be
-  the cause). Test: `LARECOMP_TEX_FULLHASH=1`, and screenshots before / after a restart. Brent's saves don't reach
-  Abyss yet; Cindered Shadows may do. No fix until a test says so.
+- **195937, wrong terrain textures:** nothing in the log shows it. First guess, since ruled out (see session 18, end):
+  a texture kept from before its memory was reused. `upload_texture` (textures.c) trusts write tracking plus a
+  4,096-byte sample; the periodic full hash is the safety net, but its 4 MB a frame budget means a texture over 4 MB
+  never gets it (read in the code, not shown to be the cause). Test: `LARECOMP_TEX_FULLHASH=1`, and screenshots before
+  / after a restart. Brent's saves don't reach Abyss yet; Cindered Shadows may do. No fix until a test says so.
 - **189953 (Steam Deck, 0.2.10), 162377 (Fedora, RX 7900 XTX), 165381 (CachyOS, RX 9070 XT, 0.2.9):** the Proton
   `manifest_create Unexpected` build failure, fixed by #62 in 0.2.13. The CachyOS one has Mesa 26.3.1 (#48, #52) too.
 - **180543, stutter (0.2.9, Xeon E5-2689, RX 470, v2 game code):** mostly CPU-bound: 18-26 fps, about the same at
@@ -188,10 +225,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **0169:** `[version]` line in every log, with Wine's version. **0170:** no update question or check without curl, and
   Settings > Game files says why. **0171:** "1 of 6 DLC packs"; pack folders without `romfs` aren't counted. Checked by
   Brent on the RX 9070 PC; 0170's message not seen under Proton.
-- **Start here next session:** answers on the reports above, 193690 and 195937 first. #50 (was it built on the Deck?).
-  #67 (kajerwhom's answer, help text, 40 kept after a restart), #57 (rebase), #34 (rework), #58 (rebase, Debug tab),
-  #59 (calendar timing, Radeon), #61 (draft).
-- Patch numbering continues at 0174 (0172: these notes; 0173: the download buttons under Proton).
+- 0172: these notes; 0173: the download buttons under Proton.
 
 ## Session 17 (2026-12-15 / 16): #63, #52 merged, 0.2.13 released, #67 tested on AMD
 - **#40 closed** by kajerwhom as superseded: the 40 fps option is now #67; above-60 work continues in draft #59.
