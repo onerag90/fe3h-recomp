@@ -171,9 +171,10 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   alone, Experimental labels, `60 fps` log line); his hour of play at 120 is his own report. RX 9070 at 1440p: 60
   unchanged, title / loading held at 30 only with 90 / 120, up to 120 fps in light scenes and mostly 80-110 in heavy
   ones, animations at the right speed. **Too fast above 60: moving the battlefield cursor, and rotating the camera in
-  free-roam.** From reading: the patch corrects the battle camera and button repeat, and nothing was found for the
-  free-roam camera or stick movement of the cursor. Cursor moved with the stick or the d-pad: not noted yet. Merging it
-  means about 1,250 lines of timing code (framepace.c), and every player's game code rebuilds (tools/patches.py).
+  free-roam (the Monastery).** Both with the analog stick, reported on the PR. From reading: the patch corrects the
+  battle camera and button repeat, and nothing was found for the free-roam camera or stick movement of the cursor.
+  Merging it means about 1,250 lines of timing code (framepace.c), and every player's game code rebuilds
+  (tools/patches.py).
 - **#67 (40 fps):** on hold until #59 is in, then a new test on the RX 9070 (the approach changed).
 - **#69 (feedback snapshots reused, MilqueAndToast):** on by default, AMD only so far. Asked for: an NVIDIA test,
   loading times before / after (registering and freeing textures now waits on the backend lock), video memory with
@@ -196,7 +197,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   January with what's there. #69 and #61 go in if ready. Close #54 (FSR 3 on Linux) once it's out.
 - **Start here next session:** replies on #59, #69, #61; 193690 (retry from the save on 0.2.13); the save for 195937;
   #50 (built on the Deck?); whether 0.2.13 fixed the three Proton reports.
-- Patch numbering continues at 0175 (0174: these notes).
+- Patch numbering continues at 0176 (0174, 0175: these notes). The notes use the onerag90 handle only.
 
 ## Session 18 (2026-12-18): RecompLauncher reports, 0169 to 0171
 - **RecompLauncher:** FE3H Recomp is listed there, and its players' reports come with a log and their PC. None of the
@@ -211,7 +212,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   a texture kept from before its memory was reused. `upload_texture` (textures.c) trusts write tracking plus a
   4,096-byte sample; the periodic full hash is the safety net, but its 4 MB a frame budget means a texture over 4 MB
   never gets it (read in the code, not shown to be the cause). Test: `LARECOMP_TEX_FULLHASH=1`, and screenshots before
-  / after a restart. Brent's saves don't reach Abyss yet; Cindered Shadows may do. No fix until a test says so.
+  / after a restart. onerag90's saves don't reach Abyss yet; Cindered Shadows may do. No fix until a test says so.
 - **189953 (Steam Deck, 0.2.10), 162377 (Fedora, RX 7900 XTX), 165381 (CachyOS, RX 9070 XT, 0.2.9):** the Proton
   `manifest_create Unexpected` build failure, fixed by #62 in 0.2.13. The CachyOS one has Mesa 26.3.1 (#48, #52) too.
 - **180543, stutter (0.2.9, Xeon E5-2689, RX 470, v2 game code):** mostly CPU-bound: 18-26 fps, about the same at
@@ -224,7 +225,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   another scene.
 - **0169:** `[version]` line in every log, with Wine's version. **0170:** no update question or check without curl, and
   Settings > Game files says why. **0171:** "1 of 6 DLC packs"; pack folders without `romfs` aren't counted. Checked by
-  Brent on the RX 9070 PC; 0170's message not seen under Proton.
+  onerag90 on the RX 9070 PC; 0170's message not seen under Proton.
 - 0172: these notes; 0173: the download buttons under Proton.
 
 ## Session 17 (2026-12-15 / 16): #63, #52 merged, 0.2.13 released, #67 tested on AMD
@@ -241,7 +242,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **#67 (40 FPS output option, kajerwhom):** reviewed; the default 60 path is unchanged (window shots and
   `LARECOMP_MENU_AT` moved to helpers, same logic), off by default, hidden on macOS, no other users of the old
   `g_settings.frame_rate`. 40 shows 2 of every 3 frames (gaps alternate ~17 / 33 ms) and the game still renders 60,
-  so it saves little work. Brent's RX 9070 run: 60 unchanged before and after; 40 held 39.8-40.4 with FSR 4, FSR 3
+  so it saves little work. onerag90's RX 9070 run: 60 unchanged before and after; 40 held 39.8-40.4 with FSR 4, FSR 3
   and FSR 1; full rate while the F1 menu is open (by design); clean restart and exit. Not checked: 40 remembered after
   a restart. Asked the author what players gain and for help text in players' words; not merged yet.
 - **0.2.13 (2026-12-16, 4aa87c61, tag v0.2.13):** #62 (Proton), #65 (es-419 / fr-CA), #63, #52,
@@ -290,7 +291,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Patch numbering continues at 0167 (0166: these notes).
 
 ## Session 16 (2026-12-11): #65 merged; #63, #62, #56 reviewed
-- **After the 0.2.12 replies:** Brent closed #41 and #49 with the release link (#41's "25-75%" question / camera shake
+- **After the 0.2.12 replies:** onerag90 closed #41 and #49 with the release link (#41's "25-75%" question / camera shake
   left unanswered: reopen if loveandpiece36 comes back). #21: EndTimeWarrior asked about grass and which characters;
   answered that 0.2.12's #38 is mesh detail only (Monastery, off by default), not pop-in (kajerwhom's NPC retention,
   no PR yet), and the grass is still prototypes. #60: answered, pointed to #62 for Proton.
@@ -298,7 +299,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   entries, waits up to 2 s; recursive mutex, a per-thread depth so the owner gets it at once) before
   `vkDeviceWaitIdle` and the pipeline-cache save, and keeps it until `plat_terminate`. Busy after 2 s: skips both.
   The only `vkQueueSubmit2` (`exec.c`) and `vkQueuePresentKHR` (`device.c`) are under that lock. Author: 10 clean
-  closes with validation on a 9070 XT (and one stock repro on AMD). Brent: exit test on the RX 9070
+  closes with validation on a 9070 XT (and one stock repro on AMD). onerag90: exit test on the RX 9070
   (`LARECOMP_VK_TRACE=1`, Alt+F4 in play and at the start screen). Waiting for kajerwhom's NVIDIA validation run.
 - **#65 (MilqueAndToast, for #64): squash-merged as 76020934.** Spanish (Latin America) `es-419` and French (Canada)
   `fr-CA`; existing `es` / `fr` labelled Spain / France. Safe for saved settings: the ini stores the code. Both codes
@@ -318,7 +319,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Merge conflicts:** most are the CHANGELOG's Unreleased spot. Forgejo has no web conflict editor. Options looked
   at: a rebase by the author (current practice), resolving locally (push to the PR branch if maintainer edits are
   allowed, or squash locally and close the PR), changelog lines in the PR description instead, or
-  `CHANGELOG.md merge=union`. Brent keeps the current practice for now.
+  `CHANGELOG.md merge=union`. onerag90 keeps the current practice for now.
 - **Start here next session:** replies on #63 (kajerwhom), #62 (Proton run, rebase), #56 (rebase), #64
   (BloodyYisus), #58 (rebase). Merge #56 and #63 when ready.
 - Patch numbering continues at 0166 (0165: these notes).
@@ -330,14 +331,14 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **#43 closed** after kajerwhom's RTX 3080 test 2 (driver table). Switches stay off; no next step planned.
 - **#37 (borderless fullscreen, MilqueAndToast) squash-merged as a89ae2c3.** kajerwhom tested f2d56e25 on the RTX
   3080; the PR head f5f0c76c is the same change rebased (same 11 files, identical +/- lines). His validation run
-  flagged a shutdown race on NVIDIA, so Brent compared stock `fe3h` and #37 on the RX 9070 with
+  flagged a shutdown race on NVIDIA, so onerag90 compared stock `fe3h` and #37 on the RX 9070 with
   `LARECOMP_VK_VALIDATION=1` (fullscreen, monastery, 1280x720 then Automatic, Alt+F4): no shutdown warning in either,
   the same other warnings (our 3.2 GB heap allocation over the 2 GB limit; AMD's FSR 4 shaders), both `window closed`.
   Stock went `exclusive 1280x720` with a 2,045 ms frame; #37 stayed `borderless 2560x1440` (265 ms max). The low,
   choppy frame rate in both runs was the validation layer (25-45 fps at 50-65k draws per 2 s, 60 fps at a few
   thousand). The validation log keeps only the first 500 warnings (`device.c`): keep such runs short.
 - **#41 / #42:** loveandpiece36 had already confirmed DLAA fixed on their RTX 4090 (on #42, d3d57b94 build); the
-  session's holding comment on #41 wrongly asked for that again (Brent to edit it). Still open on #41: the "25-75%"
+  session's holding comment on #41 wrongly asked for that again (onerag90 to edit it). Still open on #41: the "25-75%"
   case (camera shake / fixed spatial scale, which #42 left open).
 - **#61 (MilqueAndToast, draft): Native dynamic resolution toggle.** Left alone until it leaves draft: waits on #56
   for Linux Sharp menus, needs a rebase after #37 (`exec.c`, `menu.mm`), not tested on NVIDIA or the other temporal
@@ -377,7 +378,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   later: applying it without a restart (to ask kajerwhom).
 - **#58, Debug part 1 (kajerwhom):** a Debug tab in the F1 menu: a simple / detailed overlay, F8 hitch reports
   (`.txt` + `.json` in `debug-reports` in the data folder, never overwritten), automatic hitch capture (35 ms
-  threshold), Shift+F8 hides the overlay. Off by default; off, every hook is one atomic check. Tested by Brent on the
+  threshold), Shift+F8 hides the overlay. Off by default; off, every hook is one atomic check. Tested by onerag90 on the
   RX 9070 (PR head e59d4c1c, 2026-12-09): `make test-debug` passes, no change with Debug off, both overlays work, 7
   report pairs (2 by F8, 5 automatic), 16.7-17.1 ms average frames; the biggest hitches (133 / 140 ms) fell during
   pipeline builds. Reports hold timings, settings and build ids only (checked every field). Asked: a rebase, and the
@@ -408,8 +409,8 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   longer battle met two big shaders not seen in a battle before: 48340528 (10,774 after copying) and 02e56dfc
   (17,905; 28,816 after copying), AMD builds 24-60 s. Hitches of 240-280 ms fell in frames with new ordinary shader
   translations, not big compute builds (a guess from the frame lines). Black terrain tiles and units appearing after
-  their rings on a cold start: the usual first-run behaviour, also on 0.2.10 (Brent). Logs and videos on #43.
-- **#43, NVIDIA (Brent's RTX 3050 Ti laptop, 621.01; kajerwhom didn't answer):** defaults: 60 fps, commit flat at
+  their rings on a cold start: the usual first-run behaviour, also on 0.2.10 (onerag90). Logs and videos on #43.
+- **#43, NVIDIA (onerag90's RTX 3050 Ti laptop, 621.01; kajerwhom didn't answer):** defaults: 60 fps, commit flat at
   ~5.7 GB, big shaders skipped as they should be. Switches: see the NVIDIA 621.01 row in the driver table. Light
   patches: none on the second launch; shaders that finished building came back from the prewarm in 0.0-0.1 s.
 - **Decided:** the Batch B defaults (0139, 0141, 0147, 0149's past-the-end fix) shipped in 0.2.11. The big-shader
@@ -460,7 +461,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - Patch numbering continues at 0153 (0152: these notes).
 
 ## Session 13, later (2026-12-05 / 06): Batch B, the battle-effect compute shaders
-Implemented; validated on the RX 9070 only (Brent's PC), not accepted. The structuring steps are test switches, off
+Implemented; validated on the RX 9070 only (onerag90's PC), not accepted. The structuring steps are test switches, off
 by default; 0139, 0141, 0147 and 0149's past-the-end fix change every player's default and need the contributors'
 AMD + NVIDIA test before a release (the test-request issue).
 - **Jump tables (0139-0142):** `brx_table_offset` searches 256 instructions back (was 32), a table ends at the next
