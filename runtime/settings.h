@@ -1,6 +1,7 @@
 // User settings (larecomp.ini next to the executable's working directory), edited from the in-game menu.
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 
 enum { ASPECT_UNLOCKED = 0, ASPECT_ORIGINAL = 1 };
 enum { RES_MATCH = 0, /* 1..8 = 1x..8x */ RES_DYNAMIC = 9, RES_Q75 = 10, RES_Q25 = 11, RES_Q50 = 12,
@@ -92,6 +93,7 @@ typedef struct {
     bool menu_tip_seen;  // the start screen's one-time "how to open the menu" note was shown (first PLAY ever)
     bool smooth_portraits; // battle-map unit portraits: the diamond's edge from the game's smooth mask (exec.c draw_)
     bool output_ui;      // supported menus, text and HUD at output size (upscale.c ups_ui_requested); default off
+    bool native_dynamic_res; // allow the game's built-in dynamic resolution scaling; default on
     int update_check;    // UPDATE_*: check git.onerag90.de for a newer release when the start screen opens
     // cheats (runtime/ui/cheats.mm), applied every frame while a save is loaded
     bool cheat_hearts;   // health kept full
@@ -131,6 +133,22 @@ void settings_save(void);
 #ifdef _WIN32
 bool settings_monastery_npc_detail_at_startup(void);
 #endif
+// Synthetic per-counter step in 614.4 MHz Switch GPU ticks (1.0 ms): stays well below the game's step-down
+// thresholds while remaining non-zero so turning Native dynamic resolution off mid-game lets a lowered
+// 3D render size recover back to 100%.
+#define NATIVE_DRS_SYNTHETIC_STEP_TICKS 614400ull
+
+typedef struct {
+    bool initialized;
+    bool synthetic;
+    uint64_t frame;
+    uint64_t ts;
+} NativeDrsCounterState;
+
+bool settings_native_dynamic_res_active(int effective_upscaler);
+bool settings_native_drs_counter_tick(NativeDrsCounterState *st, uint64_t frame, uint64_t now_ticks,
+                                      bool use_synthetic, uint64_t *out_ticks);
+
 // The language code to serve the game ("es", "en-US", ...): the setting, or the host locale for LANG_AUTO
 const char *settings_language(void);
 // That code's name for the menu ("Spanish")

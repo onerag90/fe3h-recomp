@@ -533,7 +533,7 @@ appimages:
 smoketest:
 	tools/linux/smoketest.sh
 
-.PHONY: dmg all gen gen-main gen-helper gen-objs runtime-objs deps deps-windows app dist rando-helper appimage appimages smoketest test-scf test-translate-flow test-mods
+.PHONY: dmg all gen gen-main gen-helper gen-objs runtime-objs deps deps-windows app dist rando-helper appimage appimages smoketest test-scf test-translate-flow test-mods test-native-drs
 
 build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h
 	clang -O1 -fobjc-arc -framework Metal -framework Foundation -o $@ tools/test_shaders.m runtime/nvn/maxwell/translate.c
@@ -560,6 +560,23 @@ test-mods:
 	$(CC_HOST) -std=gnu11 -O1 -Wall -Wextra -Wno-format-truncation -D_FILE_OFFSET_BITS=64 -Iruntime -o build/test_mods \
 		tools/test_mods.c runtime/mods.c runtime/romfs_build.c runtime/sha256.c
 	build/test_mods
+
+# Native dynamic resolution policy, INI persistence, and per-frame synthetic counter transitions.
+test-native-drs:
+	@mkdir -p $(B)
+	$(CC) -std=gnu11 -O1 -Wall -Wextra -Iruntime $(OSFLAGS) -o $(B)/test_native_drs \
+		tools/test_native_drs.c runtime/settings.c -lpthread
+	LARECOMP_SETTINGS=$(B)/test_native_drs.ini $(B)/test_native_drs
+	@printf 'native_dynamic_resolution = 1\n' > $(B)/test_native_drs_1.ini
+	LARECOMP_SETTINGS=$(B)/test_native_drs_1.ini $(B)/test_native_drs --check-load 1
+	@printf 'native_dynamic_resolution = 0\n' > $(B)/test_native_drs_0.ini
+	LARECOMP_SETTINGS=$(B)/test_native_drs_0.ini $(B)/test_native_drs --check-load 0
+	@printf 'native_dynamic_resolution = on\n' > $(B)/test_native_drs_on.ini
+	LARECOMP_SETTINGS=$(B)/test_native_drs_on.ini $(B)/test_native_drs --check-load 1
+	@printf 'native_dynamic_resolution = off\n' > $(B)/test_native_drs_off.ini
+	LARECOMP_SETTINGS=$(B)/test_native_drs_off.ini $(B)/test_native_drs --check-load 0
+	@printf 'resolution = 1x\n' > $(B)/test_native_drs_missing.ini
+	LARECOMP_SETTINGS=$(B)/test_native_drs_missing.ini $(B)/test_native_drs --check-load 1
 
 ifeq ($(PLATFORM),windows)
 # Output modes and drawable fitting with deterministic SDL display/window fixtures.

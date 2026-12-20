@@ -43,6 +43,8 @@ extern "C" const char *ups_status(int upscaler);  // nvn/vulkan/upscale.c: why t
 extern "C" bool ups_native_fsr3_supported(void);  // (same file: native Linux MIT FSR 3.1.6 supported by active GPU)
 extern "C" bool ups_dlss_needs_files(void);       // (same file: an NVIDIA GPU, but no usable fe3h-dlss.dll)
 extern "C" int ups_ui_forced(void);               // (same file: LARECOMP_OUTPUT_UI set for this session: 1 / 0, else -1)
+extern "C" int ups_effective_upscaler(void);  // (same file: the upscaler in use - AMD FSR 1 when the chosen temporal one is unavailable)
+extern "C" bool ups_ui_requested(void);           // (same file: Sharp menus and text enabled for this session)
 extern "C" bool ups_dlss_crashed(void);           // (same file: DLSS crashed or is blocked after a crash)
 #ifdef _WIN32
 bool ups_xess_needs_files(void);
@@ -1027,6 +1029,36 @@ static void tab_display(void) {
         }
 #endif
     }
+    {
+        bool blocked = false;
+#ifndef __APPLE__
+        blocked = UPSCALE_TEMPORAL(ups_effective_upscaler());
+#endif
+        const char *counter_env = NULL;
+#ifndef __APPLE__
+        const char *ce = getenv("LARECOMP_VK_COUNTER");
+        if (ce && (!strcmp(ce, "cpu") || !strcmp(ce, "frozen") || !strcmp(ce, "legacy") || !strcmp(ce, "gpu")))
+            counter_env = ce;
+#endif
+        bool shown = (!counter_env && blocked) ? false : g_settings.native_dynamic_res;
+        char nd[640];
+        int nn = snprintf(nd, sizeof nd,
+                          "Lets the game lower its own 3D render resolution when the GPU falls behind, as on the "
+                          "Switch. Off keeps the game's 3D render target at full size.");
+        if (counter_env) {
+            snprintf(nd + nn, sizeof nd - (size_t)nn,
+                     "\n\nOverridden for this session by LARECOMP_VK_COUNTER=%s.", counter_env);
+            opt_disable_next();
+        } else if (blocked) {
+            snprintf(nd + nn, sizeof nd - (size_t)nn,
+                     "\n\nOff while a temporal upscaler is running. Your preference is saved.");
+            opt_disable_next();
+        }
+        if (opt_toggle("Native dynamic resolution", &shown, true, nd) && !blocked && !counter_env) {
+            __atomic_store_n(&g_settings.native_dynamic_res, shown, __ATOMIC_RELAXED);
+            settings_save();
+        }
+    }
 #ifndef __APPLE__
     {
         static const char *sh[] = {"Off", "Low", "Default", "High"};
@@ -1441,7 +1473,6 @@ void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, v
 extern "C" bool g_upscaler_overlay;
 #ifndef __APPLE__
 extern "C" const char *ups_overlay_line(void);  // nvn/vulkan/upscale.c
-extern "C" int ups_effective_upscaler(void);  // (same file: the upscaler in use - AMD FSR 1 when the chosen temporal one is unavailable)
 #endif
 static void upscaler_overlay_draw(ImGuiIO &io, float scale, double tw, double th) {
     (void)io;

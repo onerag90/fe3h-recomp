@@ -65,6 +65,7 @@ Settings g_settings = {
     .sharpness = SHARP_DEFAULT,
     .ups_quality = UPQ_QUALITY,
     .xess_quality = UPQ_QUALITY,
+    .native_dynamic_res = true,
 };
 
 // The game's own text languages: its RomFS carries these per region (regionUS/USen|USes|USfr, regionEU/EUen|EUes|...,
@@ -185,6 +186,27 @@ void settings_set_fullscreen(bool fullscreen) {
     __atomic_store_n(&g_settings.fullscreen, fullscreen, __ATOMIC_RELAXED);
 }
 
+bool settings_native_dynamic_res_active(int effective_upscaler) {
+    return !UPSCALE_TEMPORAL(effective_upscaler) &&
+           __atomic_load_n(&g_settings.native_dynamic_res, __ATOMIC_RELAXED);
+}
+
+bool settings_native_drs_counter_tick(NativeDrsCounterState *st, uint64_t frame, uint64_t now_ticks,
+                                      bool use_synthetic, uint64_t *out_ticks) {
+    // Latch the mode once per presented frame so a mid-frame toggle never mixes real and synthetic timestamps.
+    if (!st->initialized || st->frame != frame) {
+        st->initialized = true;
+        st->frame = frame;
+        st->synthetic = use_synthetic;
+        st->ts = now_ticks;
+    } else if (st->synthetic) {
+        st->ts += NATIVE_DRS_SYNTHETIC_STEP_TICKS;
+    }
+    if (!st->synthetic) return false;
+    if (out_ticks) *out_ticks = st->ts;
+    return true;
+}
+
 static OutputSize read_output_size(const char *value) {
     char *x, *end;
     long width = strtol(value, &x, 10);
@@ -286,6 +308,8 @@ void settings_load(void) {
         else if (!strcmp(key, "aspect_asked")) g_settings.aspect_asked = atoi(val) != 0, aspect_key = true;
         else if (!strcmp(key, "smooth_portraits")) g_settings.smooth_portraits = atoi(val) != 0;
         else if (!strcmp(key, "output_ui")) g_settings.output_ui = atoi(val) != 0;
+        else if (!strcmp(key, "native_dynamic_resolution"))
+            g_settings.native_dynamic_res = !strcmp(val, "on") || !strcmp(val, "true") || atoi(val) != 0;
         else if (!strcmp(key, "update_check")) g_settings.update_check = !strcmp(val, "on") ? UPDATE_ON : !strcmp(val, "off") ? UPDATE_OFF : UPDATE_ASK;
         else if (!strcmp(key, "chaos_letters"))
             g_settings.chaos_letters = !strcmp(val, "off") ? CHAOS_LETTERS_OFF : !strcmp(val, "explored") ? CHAOS_LETTERS_EXPLORED : CHAOS_LETTERS_MAP;
@@ -405,6 +429,7 @@ void settings_save(void) {
     fprintf(f, "menu_tip_seen = %d\n", g_settings.menu_tip_seen);
     fprintf(f, "smooth_portraits = %d\n", g_settings.smooth_portraits);
     fprintf(f, "output_ui = %d\n", g_settings.output_ui);
+    fprintf(f, "native_dynamic_resolution = %d\n", g_settings.native_dynamic_res);
     fprintf(f, "update_check = %s\n", g_settings.update_check == UPDATE_ON ? "on" : g_settings.update_check == UPDATE_OFF ? "off" : "ask");
     static const char *const letters[] = {"off", "explored", "map"};
     fprintf(f, "chaos_letters = %s\n", letters[g_settings.chaos_letters]);

@@ -152,13 +152,19 @@ static int64_t cq_offset;  // host ns - GPU ns (the smallest seen)
 // (x 625 / 384). Writing ns made every GPU time look 1.63x as long.
 static uint64_t ns_to_gpu_ticks(uint64_t ns) { return (uint64_t)((unsigned __int128)ns * 384 / 625); }
 static bool cq_calibrated;
-static int counter_mode = -1;  // 0 cpu, 1 frozen, 2 gpu
+static int counter_mode = -1;  // 0 cpu, 1 frozen, 2 gpu, 3 legacy
+static bool counter_env_override;
+static NativeDrsCounterState drs_counter;
 static uint64_t stat_counters_gpu;
 
 static int vk_counter_mode(void) {
     if (counter_mode < 0) {
         const char *e = getenv("LARECOMP_VK_COUNTER");
-        counter_mode = e && !strcmp(e, "cpu") ? 0 : e && !strcmp(e, "frozen") ? 1 : e && !strcmp(e, "legacy") ? 3 : 2;
+        if (e && !strcmp(e, "cpu")) { counter_mode = 0; counter_env_override = true; }
+        else if (e && !strcmp(e, "frozen")) { counter_mode = 1; counter_env_override = true; }
+        else if (e && !strcmp(e, "legacy")) { counter_mode = 3; counter_env_override = true; }
+        else if (e && !strcmp(e, "gpu")) { counter_mode = 2; counter_env_override = true; }
+        else counter_mode = 2;
         if (counter_mode == 2 && !g_vk.props.limits.timestampComputeAndGraphics) counter_mode = 0;
     }
     return counter_mode;
@@ -6910,24 +6916,36 @@ static void exec_list(uint64_t handle, int depth) {
         }
         case CMD_REPORT_COUNTER: {
             // The game times its GPU work with these (two per frame): the host clock now, replaced by the GPU's time at
-            // this point once the submission is done (cq_resolve).
+            // this point once the submission is done (cq_resolve). When Native dynamic resolution is off (or forced off
+            // by a temporal upscaler) and no LARECOMP_VK_COUNTER override is
+            // active, report a small synthetic 1 ms step per counter and skip GPU timestamp queries.
             uint64_t *out = (uint64_t *)(uintptr_t)r->x[1];
             uint32_t type = (uint32_t)r->x[0];
             static uint32_t seen;
             if (type < 32 && !(seen & (1u << type))) { seen |= 1u << type; LOG("[nvn] ReportCounter type %u\n", type); }
             int mode = vk_counter_mode();
-            static uint64_t frame_seen = ~0ull, frame_ts;
-            extern uint64_t vk_frame_counter(void);
-            if (mode == 1 && vk_frame_counter() != frame_seen) { frame_seen = vk_frame_counter(); frame_ts = ns_to_gpu_ticks(plat_now_ns()); }
             if (!out) break;
+            extern uint64_t vk_frame_counter(void);
+            uint64_t frame = vk_frame_counter();
+            uint64_t now_ticks = ns_to_gpu_ticks(plat_now_ns());
+            bool use_synthetic = type == 0 && !counter_env_override &&
+                                 !settings_native_dynamic_res_active(ups_effective_upscaler());
+            uint64_t syn_ts = 0;
+            if (type == 0 && settings_native_drs_counter_tick(&drs_counter, frame, now_ticks, use_synthetic, &syn_ts)) {
+                out[0] = 0;
+                out[1] = syn_ts;
+                break;
+            }
+            static uint64_t frame_seen = ~0ull, frame_ts;
+            if (mode == 1 && frame != frame_seen) { frame_seen = frame; frame_ts = now_ticks; }
             out[0] = 0;
-            out[1] = mode == 1 ? frame_ts : mode == 3 ? SDL_GetTicksNS() : ns_to_gpu_ticks(plat_now_ns());  // (3 legacy: ns, the old bug)
+            out[1] = mode == 1 ? frame_ts : mode == 3 ? SDL_GetTicksNS() : now_ticks;  // (3 legacy: ns, the old bug)
             {   // (test) LARECOMP_TEST_COUNTER_DELAY_MS=<ms>: stall the host after a frame's first counter - a slow CPU
                 static double delay = -1;
                 static uint64_t delayed_frame = ~0ull;
                 if (delay < 0) delay = getenv("LARECOMP_TEST_COUNTER_DELAY_MS") ? atof(getenv("LARECOMP_TEST_COUNTER_DELAY_MS")) : 0;
-                if (delay > 0 && vk_frame_counter() != delayed_frame) {
-                    delayed_frame = vk_frame_counter();
+                if (delay > 0 && frame != delayed_frame) {
+                    delayed_frame = frame;
                     SDL_DelayPrecise((Uint64)(delay * 1e6));
                 }
             }
