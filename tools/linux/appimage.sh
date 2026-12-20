@@ -16,7 +16,9 @@ image() {  # arch -> tag (built once, then cached by podman)
 }
 run() {  # image, command...: the checkout mounted at /src
     local img=$1; shift
-    podman run --rm --arch "${img##*:}" -v "$PWD:/src" -w /src -e SYSROOT=/src/build/linux/aarch64/sysroot "$img" "$@"
+    local env_args=(-e SYSROOT=/src/build/linux/aarch64/sysroot)
+    [ -n "${LINUX_FSR3:-}" ] && env_args+=(-e "LINUX_FSR3=$LINUX_FSR3")
+    podman run --rm --arch "${img##*:}" -v "$PWD:/src" -w /src "${env_args[@]}" "$img" "$@"
 }
 
 AMD=$(image amd64)

@@ -82,14 +82,28 @@ endif
 endif
 GENFLAGS += $(GENARCH) -fPIC
 OSFLAGS  := -Wno-format  # (%llx for uint64_t, which is unsigned long here: the same size)
+# Native MIT-licensed AMD FSR 3.1.6 (Vulkan): built by tools/linux/build_fsr3.sh (or build_deps.sh for AppImages).
+LINUX_FSR3_LIB := $(firstword $(wildcard $(if $(DEPS),$(DEPS)/lib/libffx_fsr3_vk.a) build/linux/fsr3/libffx_fsr3_vk.a))
+LINUX_FSR3 ?= $(if $(LINUX_FSR3_LIB),1,0)
+ifneq ($(LINUX_FSR3),0)
+ifneq ($(LINUX_FSR3),1)
+$(error LINUX_FSR3 must be 0 or 1 (got '$(LINUX_FSR3)'))
+endif
+endif
+ifeq ($(LINUX_FSR3),1)
+OSFLAGS  += -DFSR3_NATIVE_LINUX
+UPS_INC  := -Ithird_party/fidelityfx/api/include -Ithird_party/fidelityfx/upscalers/include
+LINUX_FSR3_LINK := $(LINUX_FSR3_LIB)
+endif
 SHADERC  ?= -lshaderc  # (Debian / Ubuntu's libshaderc.so; a shaderc built from source: -lshaderc_shared)
 # -rdynamic: crash backtraces name host functions (runtime/platform/linux.c)
-LDFLAGS  := -fuse-ld=lld -rdynamic $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 -lavformat -lavcodec -lavutil -lswscale \
+LDFLAGS  := -fuse-ld=lld -rdynamic $(if $(DEPS),-L$(DEPS)/lib) \
+            -lSDL3 -lavformat -lavcodec -lavutil -lswscale \
             -lvulkan $(SHADERC) -lpthread -ldl -lm
 BACKEND_SRC := $(wildcard runtime/nvn/vulkan/*.c) $(wildcard runtime/nvn/vulkan/*.cpp)
 BACKEND_OBJ := $(patsubst runtime/%.cpp,$(B)/rt/%.o,$(patsubst runtime/%.c,$(B)/rt/%.o,$(BACKEND_SRC)))
 IMGUI_OBJ += $(B)/imgui/imgui_impl_vulkan.o
-UIFLAGS  := -x c++  # the .mm UI sources are plain C++ apart from __APPLE__ blocks
+UIFLAGS  := -x c++ $(if $(filter 1,$(LINUX_FSR3)),-DFSR3_NATIVE_LINUX)  # the .mm UI sources are plain C++ apart from __APPLE__ blocks
 GAMELIB  := $(B)/fe3hgame.so
 GAMELIB_LDFLAGS := -shared -fuse-ld=lld  # (the runtime functions it calls: the app's own, -rdynamic)
 GAMELIB_SHARED := -shared
@@ -221,6 +235,15 @@ $(B)/.host-target: force-build-config
 	@if [ ! -f $@ ] || [ "$$(cat $@)" != '$(strip $(HOSTTARGET) $(LINUX_AUTO_DEFINE))' ]; then \
 	    echo '$(strip $(HOSTTARGET) $(LINUX_AUTO_DEFINE))' > $@; fi
 
+ifeq ($(PLATFORM),linux)
+$(B)/.linux-fsr3: force-build-config
+	@if [ "$(LINUX_FSR3)" = 1 ] && [ -z "$(LINUX_FSR3_LINK)" ]; then \
+	    echo "error: LINUX_FSR3=1 requested, but libffx_fsr3_vk.a not found (run tools/linux/build_fsr3.sh or pass LINUX_FSR3=0)" >&2; exit 1; fi
+	@mkdir -p $(dir $@)
+	@if [ ! -f $@ ] || [ "$$(cat $@)" != '$(LINUX_FSR3) $(LINUX_FSR3_LINK)' ]; then \
+	    echo '$(LINUX_FSR3) $(LINUX_FSR3_LINK)' > $@; fi
+endif
+
 $(B)/obj/%.o: $(GEN)/%.c runtime/cpu.h $(B)/.gamelib-id
 	@mkdir -p $(dir $@)
 	@$(CC) $(GENFLAGS) -c $< -o $@
@@ -289,7 +312,7 @@ $(B)/rt/%.o: runtime/%.m $(RT_HDRS)
 # linked to a temp file, then renamed over: a copy of the game still running keeps its (old) file - relinking in
 # place gets running copies killed by macOS (code signature of the changed pages). The temp file keeps the real name
 # (in a folder of its own): on Windows the import library records the name the game code library loads it by.
-$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ)
+$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(LINUX_FSR3_LINK)
 	@mkdir -p $(dir $@)link
 	$(CXX) -o $(dir $@)link/$(notdir $@) $^ $(LDFLAGS)
 	mv -f $(dir $@)link/$(notdir $@) $@
@@ -368,6 +391,9 @@ $(B)/rt/platform/windows_rc.o: runtime/platform/windows.rc docs/icon/icon.ico ru
 	$(WINDRES) -I docs/icon -I runtime/platform -O coff $< -o $@
 
 $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ): $(B)/.host-target
+ifeq ($(PLATFORM),linux)
+$(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ): $(B)/.linux-fsr3
+endif
 
 VERSION  := $(shell sed -n 's/^\#define FE3H_VERSION "\(.*\)"/\1/p' runtime/ui/launcher.mm)
 
@@ -497,11 +523,12 @@ build/rando-venv/.ok: third_party/LAS-Randomizer/requirements.txt
 # LGPL FFmpeg, shaderc, the game code generator and a native Zig inside; the Vulkan loader and GPU drivers are the
 # system's. No game code: the start screen builds it on the player's machine. `make appimage` (ARCH: this machine's,
 # or aarch64 cross-compiled), `make appimages` both. See docs/linux.md.
+APPIMAGE_ENV := $(if $(filter command line environment,$(origin LINUX_FSR3)),LINUX_FSR3=$(LINUX_FSR3))
 appimage:
-	tools/linux/appimage.sh $(ARCH)
+	$(APPIMAGE_ENV) tools/linux/appimage.sh $(ARCH)
 appimages:
-	tools/linux/appimage.sh x86_64
-	tools/linux/appimage.sh aarch64
+	$(APPIMAGE_ENV) tools/linux/appimage.sh x86_64
+	$(APPIMAGE_ENV) tools/linux/appimage.sh aarch64
 # release check of the x86-64 AppImage: setup, start screen, and into the game's title screen
 smoketest:
 	tools/linux/smoketest.sh

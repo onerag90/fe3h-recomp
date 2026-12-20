@@ -60,6 +60,8 @@ void vk_seed_gameplay_ui(VkCommandBuffer cb, TexBackend *b, TexBackend *dst, Tex
 bool ups_tracks_draws(void);
 // a temporal upscaler is chosen (Video tab) and its library loaded
 bool ups_temporal_selected(void);
+// native Linux MIT AMD FSR 3.1.6 is compiled in and supported by the active Vulkan device
+bool ups_native_fsr3_supported(void);
 // an NVIDIA GPU without a usable fe3h-dlss.dll: the menu offers Get NVIDIA DLSS (runtime/addons.c)
 bool ups_dlss_needs_files(void);
 // DLSS crashed (this run, or blocked after a crash with this driver): the menu offers Set up NVIDIA DLSS again

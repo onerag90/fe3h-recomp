@@ -40,6 +40,7 @@ void save_editor_draw(float scale);  // save_editor.mm
 extern "C" int game_in_play(void);  // hle/warp.c
 #ifndef __APPLE__
 extern "C" const char *ups_status(int upscaler);  // nvn/vulkan/upscale.c: why the chosen upscaler is unavailable, or ""
+extern "C" bool ups_native_fsr3_supported(void);  // (same file: native Linux MIT FSR 3.1.6 supported by active GPU)
 extern "C" bool ups_dlss_needs_files(void);       // (same file: an NVIDIA GPU, but no usable fe3h-dlss.dll)
 extern "C" int ups_ui_forced(void);               // (same file: LARECOMP_OUTPUT_UI set for this session: 1 / 0, else -1)
 extern "C" bool ups_dlss_crashed(void);           // (same file: DLSS crashed or is blocked after a crash)
@@ -862,6 +863,17 @@ static void tab_display(void) {
         settings_save();
 
     opt_section("Rendering");
+#ifdef _WIN32
+    constexpr bool native_fsr3 = false;
+    bool temporal_setting = UPSCALE_TEMPORAL(g_settings.upscaler);
+#elif defined(FSR3_NATIVE_LINUX)
+    bool native_fsr3 = ups_native_fsr3_supported();
+    bool temporal_setting = native_fsr3 && g_settings.upscaler == UPSCALE_FSR3;
+#else
+    constexpr bool native_fsr3 = false;
+    bool temporal_setting = false;
+#endif
+    (void)native_fsr3;
     // display order -> RES_* (the ini / enum order predates the menu order)
     // (up to 4x: 7680 x 4320, 8K - more only ran out of GPU memory, and sat next to 75% in the list)
     // (Match display in the middle: left from it 75% / 50% / 25%, right Dynamic then 1x-4x; user 2026-10-11)
@@ -885,7 +897,7 @@ static void tab_display(void) {
         if (g_settings.res_mode == RES_DYNAMIC)
             n += snprintf(d + n, sizeof d - n, " Dynamic: %.0f%% of the display right now.", output_scale_dynamic_factor() * 100);
         n += snprintf(d + n, sizeof d - n, "\nOutput resolution: %.0f x %.0f.", output_size.x, output_size.y);
-        if (UPSCALE_TEMPORAL(g_settings.upscaler)) {
+        if (temporal_setting) {
             snprintf(d + n, sizeof d - n, "\n\nSet by Upscaler quality while a temporal upscaler is selected.");
             opt_disable_next();
         }
@@ -911,19 +923,19 @@ static void tab_display(void) {
         }
         if (opt_choice("Upscaler", &ui, ups, nup, up_default, ud)) g_settings.upscaler = upv[ui];
 #else
-        const char *ups[] = {"None - Bilinear", "Integer Scaling", "AMD FSR 1"
+        const char *ups[7] = {"None - Bilinear", "Integer Scaling", "AMD FSR 1"};
+        int upv[7] = {UPSCALE_BILINEAR, UPSCALE_INTEGER, UPSCALE_FSR1};
+        int nup = 3;
 #ifdef _WIN32
-                            , "AMD FSR 3", "AMD FSR 4", "NVIDIA DLSS",
-                            g_settings.upscaler == UPSCALE_XESS && ups_xess_needs_restart()
-                                  ? "Intel XeSS (restart required)" : "Intel XeSS"
+        ups[nup] = "AMD FSR 3"; upv[nup++] = UPSCALE_FSR3;
+        ups[nup] = "AMD FSR 4"; upv[nup++] = UPSCALE_FSR4;
+        ups[nup] = "NVIDIA DLSS"; upv[nup++] = UPSCALE_DLSS;
+        ups[nup] = g_settings.upscaler == UPSCALE_XESS && ups_xess_needs_restart()
+                       ? "Intel XeSS (restart required)" : "Intel XeSS";
+        upv[nup++] = UPSCALE_XESS;
+#elif defined(FSR3_NATIVE_LINUX)
+        if (native_fsr3) { ups[nup] = "AMD FSR 3"; upv[nup++] = UPSCALE_FSR3; }
 #endif
-        };
-        static const int upv[] = {UPSCALE_BILINEAR, UPSCALE_INTEGER, UPSCALE_FSR1
-#ifdef _WIN32
-                                  , UPSCALE_FSR3, UPSCALE_FSR4, UPSCALE_DLSS, UPSCALE_XESS
-#endif
-        };
-        constexpr int nup = sizeof upv / sizeof upv[0];
         int ui = up_default;
         for (int i = 0; i < nup; i++) if (upv[i] == g_settings.upscaler) ui = i;
         char udm[1024];
@@ -939,6 +951,10 @@ static void tab_display(void) {
                          "without scaling."
 #endif
                          );
+        if (native_fsr3)
+            n += snprintf(udm + n, sizeof udm - (size_t)n,
+                          " AMD FSR 3: temporal upscaler, the sharpest and most stable, and anti-aliasing as well - at "
+                          "Native AA it smooths edges without scaling.");
         bool spatial = !UPSCALE_TEMPORAL(upv[ui]);
         if (spatial && (g_settings.res_mode == RES_S150 || g_settings.res_mode == RES_S200))
             n += snprintf(udm + n, sizeof udm - (size_t)n, "\n\nBilinear, Integer Scaling and FSR 1 aren't used at 150%% or 200%%: the game renders above your display's resolution.");
@@ -949,6 +965,15 @@ static void tab_display(void) {
         if (opt_choice("Upscaler", &ui, ups, nup, up_default, udm)) g_settings.upscaler = upv[ui];
 #ifdef _WIN32
         addon_rows(scale);
+#endif
+#if defined(_WIN32) || defined(FSR3_NATIVE_LINUX)
+        if (
+#ifdef _WIN32
+            true
+#else
+            native_fsr3
+#endif
+        ) {
         bool xess = g_settings.upscaler == UPSCALE_XESS;
         const char *qual[UPQ_N] = {ups_native_name(g_settings.upscaler), "Quality", "Balanced", "Performance", "Ultra Performance"};
         char qd[640];
@@ -958,14 +983,23 @@ static void tab_display(void) {
                           "Intel XeSS AA uses the display's resolution for anti-aliasing. Nominal render sizes: "
                           "Quality 59%%, Balanced 50%%, Performance 43%%, Ultra Performance 33%%. The XeSS runtime "
                           "provides the input size when available.") : snprintf(qd, sizeof qd,
+#ifdef _WIN32
                           "How large AMD FSR 3 / 4 or NVIDIA DLSS renders the game before scaling it up to your display. "
+#else
+                          "How large AMD FSR 3 renders the game before scaling it up to your display. "
+#endif
                           "%s: your display's own resolution, anti-aliasing only. Quality: 67%% of it. Balanced: 59%%. "
                           "Performance: 50%%. Ultra Performance: 33%%, for slower GPUs or very high resolutions. The game's "
                           "menus and text are drawn at that size too, so they get softer below Native (unless Sharp "
                           "menus and text is on).",
+#ifdef _WIN32
                           g_settings.upscaler == UPSCALE_DLSS ? "DLAA" : UPSCALE_TEMPORAL(g_settings.upscaler) ? "Native AA" :
-                                                                                                                "Native (DLAA / Native AA)");
-        if (UPSCALE_TEMPORAL(g_settings.upscaler))
+                                                                                                                "Native (DLAA / Native AA)"
+#else
+                          "Native AA"
+#endif
+                          );
+        if (temporal_setting)
             snprintf(qd + qn, sizeof qd - (size_t)qn,
                      "\n\nRendering at %.0f x %.0f.\nOutput resolution: %.0f x %.0f.",
                      1920.0 * qsx, 1080.0 * qsy, output_size.x, output_size.y);
@@ -974,6 +1008,7 @@ static void tab_display(void) {
             opt_disable_next();
         }
         opt_choice("Upscaler quality", xess ? &g_settings.xess_quality : &g_settings.ups_quality, qual, UPQ_N, UPQ_QUALITY, qd);
+        }
 #endif
         {   // the output-resolution UI (upscale.c ups_ui_requested; LARECOMP_OUTPUT_UI overrides it for a session)
             char od[640];
@@ -1007,8 +1042,12 @@ static void tab_display(void) {
         const char *ad = "Smooths jagged edges of the game image before it is scaled to the window. SMAA: finds the edges "
                          "and blends only along them, so textures stay sharp. Most useful at a lower internal resolution.";
         char adm[512];
-        if (UPSCALE_TEMPORAL(g_settings.upscaler)) {  // (their own anti-aliasing replaces it: exec.c post_process)
+        if (temporal_setting) {  // (their own anti-aliasing replaces it: exec.c post_process)
+#ifdef _WIN32
             snprintf(adm, sizeof adm, "%s\n\nNot used with AMD FSR 3 / 4 or NVIDIA DLSS: they anti-alias the image themselves.", ad);
+#else
+            snprintf(adm, sizeof adm, "%s\n\nNot used with AMD FSR 3: it anti-aliases the image itself.", ad);
+#endif
             ad = adm;
             opt_disable_next();
         }
@@ -1448,7 +1487,11 @@ static void upscaler_overlay_draw(ImGuiIO &io, float scale, double tw, double th
         row("Upscaler", b);
         row("Chosen", up_name(u));  // (not available: the reason is below)
     } else row("Upscaler", up_name(u));
+#ifdef _WIN32
     if (UPSCALE_TEMPORAL(u)) row("Quality", qual[q]);  // (it still sets the render size under the fallback)
+#elif defined(FSR3_NATIVE_LINUX)
+    if (u == UPSCALE_FSR3 && ups_native_fsr3_supported()) row("Quality", qual[q]);
+#endif
     if (ran && *ran) row("Running", ran);
     if (why && *why) ImGui::TextWrapped("%s", why);
     ImGui::End();

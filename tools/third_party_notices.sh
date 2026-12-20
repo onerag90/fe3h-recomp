@@ -9,6 +9,7 @@ out=$1
     echo "licenses/README.txt in the Windows release.)"
     for n in "Ryujinx (audio renderer: reverb, I3DL2 reverb, auxiliary send / return):third_party/ryujinx/LICENSE.txt" \
              "AMD FidelityFX Super Resolution 1 (EASU / RCAS shaders):third_party/fsr/LICENSE.txt" \
+             "AMD FidelityFX SDK (FSR 3.1.6 / API headers):third_party/fidelityfx/LICENSE.txt" \
              "SMAA:third_party/smaa/LICENSE.txt" \
              "Dear ImGui:third_party/imgui/LICENSE.txt" \
              "Vulkan Memory Allocator:third_party/vma/LICENSE.txt" \

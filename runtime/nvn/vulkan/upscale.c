@@ -18,6 +18,13 @@
 #include "shaders.h"
 #include "upscale.h"
 
+#if defined(__linux__) && defined(FSR3_NATIVE_LINUX)
+#define HAS_NATIVE_FSR3 1
+#endif
+#if defined(_WIN32) || defined(HAS_NATIVE_FSR3)
+#define HAS_FFX 1
+#endif
+
 #ifdef _WIN32
 #include <windows.h>
 #include "ffx_api.h"
@@ -26,6 +33,13 @@
 #include "ffx_upscale.h"
 #include "../../addons.h"
 #include "../../dlss/fe3h_dlss.h"
+#elif defined(HAS_NATIVE_FSR3)
+#define __declspec(x)
+#include "ffx_api.h"
+#include "ffx_api_types.h"
+#include "vk/ffx_api_vk.h"
+#include "ffx_upscale.h"
+#undef __declspec
 #endif
 
 bool renderer_texture_presented(NvnTexture *t);
@@ -330,7 +344,7 @@ static TexBackend *ups_image(int i, uint32_t w, uint32_t h, VkFormat f) {
     }
     if (!d->image) {
         VkImageUsageFlags u = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        if (i != IMG_SNAP && i != IMG_XESS_IN) u |= VK_IMAGE_USAGE_STORAGE_BIT;
+        if (i != IMG_SNAP && i != IMG_BG && i != IMG_XESS_IN) u |= VK_IMAGE_USAGE_STORAGE_BIT;
         if (i == IMG_MV || i == IMG_DEPTH || i == IMG_MASK || i == IMG_OUT || i == IMG_COMP || i == IMG_XESS_IN)
             u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = f,
@@ -885,10 +899,14 @@ static bool present_next_to_exe(const char *name) {
 }
 
 static VkFormat rgba_unorm(VkFormat f) { return f == VK_FORMAT_R8G8B8A8_SRGB ? VK_FORMAT_R8G8B8A8_UNORM : f == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM : f; }
+#endif  // _WIN32
 
+#ifdef HAS_FFX
 // ---------------------------------------------------------------- AMD FSR 3 / 4 (FidelityFX API)
 static struct {
+#ifdef _WIN32
     HMODULE dll;
+#endif
     bool tried, ok;
     PfnFfxCreateContext create;
     PfnFfxDestroyContext destroy;
@@ -904,6 +922,7 @@ static struct {
     char ver[32];
 } fx;
 
+#ifdef _WIN32
 // After the menu's Get AMD FSR put the DLL in (runtime/addons.c), a run that found none tries it again.
 static int fx_gen;
 static void ffx_retry_check(void) {
@@ -912,14 +931,16 @@ static void ffx_retry_check(void) {
         fx.tried = false;
     }
 }
+#endif
 
 static void ffx_msg(uint32_t type, const wchar_t *m) { LOG("[fsr] %s: %ls\n", type == FFX_API_MESSAGE_TYPE_ERROR ? "error" : "warning", m); }
 
-// Loads amd_fidelityfx_upscaler_vk.dll and its four entry points, once. false: FSR 3 / FSR 4 unavailable.
+// Loads amd_fidelityfx_upscaler_vk.dll (Windows) or binds the statically linked MIT FSR 3.1.6 library (Linux).
 static bool ffx_load(void) {
     if (fx.tried) return fx.ok;
     fx.fsr4_absent = false;
     fx.tried = true;
+#ifdef _WIN32
     fx_gen = addons_generation(ADDON_FSR);
     fx.dll = load_next_to_exe("amd_fidelityfx_upscaler_vk.dll");
     if (!fx.dll) { LOG("[fsr] amd_fidelityfx_upscaler_vk.dll not found\n"); return false; }
@@ -929,6 +950,13 @@ static bool ffx_load(void) {
     fx.dispatch = (PfnFfxDispatch)(void *)GetProcAddress(fx.dll, "ffxDispatch");
     fx.ok = fx.create && fx.destroy && fx.query && fx.dispatch;
     if (!fx.ok) LOG("[fsr] amd_fidelityfx_upscaler_vk.dll: entry points missing\n");
+#else
+    fx.create = ffxCreateContext;
+    fx.destroy = ffxDestroyContext;
+    fx.query = ffxQuery;
+    fx.dispatch = ffxDispatch;
+    fx.ok = true;
+#endif
     return fx.ok;
 }
 
@@ -1069,7 +1097,9 @@ static bool ffx_run(VkCommandBuffer cb, int kind, TexBackend *color, TexBackend 
     }
     return true;
 }
+#endif  // HAS_FFX
 
+#ifdef _WIN32
 // ---------------------------------------------------------------- crash guard
 // A fault inside NVIDIA's or AMD's code must not take the game down; a failed upscaler falls back to AMD FSR 1
 // (ups_effective_upscaler). Two layers:
@@ -1488,7 +1518,7 @@ const char *ups_overlay_line(void) {
         snprintf(fb, sizeof fb, "fallback: AMD FSR 1 (%s off)", u == UPSCALE_DLSS ? "DLSS" : "FSR 3 / 4");
         return fb;
     }
-#ifdef _WIN32
+#ifdef HAS_FFX
     if (u == fx.last_requested && fx.last_result == UPSCALE_FSR1)
         return "fallback: AMD FSR 1";
 #endif
@@ -1543,6 +1573,14 @@ bool ups_dlss_crashed(void) {
 #endif
 }
 
+bool ups_native_fsr3_supported(void) {
+#ifdef HAS_NATIVE_FSR3
+    return g_vk.native_fsr3_supported;
+#else
+    return false;
+#endif
+}
+
 // A temporal upscaler (FSR 3 / FSR 4 / DLSS) is chosen and has not failed to load: exec.c and the menu ask this.
 bool ups_temporal_selected(void) {
 #ifdef _WIN32
@@ -1552,6 +1590,8 @@ bool ups_temporal_selected(void) {
     if (u == UPSCALE_DLSS) return ng.ok && (!ng.init_tried || ng.init_ok);  // (loaded at start-up; started on first use)
     ffx_retry_check();
     return !fx.tried || fx.ok;
+#elif defined(HAS_NATIVE_FSR3)
+    return g_settings.upscaler == UPSCALE_FSR3 && g_vk.native_fsr3_supported && (!fx.tried || fx.ok);
 #else
     return false;
 #endif
@@ -1607,6 +1647,15 @@ const char *ups_status(int u) {
                                   : "AMD FSR 4 couldn't upscale the scene. AMD FSR 3 is used instead.";
     }
     return "";
+#elif defined(HAS_NATIVE_FSR3)
+    if (u == UPSCALE_FSR3) {
+        if (!g_vk.native_fsr3_supported)
+            return "Not supported on this GPU. AMD FSR 1 is used instead.";
+        if (u == fx.last_requested && fx.last_result == UPSCALE_FSR1)
+            return "AMD FSR 3 couldn't upscale the scene. AMD FSR 1 is used instead.";
+        return "";
+    }
+    return temporal(u) ? "Not available on this platform. AMD FSR 1 is used instead." : "";
 #else
     return temporal(u) ? "Not available on this platform. AMD FSR 1 is used instead." : "";
 #endif
@@ -1616,7 +1665,10 @@ const char *ups_status(int u) {
 // the render size stays the chosen quality level's (output_scale.c).
 int ups_effective_upscaler(void) {
     int u = g_settings.upscaler;
-#ifdef _WIN32
+#ifdef HAS_NATIVE_FSR3
+    if (u == UPSCALE_FSR3 && !g_vk.native_fsr3_supported) return UPSCALE_FSR1;
+#endif
+#ifdef HAS_FFX
     // Keep the spatial fallback active while an add-on retry is waiting for its next scene cut.
     if (u == fx.last_requested && (fx.ok || fx.last_result == UPSCALE_FSR1))
         return fx.last_result;
@@ -1759,13 +1811,17 @@ static bool ffx_run_guarded(VkCommandBuffer cb, int kind, TexBackend *color, Tex
 // and its result written back into the game's image, so the UI that follows blends over a still scene instead of a
 // jittered one (semi-transparent UI edges shimmered when the UI was laid over the result afterwards).
 static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
-#ifdef _WIN32
+#ifdef HAS_FFX
     int u = g_settings.upscaler;
+#ifdef _WIN32
     xs.frame_failure = NULL;
+#endif
     uint32_t ow = g.out_w, oh = g.out_h;
     if (!ow || !oh || getenv("LARECOMP_UPS_SHIFT")) return false;
     if (c->width > ow + 1 || c->height > oh + 1) {
+#ifdef _WIN32
         if (u == UPSCALE_XESS) xs.frame_failure = "input larger than XeSS output";
+#endif
         return false;
     }
     TexBackend *out = ups_image(IMG_OUT, ow, oh, VK_FORMAT_R8G8B8A8_UNORM);
@@ -1780,6 +1836,7 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
     g.t_prev = now;
     if (dt > 100) dt = 100;
     bool ok = false;
+#ifdef _WIN32
     if (u == UPSCALE_DLSS) ok = ngx_run_guarded(cb, &imgs[IMG_SNAP], out, reset, dt);
     else if (u == UPSCALE_XESS) ok = xess_run(cb, &imgs[IMG_SNAP], out, reset);
     else {
@@ -1798,6 +1855,13 @@ static bool ups_run_at_cut(VkCommandBuffer cb, TexBackend *c) {
         fx.last_requested = u;
         fx.last_result = ok ? fx.kind : UPSCALE_FSR1;
     }
+#else
+    if (u == UPSCALE_FSR3) {
+        ok = ffx_run(cb, UPSCALE_FSR3, &imgs[IMG_SNAP], out, reset, dt);
+        fx.last_requested = u;
+        fx.last_result = ok ? fx.kind : UPSCALE_FSR1;
+    }
+#endif
     vk_full_barrier(cb);
     if (!ok) return false;
     scene_boundary.requested_provider = u;
@@ -1932,6 +1996,9 @@ VkImageView ups_present(VkCommandBuffer cb, TexBackend *b, uint32_t ow, uint32_t
                                             : fx.kind == UPSCALE_FSR4 ? "FSR 4" : "FSR 3",
                           g.rw, g.rh, ow, oh);
         }
+#elif defined(HAS_NATIVE_FSR3)
+        else if (!ok) snprintf(g_dbg, sizeof g_dbg, "idle (no 3D scene this frame)");
+        else snprintf(g_dbg, sizeof g_dbg, "FSR 3 %ux%u -> %ux%u", g.rw, g.rh, ow, oh);
 #else
         else g_dbg[0] = 0;
 #endif

@@ -106,4 +106,8 @@ if [ ! -f "$P/lib/libshaderc_shared.so" ]; then
     cp "$W/shaderc/libshaderc/include/shaderc/"*.h "$P/include/shaderc/"
     cp -P "$W/shaderc/build/libshaderc/libshaderc_shared.so"* "$P/lib/"
 fi
+# Native MIT-licensed AMD FSR 3.1.6 (Vulkan) static library from AMD FidelityFX SDK v2.4.0.
+if [ "${LINUX_FSR3:-1}" != "0" ]; then
+    DEPS="$P" tools/linux/build_fsr3.sh "$ARCH" "$P/lib/libffx_fsr3_vk.a"
+fi
 echo "deps ($ARCH): $(cd "$P/lib" && ls *.so | tr '\n' ' ')"

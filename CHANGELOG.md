@@ -9,6 +9,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   longer count a pack folder without its `romfs` folder, which the game skips.
 
 ### Upscalers
+- **Linux:** Native AMD FSR 3 (3.1.6) upscaling and Native AA on supported Vulkan GPUs, built from MIT-licensed AMD
+  FidelityFX SDK sources without Windows DLLs or Wine. (#54, by MilqueAndToast)
 - **Sharp menus and text:** promotion now checks the GPU's Vulkan attachment limits instead of stopping at 3840x2160,
   so outputs above 4K can promote menus and HUD when the device supports the format and extent. (by MilqueAndToast)
 - **Steam Deck / Proton:** Get AMD FSR, Get NVIDIA DLSS and Get Intel XeSS are greyed out and say that these downloads

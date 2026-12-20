@@ -16,7 +16,7 @@
 #include "../hle.h"
 #include "../settings.h"
 #include "output_scale.h"
-#ifdef _WIN32
+#if defined(_WIN32) || (defined(__linux__) && defined(FSR3_NATIVE_LINUX))
 #include "vulkan/upscale.h"
 #endif
 
@@ -111,8 +111,13 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
     // render height in units of the Switch's 1080 lines
     double h;
     int mode = g_settings.res_mode;
+#if defined(__linux__) && defined(FSR3_NATIVE_LINUX)
+    bool use_temporal_scale = UPSCALE_TEMPORAL(u) && (u != UPSCALE_FSR3 || ups_native_fsr3_supported());
+#else
+    bool use_temporal_scale = UPSCALE_TEMPORAL(u);
+#endif
     if (forced > 0) h = forced;
-    else if (UPSCALE_TEMPORAL(u))
+    else if (use_temporal_scale)
         h = (reshape ? dh / 1080.0 : fit) * ups_quality_scale_for(u, quality);
     else if (mode >= 1 && mode <= 8) h = mode;
     else {

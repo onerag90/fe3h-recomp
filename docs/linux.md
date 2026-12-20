@@ -112,7 +112,9 @@ needs `extracted/` in the checkout and `python3` with Pillow for the screenshot 
   are caught with `sigaction` on an alternate stack.
 - The HLE / service / reset tables are ELF sections found through the linker's `__start_` / `__stop_` symbols.
 - Renderer: the Windows Vulkan backend unchanged.
-- Upscalers: Bilinear, Integer Scaling and AMD FSR 1 (temporal upscalers are not available in stock Linux builds).
+- Upscalers: Bilinear, Integer Scaling, AMD FSR 1, and native MIT-licensed AMD FSR 3 (3.1.6, compiled from AMD
+  FidelityFX SDK v2.4.0 MIT sources — no Windows DLLs or Wine required; built automatically for AppImages, or run
+  `tools/linux/build_fsr3.sh` before `make` for source builds; pass `LINUX_FSR3=0` to disable).
 - Without the user's Switch fonts the game text uses DejaVu Sans (TrueType; the game's font engine can't use CFF
   fonts such as Noto Sans CJK).
 - Pages: 4K and 16K kernels (Asahi) work; 64K-page kernels (some ARM servers) are not supported.

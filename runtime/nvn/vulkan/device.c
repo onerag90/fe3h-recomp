@@ -595,6 +595,59 @@ static void create_device(void) {
     g_vk.storage_images = h->shaderStorageImageWriteWithoutFormat;
     if (!g_vk.storage_images) LOG("[vk] warning: no shaderStorageImageWriteWithoutFormat (compute image stores skipped)\n");
     if (!h->shaderInt64) LOG("[vk] warning: no shaderInt64 (64-bit address math in shaders)\n");
+#if defined(__linux__) && defined(FSR3_NATIVE_LINUX)
+    // Native MIT AMD FSR 3.1.6 (Vulkan): check required features and storage/sampled format features before enabling them.
+    {
+        bool fsr3_ok = h->shaderStorageImageExtendedFormats == VK_TRUE &&
+                       h->shaderStorageImageWriteWithoutFormat == VK_TRUE;
+        const char *fsr3_why = fsr3_ok ? NULL
+                                       : !h->shaderStorageImageExtendedFormats
+                                           ? "missing shaderStorageImageExtendedFormats"
+                                           : "missing shaderStorageImageWriteWithoutFormat";
+        if (fsr3_ok && f12_have.shaderFloat16 && !h->shaderInt16) {
+            fsr3_ok = false;
+            fsr3_why = "shaderFloat16 without shaderInt16";
+        }
+        if (fsr3_ok) {
+            enum {
+                FSR3_UAV_LIN = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                               VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
+                FSR3_UAV_ATOMIC = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT |
+                                  VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT,
+            };
+            static const struct { VkFormat fmt; VkFormatFeatureFlags req; } fsr3_fmts[] = {
+                {VK_FORMAT_R16G16B16A16_UNORM,  VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT},
+                {VK_FORMAT_R16G16B16A16_SFLOAT, FSR3_UAV_LIN},
+                {VK_FORMAT_R16G16_SFLOAT,       FSR3_UAV_LIN},
+                {VK_FORMAT_R16_SFLOAT,          FSR3_UAV_LIN},
+                {VK_FORMAT_R32_SFLOAT,          FSR3_UAV_LIN},
+                {VK_FORMAT_R8_UNORM,            FSR3_UAV_LIN},
+                {VK_FORMAT_R8G8B8A8_UNORM,      FSR3_UAV_LIN},
+                {VK_FORMAT_R32_UINT,            FSR3_UAV_ATOMIC},
+                {VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT},
+                {VK_FORMAT_R16_SNORM,           VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT},
+                {VK_FORMAT_R32G32_SFLOAT,       VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT},
+            };
+            for (size_t i = 0; i < sizeof fsr3_fmts / sizeof fsr3_fmts[0]; i++) {
+                VkFormatProperties fp;
+                vkGetPhysicalDeviceFormatProperties(g_vk.phys, fsr3_fmts[i].fmt, &fp);
+                if ((fp.optimalTilingFeatures & fsr3_fmts[i].req) != fsr3_fmts[i].req) {
+                    fsr3_ok = false;
+                    fsr3_why = "missing required storage or linear-sampled format support";
+                    break;
+                }
+            }
+        }
+        g_vk.native_fsr3_supported = fsr3_ok;
+        if (fsr3_ok) {
+            f12.shaderFloat16 = f12_have.shaderFloat16;
+            b->shaderInt16 = h->shaderInt16;
+            b->shaderStorageImageExtendedFormats = VK_TRUE;
+        } else {
+            LOG("[fsr] native AMD FSR 3 disabled on this Vulkan device: %s\n", fsr3_why);
+        }
+    }
+#endif
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR pexec = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR, .pipelineExecutableInfo = VK_TRUE};
     if (pexec_ext) {

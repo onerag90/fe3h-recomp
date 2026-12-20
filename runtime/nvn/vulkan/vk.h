@@ -43,6 +43,7 @@ typedef struct {
     // VK_EXT_depth_bias_control: depth bias in 24-bit units on the float depth that stands in for DEPTH24 (exec.c)
     bool bias_unorm, bias_exact;
     bool storage_images;  // shaderStorageImageWriteWithoutFormat: compute shaders can store to images (SUST)
+    bool native_fsr3_supported;  // native Linux MIT FSR 3.1.6 device features & storage formats verified
     bool cs_subgroup32;  // compute pipelines run with 32-lane subgroups (as the Switch's warps; VK 1.3 size control)
     // (test) LARECOMP_VK_GPL: graphics pipelines linked from per-shader libraries (exec.c "pipeline libraries").
     // 0 off (default), 1 linked then replaced by a full build in the background, 2 linked only

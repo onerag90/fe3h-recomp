@@ -239,6 +239,8 @@ void settings_load(void) {
 #ifdef _WIN32
                                                                              : !strcmp(val, "fsr3") ? UPSCALE_FSR3 : !strcmp(val, "fsr4") ? UPSCALE_FSR4
                                                                              : !strcmp(val, "dlss") ? UPSCALE_DLSS : !strcmp(val, "xess") ? UPSCALE_XESS
+#elif defined(FSR3_NATIVE_LINUX)
+                                                                             : !strcmp(val, "fsr3") ? UPSCALE_FSR3
 #endif
                                                                              : UPSCALE_SHARP;  // (metalfx / fsr1: this OS's)
         else if (!strcmp(key, "upscaler_quality"))
