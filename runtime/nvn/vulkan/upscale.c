@@ -72,13 +72,79 @@ static struct {
     int used_idx;                 // (trace) the jitter index the first jittered draw took (-1: none yet)
 } g;
 
+static VkImageCreateInfo ui_image_info(const TexBackend *src, uint32_t w, uint32_t h) {
+    bool color = src->aspect == VK_IMAGE_ASPECT_COLOR_BIT;
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    usage |= color ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    return (VkImageCreateInfo){.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                               .flags = color ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
+                               .imageType = VK_IMAGE_TYPE_2D, .format = src->format,
+                               .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                               .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage};
+}
+
+// The image type and tiling are fixed by ui_image_info. Cache exact format/usage/flag limits, since
+// the draw path can check the same color and depth attachments many times per frame.
+static VkExtent2D ui_format_extent(const VkImageCreateInfo *ci) {
+    static VkPhysicalDevice physical_device;
+    static struct {
+        VkFormat format;
+        VkImageUsageFlags usage;
+        VkImageCreateFlags flags;
+        VkExtent2D extent;
+    } cache[8];
+    static unsigned count;
+    if (physical_device != g_vk.phys) {
+        physical_device = g_vk.phys;
+        count = 0;
+    }
+    for (unsigned i = 0; i < count; i++)
+        if (cache[i].format == ci->format && cache[i].usage == ci->usage && cache[i].flags == ci->flags)
+            return cache[i].extent;
+
+    VkPhysicalDeviceImageFormatInfo2 info = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+                                           .format = ci->format, .type = ci->imageType, .tiling = ci->tiling,
+                                           .usage = ci->usage, .flags = ci->flags};
+    VkImageFormatProperties2 properties = {.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
+    VkResult result = vkGetPhysicalDeviceImageFormatProperties2(g_vk.phys, &info, &properties);
+    VkExtent2D extent = {0};
+    if (result == VK_SUCCESS && (properties.imageFormatProperties.sampleCounts & VK_SAMPLE_COUNT_1_BIT)) {
+        extent.width = properties.imageFormatProperties.maxExtent.width;
+        extent.height = properties.imageFormatProperties.maxExtent.height;
+    }
+    if ((result == VK_SUCCESS || result == VK_ERROR_FORMAT_NOT_SUPPORTED) && count < sizeof cache / sizeof cache[0]) {
+        cache[count].format = ci->format;
+        cache[count].usage = ci->usage;
+        cache[count].flags = ci->flags;
+        cache[count].extent = extent;
+        count++;
+    }
+    return extent;
+}
+
+static bool ui_target_supported(const TexBackend *src, uint32_t w, uint32_t h) {
+    const VkPhysicalDeviceLimits *limits = &g_vk.props.limits;
+    if (!g_vk.phys || !w || !h || src->format == VK_FORMAT_UNDEFINED ||
+        w > limits->maxImageDimension2D || h > limits->maxImageDimension2D ||
+        w > limits->maxFramebufferWidth || h > limits->maxFramebufferHeight ||
+        w > limits->maxViewportDimensions[0] || h > limits->maxViewportDimensions[1] ||
+        (double)w > limits->viewportBoundsRange[1] || (double)h > limits->viewportBoundsRange[1])
+        return false;
+
+    VkImageCreateInfo ci = ui_image_info(src, w, h);
+    VkExtent2D extent = ui_format_extent(&ci);
+    return w <= extent.width && h <= extent.height;
+}
+
 static bool ui_extent_supported(const TexBackend *c) {
-    return c && g.out_w <= 3840 && g.out_h <= 2160 && c->width < g.out_w && c->height < g.out_h;
+    return c && c->width < g.out_w && c->height < g.out_h && ui_target_supported(c, g.out_w, g.out_h);
 }
 
 static bool ui_enlarges(const TexBackend *c, uint32_t w, uint32_t h) {
-    return c && w && h && w <= 3840 && h <= 2160 && c->width <= w + 1 && c->height <= h + 1 &&
-           (c->width + 1 < w || c->height + 1 < h);
+    if (!c || !w || !h) return false;
+    // Leave room for the rounding of a fitted viewport in either direction.
+    return c->width <= (uint64_t)w + 1 && c->height <= (uint64_t)h + 1 &&
+           ((uint64_t)c->width + 1 < w || (uint64_t)c->height + 1 < h) && ui_target_supported(c, w, h);
 }
 
 static void ups_capture(void);
@@ -384,19 +450,14 @@ static bool ui_blittable(const TexBackend *b) {
 }
 
 static bool ui_image(TexBackend *b, TexBackend *src, uint32_t w, uint32_t h) {
+    if (!ui_target_supported(src, w, h)) return false;
     if (b->image && (b->width != w || b->height != h || b->format != src->format)) {
         vk_views_forget(b);
         vk_defer_image(b->image, b->mem);
         b->image = VK_NULL_HANDLE; b->mem = VK_NULL_HANDLE;
     }
     if (b->image) return true;
-    VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    usage |= src->aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-                            .flags = src->aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
-                            .imageType = VK_IMAGE_TYPE_2D, .format = src->format,
-                            .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
-                            .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage};
+    VkImageCreateInfo ci = ui_image_info(src, w, h);
     VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
     if (vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL) != VK_SUCCESS) return false;
     b->width = w; b->height = h; b->format = src->format; b->aspect = src->aspect;
