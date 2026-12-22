@@ -14,7 +14,7 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ### Performance
 - **Windows:** reduce battle stutter when the game asks for very short sleeps that Windows can round up to
-  milliseconds. (by MilqueAndToast)
+  milliseconds. Set `LARECOMP_SHORT_SLEEP=0` to restore the previous behavior. (by MilqueAndToast)
 
 ### Upscalers
 - **Linux:** Native AMD FSR 3 (3.1.6) upscaling and Native AA on supported Vulkan GPUs, built from MIT-licensed AMD

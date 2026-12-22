@@ -181,6 +181,9 @@ static uint64_t next_thread_id = 0x50;
 // none of those hold a host lock across a call into the guest, so nothing stays locked. svcExitThread ends a
 // thread the same way.
 volatile int g_rt_unwind;
+#ifdef _WIN32
+static bool disable_short_sleep;
+#endif
 static KThread *g_threads;  // every thread of this boot (g_klock)
 
 void rt_unwind_point(void) {
@@ -676,7 +679,7 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         if (ns <= 0) { sched_yield(); break; }
 #ifdef _WIN32
         // The game polls with 10 us sleeps. On Windows each nanosleep can cost a millisecond.
-        if (ns <= 50000) {
+        if (!disable_short_sleep && ns <= 50000) {
             if (g_rt_unwind) break;
             uint64_t start = plat_now_ns();
             plat_short_sleep_until_ns(start + (uint64_t)ns, &g_rt_unwind);
@@ -1014,6 +1017,11 @@ static void *hang_watch(void *arg) {
 }
 
 void kernel_init(void) {
+#ifdef _WIN32
+    const char *opt = getenv("LARECOMP_SHORT_SLEEP");
+    disable_short_sleep = opt && !strcmp(opt, "0");
+    if (disable_short_sleep) LOG("[kernel] LARECOMP_SHORT_SLEEP=0: using nanosleep for all positive sleeps\n");
+#endif
     static bool watching;
     const char *hw = getenv("LARECOMP_HANG_WATCH");
     if (hw && !watching && atoi(hw) > 0) {

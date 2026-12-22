@@ -21,6 +21,7 @@ harness = r"""
 #ifndef _WIN32
 #define _WIN32 1
 #endif
+static int disable_short_sleep;
 static volatile int g_rt_unwind;
 static uint64_t clock_ns, g_blocked_ns, handoff_ns;
 static int yields, switches, sleeps, pauses, cancel_at;
@@ -59,13 +60,19 @@ int main(void) {
     assert(switches == 2 && sleeps == 1 && g_blocked_ns == 50001);
 
     g_blocked_ns = 0;
+    disable_short_sleep = 1;
+    run(10000);
+    assert(switches == 2 && sleeps == 2 && g_blocked_ns == 10000);
+    disable_short_sleep = 0;
+
+    g_blocked_ns = 0;
     switches = pauses = 0;
     cancel_at = 4;
     handoff_ns = 0;
     run(50000);
     assert(g_rt_unwind && pauses == 4 && g_blocked_ns == 4000);
     run(1);
-    assert(switches == 1 && sleeps == 1 && g_blocked_ns == 4000);
+    assert(switches == 1 && sleeps == 2 && g_blocked_ns == 4000);
 }
 """
 with tempfile.TemporaryDirectory(prefix="sleep-thread-") as tmp:
