@@ -17,6 +17,9 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   FidelityFX SDK sources without Windows DLLs or Wine. (#54, by MilqueAndToast)
 - **Sharp menus and text:** promotion now checks the GPU's Vulkan attachment limits instead of stopping at 3840x2160,
   so outputs above 4K can promote menus and HUD when the device supports the format and extent. (by MilqueAndToast)
+- **Native dynamic resolution** (Settings > Video, on by default): lets you turn off the game's built-in Switch
+  dynamic resolution scaling. Temporal upscalers suspend it while active. Falling back to FSR 1 restores
+  your preference. (by MilqueAndToast)
 - **Steam Deck / Proton:** Get AMD FSR, Get NVIDIA DLSS and Get Intel XeSS are greyed out and say that these downloads
   don't work there. Before, they failed when pressed. AMD FSR 1 needs no download.
 

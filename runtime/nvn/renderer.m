@@ -2710,10 +2710,22 @@ static void exec_list(uint64_t handle, int depth) {
         case CMD_REPORT_COUNTER: {
             uint64_t *out = (uint64_t *)(uintptr_t)r->x[1];
             static uint32_t seen;
+            static NativeDrsCounterState drs_counter;
             uint32_t type = (uint32_t)r->x[0];
             if (type < 32 && !(seen & (1u << type))) { seen |= 1u << type; LOG("[nvn] ReportCounter type %u\n", type); }
             // (Switch GPU ticks, 614.4 MHz: the game converts the difference to ns itself - see the Vulkan exec.c)
-            if (out) { out[0] = 0; out[1] = (uint64_t)((unsigned __int128)plat_now_ns() * 384 / 625); }
+            if (out) {
+                extern uint64_t renderer_present_count(void);
+                uint64_t now_ticks = (uint64_t)((unsigned __int128)plat_now_ns() * 384 / 625);
+                bool use_synthetic = type == 0 && !settings_native_dynamic_res_active(UPSCALE_METALFX);
+                uint64_t syn_ts = 0;
+                out[0] = 0;
+                out[1] = (type == 0 &&
+                          settings_native_drs_counter_tick(&drs_counter, renderer_present_count(), now_ticks,
+                                                           use_synthetic, &syn_ts))
+                             ? syn_ts
+                             : now_ticks;
+            }
             break;
         }
         case CMD_COPY_TEXTURE_TO_TEXTURE: {
