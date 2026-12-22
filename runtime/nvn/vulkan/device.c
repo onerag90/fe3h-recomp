@@ -1087,6 +1087,7 @@ static void backend_present_locked(NvnTexture *t, bool guest);
 void vk_backend_lock(void);
 void vk_backend_unlock(void);
 bool vk_backend_stop(uint64_t timeout_ms);
+void vk_save_warm_bases(void);
 static void backend_present_texture(NvnTexture *t, bool guest) {
     vk_backend_lock();
     backend_present_locked(t, guest);
@@ -1306,6 +1307,7 @@ static void quick_exit_handler(void) {
             vkDeviceWaitIdle(g_vk.dev);
             if (trace) LOG("[vk] exit: saving the pipeline cache\n");
             vk_pipeline_cache_save();
+            vk_save_warm_bases();
         } else if (trace) {
             LOG("[vk] exit: backend busy, skipping GPU wait and pipeline cache save\n");
         }
