@@ -2,43 +2,43 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.2.14 (2026-12-22)
+
+### Performance
+- **Windows:** less stutter in battles, where Windows could stretch the game's very short waits to a millisecond or
+  more. Off by default on PCs with 4 or fewer CPU threads, where it showed no clear benefit. `LARECOMP_SHORT_SLEEP=0`
+  turns it off, `=1` on. (#71, by MilqueAndToast)
+- More shaders are remembered between sessions, so places you've already visited stutter less after a restart. (#70, by
+  MilqueAndToast)
+
+### Settings
+- **Native dynamic resolution** (Settings > Video, on by default, as on the Switch): the game lowers its own 3D
+  resolution when the graphics card falls behind; now you can turn that off. It's always off while FSR 3, FSR 4, DLSS or
+  XeSS is running, because it could stop FSR 3 from working. (#61, by MilqueAndToast)
+- **F1 > Debug** (off by default): a simple or detailed performance overlay, and reports about stutters, saved with F8
+  or automatically. (#58, by kajerwhom)
+
+### Upscalers
+- **Sharp menus and text** can now be used at outputs above 4K, if the graphics card supports it. (#68, by
+  MilqueAndToast)
 
 ### Setup
 - **DLC:** the start screen and Settings > Game files say when some packs are missing ("1 of 6 DLC packs"), and no
   longer count a pack folder without its `romfs` folder, which the game skips.
 
-### Rendering
-- **Vulkan:** remember the base shaders used to select buffer textures so revisiting an area after restarting
-  can avoid another shader wait and missing draws. (by MilqueAndToast)
-
-### Performance
-- **Windows:** reduce battle stutter when the game asks for very short sleeps that Windows can round up to
-  milliseconds. Off by default on PCs with 4 or fewer CPU threads, where it showed no clear benefit.
-  `LARECOMP_SHORT_SLEEP=0` turns it off, `=1` on. (by MilqueAndToast)
-
-### Upscalers
-- **Linux:** Native AMD FSR 3 (3.1.6) upscaling and Native AA on supported Vulkan GPUs, built from MIT-licensed AMD
-  FidelityFX SDK sources without Windows DLLs or Wine. (#54, by MilqueAndToast)
-- **Sharp menus and text:** promotion now checks the GPU's Vulkan attachment limits instead of stopping at 3840x2160,
-  so outputs above 4K can promote menus and HUD when the device supports the format and extent. (by MilqueAndToast)
-- **Native dynamic resolution** (Settings > Video, on by default): lets you turn off the game's built-in Switch
-  dynamic resolution scaling. Temporal upscalers suspend it while active. Falling back to FSR 1 restores
-  your preference. (by MilqueAndToast)
-- **Steam Deck / Proton:** Get AMD FSR, Get NVIDIA DLSS and Get Intel XeSS are greyed out and say that these downloads
-  don't work there. Before, they failed when pressed. AMD FSR 1 needs no download.
-
-### Updates
-- **Steam Deck / Proton:** Settings > Game files now says that update checks don't work there and links to the release
-  page, and the start screen no longer offers them. Before, the check failed as if you were offline.
+### Steam Deck / Proton
+- Get AMD FSR, Get NVIDIA DLSS and Get Intel XeSS are greyed out and say that these downloads don't work there. Before,
+  they failed when pressed. AMD FSR 1 needs no download.
+- Settings > Game files now says that update checks don't work there and links to the release page, and the start
+  screen no longer offers them. Before, the check failed as if you were offline.
 
 ### Log
 - The log always starts with the version, and says when the Windows version runs under Wine or Proton. Before, the
   version only appeared when the update check ran.
 
-### Settings
-- **F1 > Debug** adds Simple and Detailed overlays, frame history, and F8 hitch reports.
-  Collection, the overlay, and automatic capture default to Off. (by kajerwhom)
+### Linux (community-maintained)
+- **AMD FSR 3** (3.1.6) upscaling and Native AA on supported graphics cards, without Windows DLLs or Wine. (#54, by
+  MilqueAndToast)
 
 ## 0.2.13 (2026-12-16)
 
