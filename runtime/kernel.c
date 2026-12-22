@@ -1018,9 +1018,14 @@ static void *hang_watch(void *arg) {
 
 void kernel_init(void) {
 #ifdef _WIN32
+    // Off by default with 4 or fewer logical processors, where waiting in a spin showed no benefit (#71).
     const char *opt = getenv("LARECOMP_SHORT_SLEEP");
-    disable_short_sleep = opt && !strcmp(opt, "0");
-    if (disable_short_sleep) LOG("[kernel] LARECOMP_SHORT_SLEEP=0: using nanosleep for all positive sleeps\n");
+    DWORD cpus = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    bool forced = opt && (!strcmp(opt, "0") || !strcmp(opt, "1"));
+    disable_short_sleep = forced ? opt[0] == '0' : cpus <= 4;
+    if (forced || disable_short_sleep)
+        LOG("[kernel] short sleeps: %s (%s, %lu logical processors)\n", disable_short_sleep ? "nanosleep" : "spin",
+            forced ? "LARECOMP_SHORT_SLEEP" : "default", (unsigned long)cpus);
 #endif
     static bool watching;
     const char *hw = getenv("LARECOMP_HANG_WATCH");
