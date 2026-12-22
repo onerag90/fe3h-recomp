@@ -120,8 +120,11 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   Abyss almost every time): still there in 0.2.13; outdated textures and the vertex cache ruled out. Paused, needs the
   player's save: see session 18, end. Not the black tiles of a cold start, which go away.
 - **Rebuilding the game code can take very long on some PCs:** 1,016 s on the RTX 3050 Ti laptop (0.2.13 test build,
-  11 jobs), 957 s of it one file, `sdk_063.c` (476 KB of C). Not looked into yet. The laptop's game folder is inside
-  OneDrive, which may add to it.
+  11 jobs), 957 s of it one file, `sdk_063.c` (476 KB of C). The same file took 401 of 419 s on a Ryzen 7 9700X under
+  Proton (16 jobs, report 225361), so it isn't the laptop or its OneDrive folder. Not looked into yet; splitting or
+  compiling that file differently could shorten setup for everyone.
+- **Setup accepts some wrong game files** (reports 225361 and 220797, session 19): the start screen's "v1.2.0" is fixed
+  text and setup checks only the program id, so an older `exefs` passes; DLC packs aren't checked for size or content.
 - Wine / Proton has no `curl.exe`: no update check (said in Settings since 0170), and no Get AMD FSR / NVIDIA DLSS /
   Intel XeSS (greyed out since 0173). Neither message seen under Proton yet.
 - Pipeline libraries (`LARECOMP_VK_GPL=1`, test only; Prepare Shaders with them): on AMD 26.11.2 a plain start after
@@ -185,9 +188,23 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   against 195937, but only a guess.
 - **193690 (Chapter 2 endless loading): the player confirms it's gone on 0.2.13.** Cause never found.
 - **Open:** #59 (analog-stick cursor and free-roam camera too fast above 60; no reply yet), #67 (waits for #59), #69
-  (split), 195937 (needs the player's save), #50 (game code built on the Deck?), the three Proton reports, `sdk_063.c`,
+  (split), 195937 (needs the player's save), 220797 (DLC pack 4), #50 (game code built on the Deck?), the three Proton reports, `sdk_063.c`,
   #34 (rebase onto #57), #39 (old). Close #54 once 0.2.14 is out.
-- Patch numbering continues at 0179 (0176 short sleeps, 0177 release, 0178 these notes).
+- **RecompLauncher 225361, "shows 1.0.0" (0.2.13, CachyOS, Ryzen 7 9700X, RX 7900 XTX):** `exefs` from an older version
+  with a clean 1.2.0 `romfs`: main loads at size 20a0000 with 34,597 functions (1.2.0: 21e8000, 35,549). Reply drafted:
+  extract `exefs` again with the update applied, back up the saves, set up again.
+- **RecompLauncher 220797, crash at start (0.2.13, CachyOS, Ryzen 9 5900X, RX 9070 XT, no mods):** `exefs` and `romfs`
+  are 1.2.0, but DLC pack ...79004 is 11,785 MB (ours: `DATA0.bin` 33,920 and `DATA1.bin` 42,816 bytes). c0000005 at
+  address -1 in main, soon after the packs are mounted, before the title screen. Guess: the base game's romfs is in that
+  folder, and its larger `DATA0.bin` corrupts memory. Reply drafted: move the pack out and try again; how was it
+  extracted, and what's in the folder?
+- **Planned patch, one for both (not started):** setup refuses an `exefs` whose main isn't build id `89048449...`, and
+  the start screen says so to players already set up; a DLC folder holding the base game's files is left out, said on the
+  start screen and in the log. Waiting for 220797's answer before writing the DLC check; the `exefs` check needs nothing
+  more. If RecompLauncher extracted the files for either player, tell its developers.
+- **#62 works on real PCs:** both reports set up the game code under GE-Proton11-15 on CachyOS (225361's log shows the
+  whole build, `clang (direct)`, 420 s). A Steam Deck build is still unconfirmed (#50).
+- Patch numbering continues at 0180 (0176 short sleeps, 0177 release, 0178 and 0179 these notes).
 
 ## Session 18, end (2026-12-20): #58, #68, #57 merged; #59 tested
 - **Merged:** #58 (Debug tab, F8 hitch reports; 62f6acaa), #68 (Sharp Menus: Vulkan attachment limits instead of the
