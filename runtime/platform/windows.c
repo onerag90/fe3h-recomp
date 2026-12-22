@@ -183,6 +183,12 @@ uint64_t plat_now_ns(void) {
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x2
 #endif
 
+// Give a ready thread a chance to run even when the entire wait fits in the spin tail.
+void plat_short_sleep_until_ns(uint64_t deadline, const volatile int *cancel) {
+    SwitchToThread();
+    while (!*cancel && plat_now_ns() < deadline) YieldProcessor();
+}
+
 void plat_sleep_until_ns(uint64_t t) {
     static __thread HANDLE timer;
     if (!timer) {
