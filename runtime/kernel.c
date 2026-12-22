@@ -674,6 +674,16 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
     case 0x0B: {  // SleepThread (in slices of at most 50 ms: a reboot doesn't wait out a long sleep)
         int64_t ns = (int64_t)x[0];
         if (ns <= 0) { sched_yield(); break; }
+#ifdef _WIN32
+        // The game polls with 10 us sleeps. On Windows each nanosleep can cost a millisecond.
+        if (ns <= 50000) {
+            if (g_rt_unwind) break;
+            uint64_t start = plat_now_ns();
+            plat_short_sleep_until_ns(start + (uint64_t)ns, &g_rt_unwind);
+            g_blocked_ns += plat_now_ns() - start;
+            break;
+        }
+#endif
         for (uint64_t end = plat_now_ns() + (uint64_t)ns, now; !g_rt_unwind && (now = plat_now_ns()) < end;) {
             uint64_t d = end - now < 50000000 ? end - now : 50000000;
             struct timespec ts = {(time_t)(d / 1000000000), (long)(d % 1000000000)};
