@@ -8,6 +8,10 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - **DLC:** the start screen and Settings > Game files say when some packs are missing ("1 of 6 DLC packs"), and no
   longer count a pack folder without its `romfs` folder, which the game skips.
 
+### Rendering
+- **Vulkan:** remember the base shaders used to select buffer textures so revisiting an area after restarting
+  can avoid another shader wait and missing draws. (by MilqueAndToast)
+
 ### Upscalers
 - **Linux:** Native AMD FSR 3 (3.1.6) upscaling and Native AA on supported Vulkan GPUs, built from MIT-licensed AMD
   FidelityFX SDK sources without Windows DLLs or Wine. (#54, by MilqueAndToast)

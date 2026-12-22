@@ -1681,6 +1681,7 @@ typedef struct {
     VkPipelineLayout layout;
     bool vs_uses_vid;
     uint64_t xh[2];     // the translations' cache hashes (cache/xlat): the program by content, 0 when not cached
+    bool base_recorded; // already noted for the next session
     bool warm;          // prebuilt at launch (prewarm below)
     uint64_t waited_ns; // draws' time waiting for it to build (wait_built)
     // (LARECOMP_VK_GPL) the shaders as pipeline libraries, built with the program (gpl_shader_lib): the vertex
@@ -2893,6 +2894,68 @@ static Prog *warm_find(NvnProgram *np, const ShaderKey *vkey, const ShaderKey *f
     return w->p;
 }
 
+static void warm_program(WarmProg *w, uint32_t mask) {
+    if (w->p) return;
+    w->p = calloc(1, sizeof *w->p);
+    w->p->warm = true;
+    w->p->xh[0] = w->vxh;
+    w->p->xh[1] = w->fxh;
+    w->vs_out_mask = mask;
+}
+
+// A draw needs the base program to find its buffer textures, but only the resulting variant
+// gets a pipeline in warm.bin. Remember the base translations too, without inventing a pipeline.
+typedef struct { uint64_t vs, fs; } WarmBase;
+static WarmBase bases[WARM_PROGS / 2];
+static size_t nbases;
+static bool bases_dirty;
+
+static const char *base_path(void) {
+    return maxwell_vs_raw_attribs ? "cache/warm-base-raw.bin" : "cache/warm-base.bin";
+}
+
+static void warm_note_base(Prog *p) {
+    if (p->warm || p->base_recorded || warm_off() || !p->xh[0] || !p->xh[1]) return;
+    p->base_recorded = true;
+    for (size_t i = 0; i < nbases; i++)
+        if (bases[i].vs == p->xh[0] && bases[i].fs == p->xh[1]) return;
+    if (nbases < WARM_PROGS / 2) {
+        bases[nbases++] = (WarmBase){p->xh[0], p->xh[1]};
+        bases_dirty = true;
+    }
+}
+
+// Load last so real pipelines take priority. The variant shares the vertex shader and its
+// output mask. Drop stale pairs and bases that now have a pipeline of their own.
+static void warm_load_bases(void) {
+    FILE *f = fopen(base_path(), "rb");
+    if (!f) return;
+    WarmBase b;
+    for (int i = 0; i < WARM_PROGS / 2 && fread(&b, sizeof b, 1, f) == 1; i++) {
+        uint32_t mask;
+        char path[64];
+        struct stat sb;
+        snprintf(path, sizeof path, "cache/xlat/%016llx.bin", (unsigned long long)b.fs);
+        if (!b.vs || !b.fs || !warm_vs_mask(b.vs, &mask) || stat(path, &sb) || warm_prog_slot(b.vs, b.fs, false)) {
+            bases_dirty = true;
+            continue;
+        }
+        bases[nbases++] = b;
+        WarmProg *w = warm_prog_slot(b.vs, b.fs, true);
+        if (w) warm_program(w, mask);
+    }
+    fclose(f);
+}
+
+// Called with the backend stopped. The draw path only updates the in-memory list.
+void vk_save_warm_bases(void) {
+    if (!bases_dirty) return;
+    FILE *f = fopen(base_path(), "wb");
+    if (!f) return;
+    fwrite(bases, sizeof *bases, nbases, f);
+    fclose(f);
+}
+
 // At the first draw: the recorded programs and pipelines, queued to be built
 static void warm_cs_start(void);
 static void warm_start(void) {
@@ -2933,13 +2996,7 @@ static void warm_start(void) {
         WarmProg *w = warm_prog_slot(r.xh[0], r.xh[1], true);
         if (!w) continue;
         live[nlive++] = r;
-        if (!w->p) {
-            w->p = calloc(1, sizeof *w->p);
-            w->p->warm = true;
-            w->p->xh[0] = r.xh[0];
-            w->p->xh[1] = r.xh[1];
-            w->vs_out_mask = r.vs_out_mask;
-        }
+        warm_program(w, r.vs_out_mask);
         Pipe *pp = calloc(1, sizeof *pp);
         pp->k = r.k;
         pp->k.prog = w->p;
@@ -2961,6 +3018,7 @@ static void warm_start(void) {
     }
     pthread_mutex_unlock(&warm_lock);
     free(live);
+    warm_load_bases();
     if (!nwarm_progs) return;
     LOG("[shader] prewarm: building %d programs, %d pipelines from earlier sessions\n", nwarm_progs, nwarm_pipes);
     atomic_store(&warm_left, nwarm_progs);
@@ -5198,6 +5256,7 @@ static void draw_(CmdRec *r, bool indexed) {
     {   // buffer textures bound to the fragment shader's 1D slots: the variant that reads them from the guest heap
         uint32_t m = buffer_texture_mask(1, pr->fi);
         if (m) {
+            warm_note_base(pr);
             key_set_buf_mask(&fkey, m);
             pr = get_program(st.program, &vkey, &fkey);
             if (!pr || !wait_built(&pr->state, &pr->waited_ns)) SKIP(SK_PROG, "buffer-texture variant building\n");
