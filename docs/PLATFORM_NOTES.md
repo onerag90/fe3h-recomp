@@ -116,11 +116,12 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 | Windows (winpthreads) | A thread's stack size is passed as its commit size: 256 MiB committed per game thread, 0xC000012D (commit limit) on a 16 GB PC after a while. | **Fixed in 0.2.1**: `_beginthreadex` with `STACK_SIZE_PARAM_IS_A_RESERVATION` (upstream 517a19f). Commit size halved on the RX 9070 PC. The reporter's remaining growth was the large compute shaders (row above, 0.2.2). |
 
 ## Known open issues
-- **Endless loading at the Chapter 2 mission** (RecompLauncher report 193690, 0.2.11, RX 7900 XTX, AMD 26.11.2): see
-  session 18. One report, cause unknown, can block progress.
 - **Wrong terrain textures after loading a map**, until a restart (report 195937, 0.2.12, RTX 5070 Ti, NVIDIA 621.01;
   Abyss almost every time): still there in 0.2.13; outdated textures and the vertex cache ruled out. Paused, needs the
   player's save: see session 18, end. Not the black tiles of a cold start, which go away.
+- **Rebuilding the game code can take very long on some PCs:** 1,016 s on the RTX 3050 Ti laptop (0.2.13 test build,
+  11 jobs), 957 s of it one file, `sdk_063.c` (476 KB of C). Not looked into yet. The laptop's game folder is inside
+  OneDrive, which may add to it.
 - Wine / Proton has no `curl.exe`: no update check (said in Settings since 0170), and no Get AMD FSR / NVIDIA DLSS /
   Intel XeSS (greyed out since 0173). Neither message seen under Proton yet.
 - Pipeline libraries (`LARECOMP_VK_GPL=1`, test only; Prepare Shaders with them): on AMD 26.11.2 a plain start after
@@ -161,6 +162,32 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Setting up from a .nsp / .xci** instead of extracted exefs/ + romfs/. Those are encrypted: it needs the player's
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
+
+## Session 19 (2026-12-22): #70, #61, #71 merged, 0.2.14 prepared
+- **Merged (merge commits this time, not squash):** #70 (90854d7e), #61 (6c61d720), #71 (9d061215), all by
+  MilqueAndToast. Tested together on the RTX 3050 Ti laptop (621.01, 1080p, DLSS Quality, `make dist` builds of `fe3h`
+  before and after, two runs each), then merged on the RX 9070 (1440p, FSR 4): no errors, 59.8 fps in steady play.
+- **#70 (prewarm of the base programs that pick buffer-texture variants):** shader waits per session on the laptop 28 ms
+  before, 21 ms on the first run with it, 0 on the second (305 -> 314 programs prewarmed, the same 524 pipelines). The
+  list is saved on a normal exit only.
+- **#61 (Native dynamic resolution):** goes by the running upscaler and leaves the saved choice alone with Sharp Menus and
+  Dynamic. No problems on the laptop with DLSS, FSR 3 and FSR 1, but the GPU never fell behind there, so an actual
+  resolution drop is tested on AMD only (by the author). While off, the game gets a fixed 1 ms GPU counter step.
+- **#71 (short sleeps, Windows):** sleeps up to 50 us yield once, then spin, instead of `nanosleep` (1.1 ms median).
+  Author's RX 9070 XT, 2,000 frames: presents over 20.8 ms 11 -> 3. Laptop: 2 s intervals with a frame of 25 ms or more
+  15 of 29 -> 12 of 33 and 8 of 31, not the same play, so only a hint. Limited to 4 logical processors (i5-12600K):
+  36 / 28 without, 47 / 27 with, no benefit shown, so 0176 leaves it off by default at 4 or fewer
+  (`LARECOMP_SHORT_SLEEP=1` / `=0` forces it; logged). 0176's default isn't tested on a real 4-thread PC.
+- **#69 (snapshot reuse), still a draft:** at most two sizes per texture now, video memory flat. Asked to split it: the
+  cache alone, and the texture lifetime / locking part alone. Registering or freeing a texture would wait for a whole
+  command list on every PC, and loading leaned slower (median 6.75 -> 7.25 s, 5 of 10 pairs faster). The locking part
+  closes a real gap: `register_texture` writes the pool entry's view outside any lock the renderer takes. Worth trying
+  against 195937, but only a guess.
+- **193690 (Chapter 2 endless loading): the player confirms it's gone on 0.2.13.** Cause never found.
+- **Open:** #59 (analog-stick cursor and free-roam camera too fast above 60; no reply yet), #67 (waits for #59), #69
+  (split), 195937 (needs the player's save), #50 (game code built on the Deck?), the three Proton reports, `sdk_063.c`,
+  #34 (rebase onto #57), #39 (old). Close #54 once 0.2.14 is out.
+- Patch numbering continues at 0179 (0176 short sleeps, 0177 release, 0178 these notes).
 
 ## Session 18, end (2026-12-20): #58, #68, #57 merged; #59 tested
 - **Merged:** #58 (Debug tab, F8 hitch reports; 62f6acaa), #68 (Sharp Menus: Vulkan attachment limits instead of the
