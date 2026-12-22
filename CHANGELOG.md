@@ -2,6 +2,11 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+- **Vulkan:** added V-Sync to Settings > Video. Auto keeps the existing behavior. Off can reduce stutter
+  but may cause tearing.
+
 ## 0.2.14 (2026-12-22)
 
 ### Performance

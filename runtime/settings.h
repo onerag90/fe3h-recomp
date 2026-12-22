@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+enum { VSYNC_AUTO, VSYNC_ON, VSYNC_OFF };
 enum { ASPECT_UNLOCKED = 0, ASPECT_ORIGINAL = 1 };
 enum { RES_MATCH = 0, /* 1..8 = 1x..8x */ RES_DYNAMIC = 9, RES_Q75 = 10, RES_Q25 = 11, RES_Q50 = 12,
        RES_S150 = 13, RES_S200 = 14 /* 150% / 200% of the display: supersampled, shrunk to the window */ };
@@ -70,6 +71,7 @@ typedef struct {
     bool reverb;         // room reverb effect
     bool movie_audio;
     bool show_fps;
+    int vsync;           // Vulkan presentation, independent of the game frame rate
     int frame_rate;      // 60 (default: the game's present interval not applied) or 30 (applied, as on the Switch): nvn/objects.c
     bool bg_dim;         // dim the game behind the in-game settings menu (menu.mm); default on
     bool dpad_move;      // the d-pad (and arrow keys) move Link like the stick

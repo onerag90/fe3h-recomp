@@ -188,6 +188,9 @@ Translation mods replace one English text: the US one (Settings > Game > Languag
   Low or Off) sets how crisp the final image is; Default doesn't sharpen at Match display.
 - **Frame rate:** 60 by default; **30 (as on the Switch)** gives a steady 30 on PCs that can't hold 60. The game plays
   at the same speed either way.
+- **V-Sync** (Vulkan): Auto keeps the default (Mailbox where available, otherwise FIFO). On uses FIFO.
+  Off requests Immediate, which can reduce stutter but may cause tearing. If unsupported, it falls back to FIFO.
+  The frame rate limit is separate. `LARECOMP_VK_PRESENT=mailbox|fifo|immediate` overrides this setting for one session.
 - **Integer Scaling** (under Upscaler) shows the picture at the largest whole-number zoom that fits the window, with
   black borders, for even pixels (for example Internal resolution 50% at 1440p is shown at exactly 2x).
 - **Upscaler:** AMD FSR 3, AMD FSR 4 (Radeon GPUs whose driver offers it; FSR 3 where not), NVIDIA DLSS (GeForce RTX), and Intel XeSS (Windows) are
