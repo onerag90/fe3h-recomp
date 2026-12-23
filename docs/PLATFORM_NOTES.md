@@ -166,7 +166,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
-## Session 20 (2026-12-23): 0.2.14 released, shader coverage test (0180)
+## Session 20 (2026-12-23): 0.2.14 released, battle compute shaders found (0180 to 0182)
 - **0.2.14 released** (2026-12-22).
 - **HWDER** (Hyrule Warriors: Definitive Edition recomp, github.com/blocker-3/HWDER, MIT; read, no code taken): prepares
   shaders from a list with each shader's place in the game's files (path, offset, size, hash) and the exact pipeline
@@ -184,6 +184,18 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **0181 (test, same switch):** the missing shaders are searched for by their own code (kept in memory only) in the
   files, in what's packed in them (also packed within packed, bare zlib) and in the program; `[coverage] search:` lines
   say where, with the nearest control section. Shaders the first search found are included as a check.
+- **0181 run (RX 9070, one battle, no magic users):** all 12 missing compute shaders found whole, every one in the main
+  program's read-only data, its code 0x850 bytes after its control section (0x848 in the data files: why 0098 to 0104
+  and 0180 missed them). The check shaders were found too. Five tiny vertex / fragment shaders aren't in the files.
+- **0182 (test, `LARECOMP_CS_PREBUILD=1`, off by default):** the program's compute shaders built in the background from
+  the first draw on. No state to guess (a compute pipeline has none) and nothing shipped: read from the player's own
+  program. Entered in the prewarm's table, so the game uses them built or not, and later sessions prebuild them even
+  with the switch off (compare with fresh caches). Over 2,000 instructions: one at a time, after the rest was queued;
+  over 4,000: only with `LARECOMP_VK_BIG_CS=1`. The log says how many, when all are built, and for each compute shader
+  the game first uses whether it was prebuilt and ready. Not run yet: compare a cold first battle on the RX 9070 with
+  and without it, then the RTX 3050 Ti laptop.
+- **After 0182, if it works:** the very large ones as a group (structured, Batch B switches), none used until all are
+  built: that was the cause of the light patches. AMD first; NVIDIA's build times and memory are a separate problem.
 
 ## Session 19 (2026-12-22): #70, #61, #71 merged, 0.2.14 prepared
 - **Merged (merge commits this time, not squash):** #70 (90854d7e), #61 (6c61d720), #71 (9d061215), all by

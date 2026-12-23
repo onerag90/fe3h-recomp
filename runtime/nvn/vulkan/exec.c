@@ -2966,11 +2966,13 @@ void vk_save_warm_bases(void) {
 
 // At the first draw: the recorded programs and pipelines, queued to be built
 static void warm_cs_start(void);
+static void warm_cs_program(void);
 static void warm_start(void) {
     static bool started;
     if (started || warm_off()) return;
     started = true;
     warm_cs_start();
+    warm_cs_program();
     FILE *f = fopen(warm_path(false), "rb");
     if (!f) return;
     uint32_t hdr[4] = {0};
@@ -4809,7 +4811,8 @@ static void build_compute(void *arg) {
 #define WARM_CS_VERSION 1
 #define WARM_CS 2048               // (table size; at most half used)
 typedef struct { uint64_t xh; uint32_t local[3], ninsts; } WarmCsRec;
-typedef struct { WarmCsRec r; CsProg *cp; _Atomic int taken; } WarmCs;
+// (saved: in the file; early: found in the game's program, warm_cs_program, 2 once the game used it)
+typedef struct { WarmCsRec r; CsProg *cp; _Atomic int taken; bool saved; uint8_t early; } WarmCs;
 static WarmCs warm_cs[WARM_CS];
 static int nwarm_cs;
 static FILE *warm_cs_file;
@@ -4830,7 +4833,9 @@ static void warm_cs_record(const CsProg *cp) {
     if (warm_off() || !cp->p.xh[0]) return;
     pthread_mutex_lock(&warm_lock);
     WarmCs *w = warm_cs_slot(cp->p.xh[0], cp->local, false);
-    if (!w && (w = warm_cs_slot(cp->p.xh[0], cp->local, true))) {  // (new: not in the file yet)
+    if (!w) w = warm_cs_slot(cp->p.xh[0], cp->local, true);
+    if (w && !w->saved) {  // (new: not in the file yet)
+        w->saved = true;
         w->r.ninsts = cp->si->num_insts;
         if (!warm_cs_file) {
             mkdir("cache", 0755);
@@ -4845,6 +4850,13 @@ static void warm_cs_record(const CsProg *cp) {
     pthread_mutex_unlock(&warm_lock);
 }
 
+static _Atomic int cs_early_left = 1;  // (builds left, and one while the list is still being read)
+static uint64_t cs_early_t0;
+static void cs_early_done(const WarmCs *w) {
+    if ((!w || w->early) && atomic_fetch_sub(&cs_early_left, 1) == 1)
+        LOG("[compute] the program's compute shaders: all built, %.1f s after the start\n", (SDL_GetTicksNS() - cs_early_t0) / 1e9);
+}
+
 static void warm_cs_build(void *arg) {
     WarmCs *w = arg;
     if (atomic_exchange(&w->taken, 1)) return;  // (already built: the game needed it first, warm_cs_find)
@@ -4853,12 +4865,14 @@ static void warm_cs_build(void *arg) {
     if (!cp->si || !cp->si->msl) {
         if (!cp->si) cp->si = calloc(1, sizeof *cp->si);
         set_state(&cp->p.state, 2);
+        cs_early_done(w);
         return;
     }
     cp->p.vi = cp->si;
     in_prewarm = true;  // (build timing: counted apart)
     build_compute(cp);
     in_prewarm = false;
+    cs_early_done(w);
 }
 
 static void warm_cs_queue(WarmCs *w, bool low) {
@@ -4900,6 +4914,7 @@ static void warm_cs_start(void) {
         WarmCs *w = warm_cs_slot(r.xh, r.local, true);
         if (!w) break;
         w->r = r;
+        w->saved = true;
         w->cp = calloc(1, sizeof *w->cp);
         w->cp->p.warm = true;
         w->cp->p.xh[0] = r.xh;
@@ -4930,6 +4945,173 @@ static void warm_cs_start(void) {
         if (warm_cs[i].cp && (big || warm_cs[i].r.ninsts <= 4000)) warm_cs_queue(&warm_cs[i], true);
 }
 
+// (test) LARECOMP_CS_PREBUILD=1: the compute shaders in the game's own program, built in the background from the first
+// draw on, so that a first battle doesn't wait for them. The battle's effects are all there, not in the data files
+// (found by coverage.c, 0181): in the read-only data, each control section followed by its code 0x850 bytes on (8 more
+// than in the data files). A compute pipeline needs no other state than its shader and workgroup size, so nothing is
+// guessed. Each goes into the prewarm's table under its translation's hash, as if an earlier session had recorded it: the
+// game finds it there, built or not, and one it needs early goes ahead. Those over 2,000 instructions are built one at a
+// time after each other (the largest took over a minute and 1 GB in AMD's driver once); over 4,000 only with
+// LARECOMP_VK_BIG_CS=1, as elsewhere.
+#define CS_EARLY_CODE 0x850
+#define CS_EARLY_MAX 0x40000  // (code bytes; the largest seen: 0x1e200 and the 17,905-instruction one, about 0x2ea00)
+typedef struct { uint8_t *code; size_t max, n; uint32_t local[3]; uint64_t h; } CsEarly;
+static CsEarly *cs_early;
+static int ncs_early;
+static WarmCs *cs_early_big[WARM_CS];
+static int ncs_early_big;
+static _Atomic int cs_early_next;
+
+static bool cs_prebuild_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("LARECOMP_CS_PREBUILD"); on = e && atoi(e) && !maxwell_dbg_code; }
+    return on;
+}
+
+static void cs_early_big_job(void *arg) {
+    int i = atomic_fetch_add(&cs_early_next, 1);
+    if (i >= ncs_early_big) return;
+    warm_cs_build(cs_early_big[i]);
+    if (i + 1 < ncs_early_big) run_heavy_job(cs_early_big_job, arg);
+}
+
+// One variant: translated (or loaded, if cached) and entered in the table. Returns its 1D texture slots (the ones that may
+// be bound to buffer textures, a variant of its own), -1 if it isn't translated or is too large
+static int64_t cs_early_add(const CsEarly *e, uint32_t bufmask, WarmCs **out) {
+    *out = NULL;
+    maxwell_gmem_base = HEAP_BASE;  // (as compute_program: part of the hash)
+    maxwell_gmem_size = HEAP_MAX;
+    ShaderKey k = {0};
+    k.glsl = 1;
+    key_set_buf_mask(&k, bufmask);
+    uint64_t xh = getenv("LARECOMP_VK_NO_XLAT_CACHE") ? 0 : xlat_key(e->code, e->max, STAGE_COMPUTE, &k);
+    if (!xh) return -1;
+    ShaderInfo *si = xlat_load(xh);
+    if (!si) {
+        pthread_mutex_lock(&translate_lock);
+        si = maxwell_translate(e->code, e->max, STAGE_COMPUTE, &k);
+        pthread_mutex_unlock(&translate_lock);
+        if (si->msl) xlat_store(xh, si);
+        else LOG("[compute] the program's compute shaders: one not translated: %s\n", si->error);
+    }
+    int64_t m = -1;
+    if (si->msl && (si->num_insts <= 4000 || big_cs_on())) {
+        m = 0;
+        for (int i = 0; i < si->ntex && i < 32; i++)
+            if (si->tex[i].type == TEXTYPE_1D && !si->tex[i].is_image) m |= 1u << i;
+        pthread_mutex_lock(&warm_lock);
+        if (!warm_cs_slot(xh, e->local, false)) {  // (else: recorded by an earlier session, or built by the game already)
+            WarmCs *w = warm_cs_slot(xh, e->local, true);
+            if (w) {
+                w->r.ninsts = si->num_insts;
+                w->early = 1;
+                CsProg *cp = calloc(1, sizeof *cp);
+                cp->p.warm = true;
+                cp->p.xh[0] = xh;
+                cp->p.code[0] = xh;  // (for the slow build log)
+                memcpy(cp->local, e->local, 12);
+                w->cp = cp;
+                atomic_fetch_add(&cs_early_left, 1);
+                *out = w;
+            }
+        }
+        pthread_mutex_unlock(&warm_lock);
+    }
+    maxwell_free(si);
+    return m;
+}
+
+static int cs_early_cmp(const void *a, const void *b) {
+    size_t x = ((const CsEarly *)a)->n, y = ((const CsEarly *)b)->n;
+    return x < y ? -1 : x > y;
+}
+
+static void cs_early_job(void *arg) {  // (a worker, low priority: after what earlier sessions recorded)
+    (void)arg;
+    uint64_t t0 = SDL_GetTicksNS();
+    qsort(cs_early, (size_t)ncs_early, sizeof *cs_early, cs_early_cmp);  // (small ones first)
+    WarmCs **add = calloc((size_t)ncs_early * 2 + 1, sizeof *add);
+    int n = 0, nbad = 0, nbuf = 0;
+    for (int i = 0; i < ncs_early; i++) {
+        WarmCs *w;
+        int64_t m = cs_early_add(&cs_early[i], 0, &w);
+        if (m < 0) nbad++;
+        if (w) add[n++] = w;
+        if (m > 0) {
+            cs_early_add(&cs_early[i], (uint32_t)m, &w);
+            if (w) { add[n++] = w; nbuf++; }
+        }
+        free(cs_early[i].code);
+    }
+    for (int i = 0; i < n; i++) if (add[i]->r.ninsts > 2000) cs_early_big[ncs_early_big++] = add[i];
+    LOG("[compute] the program's compute shaders: %d to build (%d of them buffer-texture variants, %d over 2,000 instructions, one "
+        "at a time); %d not translated or too large; read in %.1f s\n", n, nbuf, ncs_early_big, nbad, (SDL_GetTicksNS() - t0) / 1e9);
+    for (int i = 0; i < n; i++) if (add[i]->r.ninsts <= 2000) warm_cs_queue(add[i], true);
+    if (ncs_early_big) run_heavy_job(cs_early_big_job, NULL);
+    cs_early_done(NULL);
+    free(add);
+    free(cs_early);
+    cs_early = NULL;
+}
+
+static void warm_cs_program(void) {
+    if (!cs_prebuild_on()) return;
+    cs_early_t0 = SDL_GetTicksNS();
+    int cap = 0, nbig = 0;
+    for (int i = 0; i < g_nmodules; i++) {  // (copied here, not on the worker: a reboot wipes the modules)
+        const uint8_t *b = (const uint8_t *)(uintptr_t)(g_modules[i].base + g_modules[i].ro_off);
+        size_t have = g_modules[i].ro_size;
+        for (size_t p = 0; p + CS_EARLY_CODE + 0x40 <= have; p++) {
+            const uint8_t *q = memchr(b + p, 0x34, have - CS_EARLY_CODE - 0x40 - p + 1);  // (u32 0x98761234, little-endian)
+            if (!q) break;
+            p = (size_t)(q - b);
+            uint32_t v[2], magic, first;
+            memcpy(&magic, q, 4);
+            if (magic != 0x98761234u) continue;
+            memcpy(v, q + 0x6FC, 8);  // (the constants' size, and where they start after the code)
+            memcpy(&first, q + CS_EARLY_CODE, 4);
+            if (first == 0x12345678u || !v[1] || v[1] % 4 || v[1] > CS_EARLY_MAX || v[0] >= (1u << 20)) continue;  // (graphics: has a header)
+            size_t avail = have - p - CS_EARLY_CODE, all = (size_t)v[1] + v[0] + 0x400;  // (jump tables are in the constants)
+            if (v[1] > avail) continue;
+            CsEarly e = {.max = v[1]};
+            e.code = calloc(1, all);
+            memcpy(e.code, q + CS_EARLY_CODE, all < avail ? all : avail);
+            uint64_t bh = 0;
+            e.n = maxwell_input_size(e.code, e.max, STAGE_COMPUTE);
+            if (!e.n) e.n = maxwell_brx_input(e.code, e.max, STAGE_COMPUTE, &bh);
+            for (int k = 0; k < 3; k++) { memcpy(&e.local[k], q + 0x748 + 4 * k, 4); if (!e.local[k]) e.local[k] = 1; }
+            bool big = e.n / 8 * 3 / 4 > 4000;
+            if (big) nbig++;
+            if (!e.n || (big && !big_cs_on()) || e.local[0] > 4096 || e.local[1] > 4096 || e.local[2] > 4096) { free(e.code); continue; }
+            e.h = 0xcbf29ce484222325ull ^ e.max ^ ((uint64_t)e.local[0] << 8 | (uint64_t)e.local[1] << 24 | (uint64_t)e.local[2] << 40);
+            for (size_t k = 0; k < all; k++) { e.h ^= e.code[k]; e.h *= 0x100000001B3ull; }
+            bool dup = false;
+            for (int k = 0; k < ncs_early && !dup; k++) dup = cs_early[k].h == e.h;
+            if (dup) { free(e.code); continue; }
+            if (ncs_early == cap) cs_early = realloc(cs_early, (size_t)(cap = cap ? cap * 2 : 64) * sizeof *cs_early);
+            cs_early[ncs_early++] = e;
+            p += CS_EARLY_CODE - 1;
+        }
+    }
+    LOG("[compute] LARECOMP_CS_PREBUILD=1: %d compute shaders in the program (%d very large ones%s; %.0f ms)\n", ncs_early, nbig,
+        nbig && !big_cs_on() ? " more, skipped" : "", (SDL_GetTicksNS() - cs_early_t0) / 1e6);
+    if (ncs_early) run_job_at(cs_early_job, NULL, true);
+}
+
+// (test, with it) each compute shader when the game first uses it: prebuilt or not, and ready or not
+static void cs_early_used(WarmCs *w, uint64_t xh, uint32_t ninsts) {
+    if (!cs_prebuild_on() || (w && w->early == 2)) return;
+    double t = (SDL_GetTicksNS() - cs_early_t0) / 1e9;
+    if (!w) LOG("[compute] first use at %.0f s: %016llx, %u instructions, not prebuilt%s\n", t, (unsigned long long)xh, ninsts,
+                ninsts > 4000 ? " (very large)" : "");
+    else {
+        LOG("[compute] first use at %.0f s: %016llx, %u instructions, prebuilt%s, %s\n", t, (unsigned long long)xh, ninsts,
+            w->early ? "" : " (recorded by an earlier session)",
+            atomic_load(&w->cp->p.state) == 1 ? "ready" : atomic_load(&w->taken) ? "still building" : "still waiting");
+        if (w->early) w->early = 2;
+    }
+}
+
 // The compute program the game binds, if it was prebuilt (by its translation's hash and workgroup size)
 static CsProg *warm_cs_find(uint64_t xh, const uint32_t local[3]) {
     if (!nwarm_cs || !xh) return NULL;
@@ -4938,6 +5120,7 @@ static CsProg *warm_cs_find(uint64_t xh, const uint32_t local[3]) {
     pthread_mutex_unlock(&warm_lock);
     if (!w || !w->cp) return NULL;
     if (w->r.ninsts > 4000 && !big_cs_on()) return NULL;  // (compute_program skips it)
+    cs_early_used(w, xh, w->r.ninsts);
     if (!atomic_load(&w->taken)) warm_cs_queue(w, false);  // (needed now: ahead of the rest of the prewarm)
     return w->cp;
 }
@@ -4980,6 +5163,7 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
         free(cp);
         return w;
     }
+    cs_early_used(NULL, cp->p.xh[0], cp->si->num_insts);
     save_glsl(cp->si->msl, ss->code_addr, "cs");
     // Very large ones (battle shaders of ~9,000 instructions with subroutine calls, as a branch state machine): the
     // driver's compile of them never finished, and held every other build behind it - no new shader was ready for
