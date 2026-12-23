@@ -166,6 +166,18 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
+## Session 20 (2026-12-23): 0.2.14 released, shader coverage test (0180)
+- **0.2.14 released** (2026-12-22).
+- **HWDER** (Hyrule Warriors: Definitive Edition recomp, github.com/blocker-3/HWDER, MIT; read, no code taken): prepares
+  shaders from a list with each shader's place in the game's files (path, offset, size, hash) and the exact pipeline
+  state it is used with. That avoids what made our precompile useless on AMD (guessed state), but only works for
+  shaders that can be read from the files, and ours missed 12 of 15 compute shaders (0103).
+- **0180 (test, log only, `LARECOMP_SHADER_COVERAGE=1`):** how many of the shaders play uses can be found in the
+  player's files, now also unpacking the packed entries of the DATA0 / DATA1 archives and `.gz` files, and looking in
+  the program (`coverage.c`; lines start with `[coverage]`). Not run on the real files yet: the packed format is from
+  general knowledge of Koei Tecmo's games, a guess until "unpacked" is near "packed parts" in the log. "Not found" can
+  also mean a layout the search doesn't know. Decides whether such a list is worth building.
+
 ## Session 19 (2026-12-22): #70, #61, #71 merged, 0.2.14 prepared
 - **Merged (merge commits this time, not squash):** #70 (90854d7e), #61 (6c61d720), #71 (9d061215), all by
   MilqueAndToast. Tested together on the RTX 3050 Ti laptop (621.01, 1080p, DLSS Quality, `make dist` builds of `fe3h`

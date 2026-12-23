@@ -15,6 +15,7 @@
 #include "../../kernel.h"
 #include "shaders.h"
 #include "vk.h"
+#include "coverage.h"
 #include "../../debug/fe3h_debug.h"
 #include "upscale.h"
 #include "../output_scale.h"
@@ -2201,6 +2202,7 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
         if (!q->warm || atomic_load(&q->state) != 2) return q;
         // (a prebuilt one that failed - its cached translation gone: the game's own build instead)
     }
+    for (int i = 0; i < 2; i++) vk_coverage_shader(np->stages[i].code_addr, np->stages[i].const_offset, i);  // (test: off)
     Prog *w = prog_tab[slot].key ? NULL : warm_find(np, vkey, fkey);  // (built at launch from an earlier session's)
     if (w && atomic_load(&w->state) == 2) w = NULL;
     if (w) {
@@ -4949,6 +4951,7 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
     struct CsEnt *tab = g_cs_tab;
     int n = g_cs_n;
     for (int i = 0; i < n; i++) if (tab[i].addr == ss->code_addr && tab[i].bufmask == bufmask) return tab[i].cp;
+    vk_coverage_shader(ss->code_addr, ss->const_offset, STAGE_COMPUTE);  // (test: off)
     CsProg *cp = calloc(1, sizeof *cp);
     if (n < 256) { tab[n].addr = ss->code_addr; tab[n].bufmask = bufmask; tab[n].cp = cp; g_cs_n = n + 1; }
     maxwell_gmem_base = HEAP_BASE;
