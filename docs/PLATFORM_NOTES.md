@@ -174,9 +174,16 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   shaders that can be read from the files, and ours missed 12 of 15 compute shaders (0103).
 - **0180 (test, log only, `LARECOMP_SHADER_COVERAGE=1`):** how many of the shaders play uses can be found in the
   player's files, now also unpacking the packed entries of the DATA0 / DATA1 archives and `.gz` files, and looking in
-  the program (`coverage.c`; lines start with `[coverage]`). Not run on the real files yet: the packed format is from
-  general knowledge of Koei Tecmo's games, a guess until "unpacked" is near "packed parts" in the log. "Not found" can
-  also mean a layout the search doesn't know. Decides whether such a list is worth building.
+  the program (`coverage.c`; lines start with `[coverage]`).
+- **0180 run (RX 9070, warm, monastery + battle):** every packed part unpacked (4,092, 12.8 GB; 65 s in all), so the
+  packed format is right. Found: 229 of 235 vertex and fragment shaders (26 only in packed parts, 9 in the program:
+  places the precompile never looked), but 3 of 21 compute shaders; 17 of the 18 missing came with the battle, 6 are
+  over 4,000 instructions (skipped anyway).
+- **Decided (onerag90):** try a prepared list for the vertex and fragment shaders; fine to ship hashes and file
+  positions in it, never code. First a cold start with and without it on the RX 9070: no clear gain, no list.
+- **0181 (test, same switch):** the missing shaders are searched for by their own code (kept in memory only) in the
+  files, in what's packed in them (also packed within packed, bare zlib) and in the program; `[coverage] search:` lines
+  say where, with the nearest control section. Shaders the first search found are included as a check.
 
 ## Session 19 (2026-12-22): #70, #61, #71 merged, 0.2.14 prepared
 - **Merged (merge commits this time, not squash):** #70 (90854d7e), #61 (6c61d720), #71 (9d061215), all by
