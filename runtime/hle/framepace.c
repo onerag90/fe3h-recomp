@@ -10,6 +10,7 @@
 //   LARECOMP_FRAMEPACE=1     hand the timer the vsyncs elapsed (default: the game's own value)
 //   LARECOMP_FRAME_STEPS_MAX maximum steps per frame (default 4: after a long stall the game doesn't jump ahead)
 //   LARECOMP_FORCE_STEPS=<n> (test) always n
+#include <math.h>
 #include <stdlib.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -108,6 +109,14 @@ static _Thread_local float step_scale = 1.0f;
 static _Thread_local uint64_t step_sample_ns;
 static _Thread_local bool field_updated;
 static _Thread_local float field_step_scale = 1.0f;
+// Stick-driven cameras and cursors also run where no field update does, so their step spans whole game updates.
+static _Thread_local struct {
+    uint64_t begin_ns;
+    double remainder;
+    float scale;
+    uint32_t ticks;
+    int rate;
+} control_clock = {.scale = 1.0f, .ticks = 1, .rate = -1};
 
 static _Thread_local struct {
     double remainder;
@@ -1052,6 +1061,13 @@ uint32_t rt_fe3h_pad_reader_initial(uint32_t button) {
     return pad_reader_uses_ui_clock ? 0 : button;
 }
 
+uint32_t rt_fe3h_cursor_hold(uint64_t pad, uint32_t pulses) {
+    // The cursor speeds up while the 30-tick repeat of "left stick, any direction" fires. That repeat pulses on native
+    // input ticks, so read the hold age behind it on the updates in between.
+    const uint32_t stick = 1u << 24;
+    return pad_reader_uses_ui_clock && (LD32(pad) & stick) && LD32(pad + 0x74) >= 30 ? pulses | stick : pulses;
+}
+
 uint32_t rt_fe3h_interface_tick(uint64_t owner, uint32_t original) {
     if (owner != LD64(0x70021d9ad8ull)) return original;
     const uint32_t age = LD32(owner + 0x32c);
@@ -1077,6 +1093,83 @@ static float fe3h_step_scale(uint64_t elapsed) {
     return (float)((double)step / FE3H_STOCK_PERIOD_NS);
 }
 
+static void fe3h_control_begin(void) {
+    const int rate = rt_fe3h_active_high_rate();
+    const uint64_t now = rate < 0 ? 0 : plat_now_ns();
+    const bool continued = rate >= 0 && rate == control_clock.rate && now >= control_clock.begin_ns;
+    control_clock.scale = continued ? fe3h_step_scale(now - control_clock.begin_ns) : 1.0f;
+    const double total = control_clock.scale + (continued ? control_clock.remainder : 0.0);
+    control_clock.ticks = (uint32_t)total;
+    control_clock.remainder = total - control_clock.ticks;
+    control_clock.begin_ns = now;
+    control_clock.rate = rate;
+}
+
+static float control_scale(void) {
+    return control_clock.rate >= 0 && control_clock.rate == rt_fe3h_active_high_rate() ? control_clock.scale : 1.0f;
+}
+
+static float bits_float(uint32_t bits) {
+    float value;
+    memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+static uint32_t float_bits(float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
+// An amount the guest adds once per update.
+uint32_t rt_fe3h_control_step(uint32_t original) {
+    const float scale = control_scale();
+    return scale == 1.0f ? original : float_bits(bits_float(original) * scale);
+}
+
+// A factor the guest multiplies by once per update.
+uint32_t rt_fe3h_control_decay(uint32_t original) {
+    const float scale = control_scale();
+    return scale == 1.0f ? original : float_bits(powf(bits_float(original), scale));
+}
+
+// A counter the guest advances by one per update.
+uint32_t rt_fe3h_control_ticks(uint32_t original) {
+    return original == 1 && control_scale() != 1.0f ? control_clock.ticks : original;
+}
+
+uint32_t rt_fe3h_camera_glide(uint32_t speed, uint32_t axis) {
+    const float scale = control_scale();
+    if (scale == 1.0f) return speed;
+    // Past the guest's own threshold the stick sets the speed. Below it the speed has just decayed by 0.8^scale, and
+    // this weight covers the distance the native updates would: 4 is 0.8 / (1 - 0.8).
+    const int tilt = (int)axis - 0x7f;
+    const bool held = (tilt < 0 ? -tilt : tilt) >= 0x41;
+    const float weight = held ? scale : 4.0f * (powf(0.8f, -scale) - 1.0f);
+    return float_bits(bits_float(speed) * weight);
+}
+
+uint32_t rt_fe3h_camera_return(uint32_t speed) {
+    const float scale = control_scale();
+    if (scale == 1.0f) return speed;
+    // The return starts at its full speed and falls by 0.9 per native update to a constant 0.003.
+    const float value = bits_float(speed);
+    return float_bits(value * (value <= 0.003f ? scale : 10.0f * (1.0f - powf(0.9f, scale))));
+}
+
+float rt_fe3h_mouse_step(void) {
+    // Mouse motion becomes a stick tilt, which is a speed. Return the share of a native update this motion covers,
+    // or 0 outside the high-rate modes. The floor bounds the tilt when two polls fall close together.
+    static _Thread_local uint64_t last_ns;
+    static _Thread_local int last_rate = -1;
+    const int rate = rt_fe3h_active_high_rate();
+    const uint64_t now = rate < 0 ? 0 : plat_now_ns();
+    const float scale = rate >= 0 && rate == last_rate && now >= last_ns ? fe3h_step_scale(now - last_ns) : 1.0f;
+    last_ns = now;
+    last_rate = rate;
+    return rate < 0 ? 0.0f : scale > 0.1f ? scale : 0.1f;
+}
+
 static void fe3h_step_begin(void) {
     const bool follows_field_update = field_updated;
     field_updated = false;
@@ -1092,6 +1185,7 @@ static void fe3h_step_begin(void) {
 
 void rt_fe3h_render_packet_begin(const Cpu *c) {
     static _Thread_local Fe3hElapsedClock packet_clock;
+    fe3h_control_begin();
     fe3h_step_begin();
     const int rate = rt_fe3h_active_high_rate();
     if (rate < 0) {

@@ -264,11 +264,15 @@ static void mouse_to_stick(void) {
     uint64_t n = f - last;
     last = f;
     if (n > 4) n = 4;
-    float dx = atomic_exchange(&mouse_acc_x, 0) / 16.0f / (float)n, dy = atomic_exchange(&mouse_acc_y, 0) / 16.0f / (float)n;
+    // Above 60 FPS a frame covers less than one native update: scale the motion and its smoothing to that time
+    extern float rt_fe3h_mouse_step(void);
+    const float step = rt_fe3h_mouse_step(), span = step > 0 ? step : (float)n;
+    const float keep = step > 0 && step < 1 ? powf(0.4f, step) : 0.4f;
+    float dx = atomic_exchange(&mouse_acc_x, 0) / 16.0f / span, dy = atomic_exchange(&mouse_acc_y, 0) / 16.0f / span;
     if (g_settings.mouse_cam == MOUSE_CAM_OFF) dx = dy = 0;
     float k = (g_settings.mouse_sens > 0 ? g_settings.mouse_sens : 1) / MOUSE_FULL_PX;
     float tx = dx * k, ty = (g_settings.mouse_invert ? dy : -dy) * k;  // (mouse up: stick up)
-    vx = vx * 0.4f + tx * 0.6f, vy = vy * 0.4f + ty * 0.6f;
+    vx = vx * keep + tx * (1 - keep), vy = vy * keep + ty * (1 - keep);
     float m = sqrtf(vx * vx + vy * vy);
     float out = m < 0.02f ? 0 : 0.15f + 0.85f * (m > 1 ? 1 : m);  // (past the game's dead zone)
     mouse_rx = m > 0 ? (int32_t)(vx / m * out * 32767) : 0;

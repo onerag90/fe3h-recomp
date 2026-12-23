@@ -406,6 +406,12 @@ def _frame_steps(gen, a):
 PATCHES[FRAME_STEPS_SITE] = _frame_steps
 
 
+def _control_step(register):
+    # Scale one single-precision per-update amount in v<register> by the time this update covers.
+    return ("extern uint32_t rt_fe3h_control_step(uint32_t); "
+            f"c->v[{register}] = rt_fe3h_control_step((uint32_t)c->v[{register}]);")
+
+
 # FE3H 1.2.0 timing sites must dispatch together.
 FRAME_RATE_SITES = {
     0x70005be4b0: (0x9e790017, "", "extern uint64_t rt_fe3h_frame_period(const Cpu *); "
@@ -600,6 +606,50 @@ FRAME_RATE_SITES = {
                  "c->x[0] = rt_fe3h_battle_actor_ready(c->x[8], c->x[30], (uint32_t)c->x[0]);"),
     0x70006837b0: (0xa9be4ff4, "extern _Bool rt_fe3h_battle_level_due(uint64_t); "
                  "if (!rt_fe3h_battle_level_due(c->x[0])) return;", ""),
+    # Stick-driven motion adds a fixed amount per update. The tweens it retargets advance on the same clock.
+    # Battlefield cursor: speed, and the faster speed after the stick has been held for 30 input ticks.
+    0x70000a0854: (0x1e2009a0, "", _control_step(0)),
+    0x70000a068c: (0x721102ff, "extern uint32_t rt_fe3h_cursor_hold(uint64_t, uint32_t); "
+                 "c->x[0] = rt_fe3h_cursor_hold(LD64(c->x[22]), (uint32_t)c->x[0]);", ""),
+    # Battle camera: turn, zoom, and their two tweens.
+    0x70000b7744: (0x1e292908, _control_step(9), ""),
+    0x70000b7834: (0x1e210809, "", _control_step(9)),
+    0x70000b62e0: (0x1e231842, "", _control_step(2)),
+    0x70000b63d8: (0x1e231842, "", _control_step(2)),
+    # Free-roam camera with direct control: the turn and tilt speeds glide after release (x0.8 per update), and an
+    # out-of-range tilt returns at a falling speed (x0.9 per update, at least 0.003).
+    0x70001cb9b0: (0x1e210800, "extern uint32_t rt_fe3h_control_decay(uint32_t); "
+                 "c->v[1] = rt_fe3h_control_decay((uint32_t)c->v[1]);", ""),
+    0x70001cbb68: (0x1e220800, "extern uint32_t rt_fe3h_control_decay(uint32_t); "
+                 "c->v[2] = rt_fe3h_control_decay((uint32_t)c->v[2]);", ""),
+    0x70001cb9f0: (0x1e202900, "extern uint32_t rt_fe3h_camera_glide(uint32_t, uint32_t); "
+                 "c->v[0] = rt_fe3h_camera_glide((uint32_t)c->v[0], LD32(LD64(c->x[21]) + 0x14c));", ""),
+    0x70001cbbb0: (0x1e202940, "extern uint32_t rt_fe3h_camera_glide(uint32_t, uint32_t); "
+                 "c->v[0] = rt_fe3h_camera_glide((uint32_t)c->v[0], LD32(LD64(c->x[21]) + 0x150));", ""),
+    0x70001cbc34: (0x1e230842, "extern uint32_t rt_fe3h_control_decay(uint32_t); "
+                 "c->v[3] = rt_fe3h_control_decay((uint32_t)c->v[3]);", ""),
+    0x70001cbc0c: (0x1e222942, "extern uint32_t rt_fe3h_camera_return(uint32_t); "
+                 "c->v[2] = rt_fe3h_camera_return((uint32_t)c->v[2]);", ""),
+    0x70001cbc5c: (0x1e223942, "extern uint32_t rt_fe3h_camera_return(uint32_t); "
+                 "c->v[2] = rt_fe3h_camera_return((uint32_t)c->v[2]);", ""),
+    # Free-roam camera with eased control: tilt, turn, the turn from walking sideways, and their tweens.
+    0x70001cbd8c: (0x1e2a3920, _control_step(10), ""),
+    0x70001cbe3c: (0x1e2b2929, _control_step(11), ""),
+    0x70001cbeb4: (0x1e202929, _control_step(0), ""),
+    0x70001cc018: (0x1e231842, "", _control_step(2)),
+    0x70001cc054: (0x1e231842, "", _control_step(2)),
+    # The rest of the same camera update: follow, wall distance, recentre and field of view.
+    0x70001ca678: (0x1e231842, "", _control_step(2)),
+    0x70001cab30: (0x1e241842, "", _control_step(2)),
+    0x70001ca754: (0x1e380003, "", "extern uint32_t rt_fe3h_control_ticks(uint32_t); "
+                 "c->x[3] = rt_fe3h_control_ticks((uint32_t)c->x[3]);"),
+    0x70001ca40c: (0x1e231842, "", _control_step(2)),
+    # Scene cameras that multiply the stick by the guest's whole step count.
+    0x7000564f2c: (0xbd403109, "", _control_step(9)),
+    0x70005638ac: (0xbd403108, "", _control_step(8)),
+    # Turning a displayed model with the stick, in a field scene and in a menu.
+    0x700021e2f0: (0x1e232800, _control_step(0), ""),
+    0x70006508b8: (0x1e232800, _control_step(0), ""),
 }
 
 # These helpers perform the guest operation with the corrected timing.

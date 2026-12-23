@@ -26,7 +26,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ### Settings
 - **Windows frame rate:** Try experimental 90 or 120 FPS for smoother gameplay if your PC can keep up.
-  Requires game version 1.2.0. The default 60 FPS mode is unchanged. (by kajerwhom)
+  Requires game version 1.2.0. The default 60 FPS mode is unchanged. The battlefield cursor and the cameras you turn
+  with the stick or mouse are timed for the higher rates. (by kajerwhom)
 - **Dynamic internal resolution** now follows the selected frame rate. Previously, choosing 30 fps could lower
   resolution to 50% even while the game held a steady 30 fps. (#74, by MilqueAndToast)
 - **Monastery NPC mesh detail** (Windows) no longer stops working after you've walked around the Monastery for a while.
