@@ -211,6 +211,25 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **0184:** large ones that stay a switch loop aren't prebuilt (the game builds them if it uses them, as before), so with
   the two switches the 3,760 ones should be ready within seconds. Without them no large one of that kind is prebuilt.
   Next: the RTX 3050 Ti laptop with all three switches (`test-cs-prebuild.bat`), then the defaults.
+- **0184 on the RTX 3050 Ti laptop (621.01, all three switches, `test-cs-prebuild.bat`):** run 1 (our cache set aside;
+  NVIDIA's own not cleared): all built 18 s after the start, the 16 the battle used ready at first use, both 3,760
+  ones among them; peak commit 6.1 GB (with the very large ones in session 14: 11.7-15 GB). Run 2: everything ready,
+  5.5 GB. 59.7-59.8 fps after loading, no errors. onerag90: effects fine in both, no light patches. The 3,760 ones built
+  in 0.3 s, so probably from NVIDIA's cache: a player's first launch can take longer. Run C on the RX 9070: no light
+  patches either; cut-ins still outlines the first time.
+- **Cut-ins as outlines the first time are vertex / fragment pipelines, not compute:** run C builds 6-10 of them in 2 s
+  windows (1.4-2.7 s in all) with no compute draw skipped there. That is the prepared list's job; its check: complete
+  the first time from empty caches.
+- **0185, defaults:** `LARECOMP_CS_PREBUILD`, `LARECOMP_SCF_BAR` and `LARECOMP_SCF_BRX` on for NVIDIA's and AMD's own driver
+  on Windows (`g_vk.cs_tested`), `=0` turns each off; off under Wine / Proton, on Linux, RADV and Intel (not tested).
+  0184's order (the 3,760 ones ready within seconds) is seen on the laptop only; an older AMD card not at all: RX 6800
+  XT before a release. Also:
+  - The two SCF switches changed every shader's cache key; now only that of shaders with a BAR / BRX. Otherwise the
+    new defaults would have thrown away every player's saved translations and prewarm.
+  - Large switch-loop compute shaders recorded by earlier versions (the 3,971 ones, 60-100 s in AMD's driver) are no
+    longer prebuilt at launch.
+  - Very large compute shaders are skipped before being translated: 162 and 198 ms hitches in the laptop's first battle
+    (134 and 163 ms of it translation; about 20 ms in run 2, with the translations cached). Not measured yet.
 - **After 0182, if it works:** the very large ones as a group (structured, Batch B switches), none used until all are
   built: that was the cause of the light patches. AMD first; NVIDIA's build times and memory are a separate problem.
 

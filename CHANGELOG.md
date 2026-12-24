@@ -2,6 +2,15 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Performance
+- **Windows, NVIDIA and AMD:** the shaders for battle effects are built in the background as soon as the game starts, so
+  they're ready for the first battle. Before, the largest could take over a minute on AMD, with effects missing until
+  then. `LARECOMP_CS_PREBUILD=0` turns the background build off; `LARECOMP_SCF_BAR=0 LARECOMP_SCF_BRX=0` goes back to
+  the old form of the large ones. Not on yet on the Steam Deck, Linux and Intel graphics.
+- A short hitch the first time some battle effects appear is gone.
+
 ## 0.2.14 (2026-12-22)
 
 ### Performance

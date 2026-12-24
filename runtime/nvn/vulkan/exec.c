@@ -1765,13 +1765,23 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
         if (!cs_lmem) scf = (scf ^ 0x43534c4dull) * 0x100000001B3ull;
     }
     {   // (LARECOMP_SCF_BAR=1: structured compute shaders with barriers; LARECOMP_SCF_BRX=1: with jump tables)
+        // (only mixed in for a shader that has one: the others come out the same either way, and must keep their key. With
+        // both on by default, every translation and prewarm record of earlier versions would have been lost otherwise)
+        bool bar = false, brx = false;
+        for (size_t i = 0; i < n / 8; i++) {
+            uint64_t w;
+            memcpy(&w, blob + i * 8, 8);
+            if (i % 4 == 0) continue;  // (scheduling)
+            bar |= (w & 0xfff8000000000000ull) == 0xf0a8000000000000ull;
+            brx |= (w & 0xfff0000000000000ull) == 0xe250000000000000ull;
+        }
         extern bool scf_bar;
-        if (scf_bar) scf = (scf ^ 0x53424152ull) * 0x100000001B3ull;
+        if (scf_bar && bar) scf = (scf ^ 0x53424152ull) * 0x100000001B3ull;
         extern bool scf_brx;  // (LARECOMP_SCF_BRX=1)
-        if (scf_brx) scf = (scf ^ 0x53425258ull) * 0x100000001B3ull;
+        if (scf_brx && brx) scf = (scf ^ 0x53425258ull) * 0x100000001B3ull;
         extern uint64_t scf_brx_only[16];
         extern int scf_brx_nonly;
-        for (int i = 0; i < scf_brx_nonly; i++) scf = (scf ^ scf_brx_only[i]) * 0x100000001B3ull;
+        for (int i = 0; brx && i < scf_brx_nonly; i++) scf = (scf ^ scf_brx_only[i]) * 0x100000001B3ull;
         extern bool scf_dup;  // (LARECOMP_SCF_DUP=1)
         if (scf_dup) scf = (scf ^ 0x53445550ull) * 0x100000001B3ull;
     }
@@ -4893,6 +4903,7 @@ static bool big_cs_on(void) {
     return big;
 }
 
+static bool cs_prebuild_on(void);
 static void warm_cs_start(void) {
     FILE *f = fopen("cache/warm_cs.bin", "rb");
     if (!f) return;
@@ -4903,7 +4914,7 @@ static void warm_cs_start(void) {
         return;
     }
     WarmCsRec r;
-    int ndead = 0;
+    int ndead = 0, nslow = 0;
     pthread_mutex_lock(&warm_lock);
     while (fread(&r, sizeof r, 1, f) == 1) {
         char path[64];
@@ -4915,6 +4926,14 @@ static void warm_cs_start(void) {
         if (!w) break;
         w->r = r;
         w->saved = true;
+        if (r.ninsts > 2000 && r.ninsts <= 4000 && cs_prebuild_on()) {
+            // A large one that stayed a switch loop (60-100 s in AMD's driver): recorded before those were structured by
+            // default, and not used since, or built by the game when it uses it, as warm_cs_program leaves them out
+            ShaderInfo *si = xlat_load(r.xh);
+            bool slow = si && strstr(si->scf_note, "switch loop");
+            if (si) maxwell_free(si);
+            if (slow) { nslow++; continue; }  // (no program in the slot: warm_cs_find passes it over)
+        }
         w->cp = calloc(1, sizeof *w->cp);
         w->cp->p.warm = true;
         w->cp->p.xh[0] = r.xh;
@@ -4939,13 +4958,14 @@ static void warm_cs_start(void) {
     int nbig = 0;
     for (int i = 0; i < WARM_CS; i++) nbig += warm_cs[i].cp && warm_cs[i].r.ninsts > 4000;
     bool big = nbig && big_cs_on();
-    LOG("[shader] prewarm: building %d compute shaders from earlier sessions%s\n", nwarm_cs - (big ? 0 : nbig),
+    LOG("[shader] prewarm: building %d compute shaders from earlier sessions%s\n", nwarm_cs - nslow - (big ? 0 : nbig),
         nbig && !big ? " (very large ones skipped)" : "");
     for (int i = 0; i < WARM_CS; i++)
         if (warm_cs[i].cp && (big || warm_cs[i].r.ninsts <= 4000)) warm_cs_queue(&warm_cs[i], true);
 }
 
-// (test) LARECOMP_CS_PREBUILD=1: the compute shaders in the game's own program, built in the background from the first
+// LARECOMP_CS_PREBUILD=1 / 0 (on by default on the drivers it's tested on, g_vk.cs_tested: RX 9070 and RTX 3050 Ti
+// laptop, Windows): the compute shaders in the game's own program, built in the background from the first
 // draw on, so that a first battle doesn't wait for them. The battle's effects are all there, not in the data files
 // (found by coverage.c, 0181): in the read-only data, each control section followed by its code 0x850 bytes on (8 more
 // than in the data files). A compute pipeline needs no other state than its shader and workgroup size, so nothing is
@@ -4966,7 +4986,7 @@ static _Atomic int cs_early_next, cs_early_snext;
 
 static bool cs_prebuild_on(void) {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("LARECOMP_CS_PREBUILD"); on = e && atoi(e) && !maxwell_dbg_code; }
+    if (on < 0) { const char *e = getenv("LARECOMP_CS_PREBUILD"); on = (e && *e ? atoi(e) != 0 : g_vk.cs_tested) && !maxwell_dbg_code; }
     return on;
 }
 
@@ -5111,14 +5131,18 @@ static void warm_cs_program(void) {
             p += CS_EARLY_CODE - 1;
         }
     }
-    LOG("[compute] LARECOMP_CS_PREBUILD=1: %d compute shaders in the program (%d very large ones%s; %.0f ms)\n", ncs_early, nbig,
+    LOG("[compute] prebuild (LARECOMP_CS_PREBUILD=0: off): %d compute shaders in the program (%d very large ones%s; %.0f ms)\n", ncs_early, nbig,
         nbig && !big_cs_on() ? " more, skipped" : "", (SDL_GetTicksNS() - cs_early_t0) / 1e6);
     if (ncs_early) run_job_at(cs_early_job, NULL, true);
 }
 
-// (test, with it) each compute shader when the game first uses it: prebuilt or not, and ready or not
+// Each compute shader when the game first uses it: prebuilt or not, and ready or not. All of them with the switch set to
+// 1, else only those the game had to wait for
 static void cs_early_used(WarmCs *w, uint64_t xh, uint32_t ninsts) {
     if (!cs_prebuild_on() || (w && w->early == 2)) return;
+    static int all = -1;
+    if (all < 0) { const char *e = getenv("LARECOMP_CS_PREBUILD"); all = e && atoi(e); }
+    if (!all && w && atomic_load(&w->cp->p.state) == 1) return;
     double t = (SDL_GetTicksNS() - cs_early_t0) / 1e9;
     if (!w) LOG("[compute] first use at %.0f s: %016llx, %u instructions, not prebuilt%s\n", t, (unsigned long long)xh, ninsts,
                 ninsts > 4000 ? " (very large)" : "");
@@ -5157,6 +5181,25 @@ static CsProg *compute_program(NvnProgram *np, uint32_t bufmask) {
     if (n < 256) { tab[n].addr = ss->code_addr; tab[n].bufmask = bufmask; tab[n].cp = cp; g_cs_n = n + 1; }
     maxwell_gmem_base = HEAP_BASE;
     maxwell_gmem_size = HEAP_MAX;
+    if (!big_cs_on()) {
+        // A very large one is skipped below anyway: don't translate it first (130-160 ms on this thread for the battle's, a
+        // hitch at a battle's start; RTX 3050 Ti laptop). Well over the limit only: this counts padding and unreached code
+        const uint8_t *code = (const uint8_t *)(uintptr_t)ss->code_addr;
+        size_t max = ss->const_offset ? ss->const_offset : 0x10000, sz = maxwell_input_size(code, max, STAGE_COMPUTE);
+        uint64_t bh = 0;
+        if (!sz) sz = maxwell_brx_input(code, max, STAGE_COMPUTE, &bh);
+        size_t about = sz / 8 * 3 / 4;
+        if (about > 5000) {
+            static int nlog;
+            if (nlog++ < 20) LOG("[compute] %llx: about %zu instructions, too large to build: skipped\n",
+                                 (unsigned long long)ss->code_addr, about);
+            cp->si = calloc(1, sizeof *cp->si);
+            cp->p.vi = cp->si;
+            cp->p.code[0] = ss->code_addr;
+            set_state(&cp->p.state, 2);
+            return cp;
+        }
+    }
     ShaderKey k = {0};
     k.glsl = 1;
     key_set_buf_mask(&k, bufmask);

@@ -39,6 +39,8 @@ typedef struct {
     bool depth_clamp;         // physical device supports depthClamp (enabled when it does)
     bool shader_stencil_export;  // enabled VK_EXT_shader_stencil_export for output UI depth copies
     bool radv;       // Mesa's AMD driver (driver ID; Proton passes it through, and its device name may lack "RADV")
+    bool cs_tested;  // NVIDIA's or AMD's own driver on Windows: compute shaders structured with barriers and jump tables,
+                     // and prebuilt from the game's program (tested there: 0184; elsewhere only with the switches)
     bool gmem_lazy;  // the guest heap imported in chunks as the game uses them (exec.c gc_*; device.c gmem_lazy_wanted)
     // VK_EXT_depth_bias_control: depth bias in 24-bit units on the float depth that stands in for DEPTH24 (exec.c)
     bool bias_unorm, bias_exact;
