@@ -406,6 +406,7 @@ static void create_image(NvnTexture *t, TexBackend *b) {
         depthfmt = false;
         storage_fmt = VK_FORMAT_UNDEFINED;
     }
+    b->image_generation = 0;
     b->format = vf;
     b->storage_fmt = storage_fmt;
     b->guest_usage = ci.usage;

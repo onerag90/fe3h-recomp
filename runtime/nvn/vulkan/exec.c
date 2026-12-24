@@ -3907,17 +3907,84 @@ static VkImageView feedback_view[4];
 static float feedback_scale[4][2];  // the snapshot's actual allocation, including output-resolution UI promotion at the cut
 static int nfeedback;
 static uint64_t g_cur_fs_hash;
-static NvnTexture *snap_tex[8];
+
+typedef struct {
+    uintptr_t key;  // allocation lookup only, never dereferenced
+    TexBackend copy;
+    VkImage source_image;
+    uint64_t source_generation;
+    uint64_t used;
+} Snap;
+static Snap snaps[16];
+static uint64_t snap_clock;
+
+// Only the last copy for a texture can supply retained contents, even when older allocations are cached.
+static Snap *snap_latest[8];
 static bool snap_ok[8];
 static const char *snap_why[8];
 static const char *snap_reason = "?";
+static unsigned snap_next_latest;
+
 static void snapshots_invalidate(NvnTexture *t) {
-    for (int i = 0; i < 8; i++) if ((!t || snap_tex[i] == t) && snap_ok[i]) { snap_ok[i] = false; snap_why[i] = snap_reason; }
+    for (int i = 0; i < 8; i++)
+        if (snap_ok[i] && (!t || snap_latest[i]->key == (uintptr_t)t)) { snap_ok[i] = false; snap_why[i] = snap_reason; }
 }
 
-typedef struct { NvnTexture *key; TexBackend copy; } Snap;
-static Snap snaps[16];
-static int nsnaps;
+static void snapshot_disown(Snap *s) {
+    for (int i = 0; i < 8; i++)
+        if (snap_latest[i] == s) { snap_latest[i] = NULL; snap_ok[i] = false; }
+    s->key = 0;
+    s->source_image = VK_NULL_HANDLE;
+    s->source_generation = 0;
+}
+
+static void snapshot_release_image(TexBackend *b) {
+    if (!b->image) return;
+    vk_views_forget(b);
+    vk_defer_image(b->image, b->mem);
+    *b = (TexBackend){0};
+}
+
+static void snapshots_reset(void) {
+    for (int i = 0; i < 16; i++)
+        if (snaps[i].key) {
+            snapshot_disown(&snaps[i]);
+            snapshot_release_image(&snaps[i].copy);
+        }
+    nfeedback = 0;
+    snap_clock = 0;
+    snap_next_latest = 0;
+}
+
+static bool snapshot_shape_matches(const TexBackend *copy, const TexBackend *src) {
+    return copy->image && copy->width == src->width && copy->height == src->height && copy->format == src->format &&
+           copy->samples == src->samples && copy->aspect == src->aspect;
+}
+
+static Snap *snapshot_find(NvnTexture *t, const TexBackend *src) {
+    for (int i = 0; i < 16; i++)
+        if (snaps[i].key == (uintptr_t)t && snapshot_shape_matches(&snaps[i].copy, src)) return &snaps[i];
+    return NULL;
+}
+
+static int snapshot_latest_slot(NvnTexture *t) {
+    for (int i = 0; i < 8; i++)
+        if (snap_latest[i] && snap_latest[i]->key == (uintptr_t)t) return i;
+    return -1;
+}
+
+static bool snapshot_reusable(Snap *s, int slot, const TexBackend *src, bool retain_depth) {
+    return s && slot >= 0 && snap_latest[slot] == s && s->source_image == src->image &&
+           s->source_generation == src->image_generation && (snap_ok[slot] || retain_depth);
+}
+
+static void snapshot_copied(Snap *s, int slot, const TexBackend *src) {
+    s->source_image = src->image;
+    s->source_generation = src->image_generation;
+    if (slot < 0) slot = snap_next_latest++ & 7;
+    snap_latest[slot] = s;
+    snap_ok[slot] = true;
+}
 
 static NvnTexture *shader_texture_object(int stage, ShaderTexture *st_) {
     int slot = ((int)st_->handle_offset - 0x20) / 8;
@@ -3934,20 +4001,31 @@ static bool is_attachment(NvnTexture *t) {
     return false;
 }
 
-static TexBackend *snapshot_image(NvnTexture *t, TexBackend *src) {
-    Snap *s = NULL;
-    for (int i = 0; i < nsnaps; i++) if (snaps[i].key == t) s = &snaps[i];
+static Snap *snapshot_image(NvnTexture *t, const TexBackend *src, Snap *s) {
     if (!s) {
-        if (nsnaps == 16) { static int rr; s = &snaps[rr++ & 15]; } else s = &snaps[nsnaps++];
-        s->key = t;
+        // Sharp Menus alternates the base and promoted sizes. A third shape for
+        // this texture replaces its older one even if the global cache has room.
+        Snap *oldest = NULL, *free_slot = NULL;
+        int count = 0;
+        s = &snaps[0];
+        for (int i = 0; i < 16; i++) {
+            Snap *entry = &snaps[i];
+            if (entry->key == (uintptr_t)t) {
+                count++;
+                if (!oldest || entry->used < oldest->used) oldest = entry;
+            }
+            if (!entry->key && !free_slot) free_slot = entry;
+            if (entry->used < s->used) s = entry;
+        }
+        if (count >= 2) s = oldest;
+        else if (free_slot) s = free_slot;
+        // Drop retained contents before recycling a slot; pending GPU users keep their views until retirement.
+        snapshot_disown(s);
+        if (!snapshot_shape_matches(&s->copy, src)) snapshot_release_image(&s->copy);
+        s->key = (uintptr_t)t;
     }
+    s->used = ++snap_clock;
     TexBackend *d = &s->copy;
-    if (d->image && (d->width != src->width || d->height != src->height || d->format != src->format)) {
-        vk_views_forget(d);  // (resolution change)
-        vk_defer_image(d->image, d->mem);
-        d->image = VK_NULL_HANDLE;
-        d->mem = VK_NULL_HANDLE;
-    }
     if (!d->image) {
         VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = src->format,
                                 .extent = {src->width, src->height, 1}, .mipLevels = 1, .arrayLayers = 1,
@@ -3959,7 +4037,7 @@ static TexBackend *snapshot_image(NvnTexture *t, TexBackend *src) {
         d->samples = src->samples; d->aspect = src->aspect; d->base_type = VK_IMAGE_VIEW_TYPE_2D;
         vk_image_init_layout(vk_cmd(), d->image, d->aspect);
     }
-    return d;
+    return s;
 }
 
 // (debug frames) a depth image's depth values as a greyscale PGM, stretched over its own min..max
@@ -4066,6 +4144,9 @@ static void alias_copy(CopyAlias *a, VkImageAspectFlags aspects, const char *why
     gp_mark(cb, "copy texture (deferred, %s%s) %ux%u", why, aspects == d->aspect ? "" : ", stencil only", a->dst->width, a->dst->height);
     VkImageCopy c = {.srcSubresource = {aspects, 0, 0, 1}, .dstSubresource = {aspects, 0, 0, 1}, .extent = {d->width, d->height, 1}};
     vkCmdCopyImage(cb, s->image, VK_IMAGE_LAYOUT_GENERAL, d->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    // The destination now holds the alias contents even though its backing and extent did not change.
+    // A self-writing depth draw must snapshot the materialized contents.
+    d->image_generation = 0;
     if (aspects == d->aspect) stat_alias_copied++; else stat_alias_partial++;
     if (ct_on()) LOG("[ct] alias copy %p -> %p aspects %#x (%s)\n", (void *)a->src, (void *)a->dst, aspects, why);
 }
@@ -4099,6 +4180,8 @@ static void alias_before_write(NvnTexture *t, VkImageAspectFlags full, const cha
         st.rt_dirty = true;
         VkImage im = s->image; s->image = d->image; d->image = im;
         VmaAllocation m = s->mem; s->mem = d->mem; d->mem = m;
+        s->image_generation = 0;
+        d->image_generation = 0;
         vk_views_forget(s);
         vk_views_forget(d);
         stat_alias_renamed++;
@@ -4183,19 +4266,20 @@ static void resolve_feedback(Prog *pr) {
             if (have || nfeedback == 4) continue;
             static int nosnap = -1;
             if (nosnap < 0) nosnap = getenv("LARECOMP_NO_SNAPSHOT_REUSE") != NULL;
-            int si = -1;
-            for (int k = 0; k < 8; k++) if (snap_tex[k] == t) si = k;
+            int si = snapshot_latest_slot(t);
             bool self_write = t == st.rt.depth && st.ds[0] && st.ds[1];
             TexBackend *src = vk_tex(t, true);
             TexBackend *ui_src = ups_ui_sample(t);
             if (ui_src) src = ui_src;
-            Snap *existing = NULL;
-            for (int k = 0; k < nsnaps; k++) if (snaps[k].key == t && snaps[k].copy.image) existing = &snaps[k];
+            // Texture addresses and Vulkan handles can both be recycled. Give each
+            // feedback source a fresh identity on first use after allocation or reseed.
+            static uint64_t next_generation;
+            if (!src->image_generation) src->image_generation = ++next_generation;
+            Snap *existing = snapshot_find(t, src);
             VkImageAspectFlags sa = src->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : src->aspect;
             static const VkComponentMapping id = {0};
-            bool reusable = existing && (!ups_ui_requested() ||
-                (existing->copy.width == src->width && existing->copy.height == src->height && existing->copy.format == src->format));
-            if (!nosnap && si >= 0 && (snap_ok[si] || (!ui_src && self_write)) && reusable) {
+            if (!nosnap && snapshot_reusable(existing, si, src, !ui_src && self_write)) {
+                existing->used = ++snap_clock;
                 feedback_tex[nfeedback] = t;
                 feedback_scale[nfeedback][0] = (float)src->width / t->width;
                 feedback_scale[nfeedback][1] = (float)src->height / t->height;
@@ -4205,7 +4289,8 @@ static void resolve_feedback(Prog *pr) {
             stat_feedback_copies++;
             if (ct_on()) LOG("[ct] snapshot %p %ux%u (was %s, si %d)\n", (void *)t, src->width, src->height, si >= 0 ? snap_why[si] : "new", si);
             vk_end_pass();
-            TexBackend *dst = snapshot_image(t, src);
+            Snap *snapshot = snapshot_image(t, src, existing);
+            TexBackend *dst = &snapshot->copy;
             VkCommandBuffer cb = vk_cmd();
             vk_full_barrier(cb);
             gp_mark(cb, "feedback snapshot %ux%u fmt %d", src->width, src->height, src->format);
@@ -4225,8 +4310,7 @@ static void resolve_feedback(Prog *pr) {
             feedback_scale[nfeedback][0] = (float)src->width / t->width;
             feedback_scale[nfeedback][1] = (float)src->height / t->height;
             feedback_view[nfeedback++] = vk_image_view(dst, VK_IMAGE_VIEW_TYPE_2D, src->format, 0, 1, 0, 1, id, sa);
-            if (si < 0) { static int rr; si = rr++ & 7; snap_tex[si] = t; }
-            snap_ok[si] = true;
+            snapshot_copied(snapshot, si, src);
             st.rt_dirty = true;
         }
 }
@@ -4913,6 +4997,7 @@ static int g_cs_n;  // (compute program table below)
 // address (the old Prog / Pipe objects are leaked, so pipeline keys holding their pointers can't collide), compute
 // programs, shared copies - and the heap import: its pages are replaced (re-imported on first use).
 void vk_exec_reset(void) {
+    snapshots_reset();
     ups_guest_reset();
     memset(prog_tab, 0, sizeof prog_tab);
     memset(pipe_tab, 0, sizeof pipe_tab);

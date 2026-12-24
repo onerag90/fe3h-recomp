@@ -87,6 +87,7 @@ VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout);
 
 // ---- textures (textures.c)
 typedef struct TexBackend {
+    uint64_t image_generation;  // zero until used as a feedback source
     VkImage image;
     VmaAllocation mem;
     VkFormat format;

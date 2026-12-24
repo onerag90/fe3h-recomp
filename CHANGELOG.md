@@ -12,6 +12,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - A short hitch the first time some battle effects appear is gone.
 - After an update that changes how shaders are made, the game no longer keeps building the old version's shaders at every
   launch. They're set aside in `cache/previous`, in case you go back, and deleted at the next such update.
+- **Sharp menus and text:** less work each frame in menus, by reusing images instead of making new ones. (#69, by
+  MilqueAndToast)
 
 ### Settings
 - **Monastery NPC mesh detail** (Windows) no longer stops working after you've walked around the Monastery for a while.
