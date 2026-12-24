@@ -257,7 +257,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   nearly all lacked both shaders: they are copies from older translators. The 3,450 records hold only 152 different
   pipeline states, 145 of them in the list, and about four in five of the saved translations (sample of about 100 of 3,547,
   by file date) are older than the current translator. So little was left to convert.
-- **0188 (tested on made-up files and a stand-in driver; not run in the game yet):**
+- **0188 (run on the RX 9070, results below):**
   - **Old caches were never dropped.** `warm_start_files` drops a record whose translation is gone, on the assumption that a
     translator change removes them; nothing did, so each launch built the pipelines of every earlier version. Now
     `cache/translator.txt` names the version; at another version's first use the translations and prewarm records are set
@@ -269,6 +269,15 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     first use in the session (`get_pipe`), prebuilt or not. The files are searched only when a shader turns up whose place
     isn't known; one not in the files is marked, so it isn't searched for again. The list is written without holding up
     the drawing thread. One from another make of card is kept as `shader-list.bin.old`.
+  - **Run (RX 9070, 6.5 minutes with the Monastery; old translations deleted by date first):** 2,904 records dropped; at launch 333
+    programs and 546 pipelines built in 0.1 s (2,135 / 3,447 in 2.4 s before), 69 compute shaders instead of 277.
+    Recording with the prewarm on works: file search 43 s in the background, no frame over 31 ms while it ran except
+    at two loading screens. The list went from 216 programs / 362 pipelines to 229 / 382, so most of what this session used was in it.
+    Setting a cache aside in `cache/previous` has not happened in the game yet (needs a translator change).
+- **Monastery NPC mesh detail seemed to do nothing (onerag90, RX 9070):** open. The patched code is in his generated game
+  code at all three places. The setting is read once at launch: going back to the start screen doesn't apply it, only
+  quitting does. 0189 logs whether it's on in this session, and with `LARECOMP_NPC_DETAIL_LOG=1` how many characters
+  it catches.
 - **Open before players could get a list:** thousands of pipelines take minutes on one worker (0186: about 6 a second);
   other makes of card (depth formats: D32 stands in for D24 on AMD); what a list for release should cover.
 - **After 0182, if it works:** the very large ones as a group (structured, Batch B switches), none used until all are

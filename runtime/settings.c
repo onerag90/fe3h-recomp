@@ -346,6 +346,7 @@ void settings_load(void) {
     fclose(f);
 #ifdef _WIN32
     boot_monastery_npc_detail = g_settings.monastery_npc_detail;
+    LOG("[settings] Monastery NPC mesh detail: %s in this session\n", boot_monastery_npc_detail ? "on" : "off");
 #endif
     fe3h_debug_configure();
     if (!tip_key) g_settings.menu_tip_seen = true;  // (a settings file from before the note: not a first launch)

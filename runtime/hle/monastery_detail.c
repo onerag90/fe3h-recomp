@@ -1,5 +1,7 @@
 #ifdef _WIN32
 #include <windows.h>
+#include <stdatomic.h>
+#include <stdlib.h>
 
 #include "../rt.h"
 #include "../settings.h"
@@ -63,9 +65,32 @@ static bool is_monastery_npc_model(uint64_t model) {
            registered_slot == slot;
 }
 
+// (test, LARECOMP_NPC_DETAIL_LOG=1) every 10 s: how many distance checks were a Monastery character's (kept on the most
+// detailed mesh), and how many models looked like a character's but weren't recognised as an active one
+static void log_check(uint64_t model, bool kept) {
+    static _Atomic uint32_t checks, npcs, others;
+    static _Atomic uint64_t next;
+    uint32_t type = 0;
+    atomic_fetch_add(&checks, 1);
+    if (kept) atomic_fetch_add(&npcs, 1);
+    else if (model > 0xf10 && read_guest(model - 0xf10, &type, sizeof type) && type == 9 &&
+             guest_value(model - 0xf10 + 64, 8) == model) atomic_fetch_add(&others, 1);
+    uint64_t now = GetTickCount64(), due = atomic_load(&next);
+    if (now < due || !atomic_compare_exchange_strong(&next, &due, now + 10000)) return;
+    LOG("[npc detail] %u distance checks: %u of Monastery characters (full detail), %u of characters not recognised\n",
+        atomic_exchange(&checks, 0), atomic_exchange(&npcs, 0), atomic_exchange(&others, 0));
+}
+
 uint32_t rt_monastery_npc_lod_distance(uint64_t model, uint32_t bits) {
+    static _Atomic int log = -1;
     if (!settings_monastery_npc_detail_at_startup() || bits == 0 || bits >= UINT32_C(0x7f800000))
         return bits;
-    return is_monastery_npc_model(model) ? 0 : bits;
+    bool kept = is_monastery_npc_model(model);
+    if (log < 0) {
+        const char *e = getenv("LARECOMP_NPC_DETAIL_LOG");
+        log = e && atoi(e) != 0;
+    }
+    if (log) log_check(model, kept);
+    return kept ? 0 : bits;
 }
 #endif
