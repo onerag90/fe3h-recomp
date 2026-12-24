@@ -4950,17 +4950,17 @@ static void warm_cs_start(void) {
 // (found by coverage.c, 0181): in the read-only data, each control section followed by its code 0x850 bytes on (8 more
 // than in the data files). A compute pipeline needs no other state than its shader and workgroup size, so nothing is
 // guessed. Each goes into the prewarm's table under its translation's hash, as if an earlier session had recorded it: the
-// game finds it there, built or not, and one it needs early goes ahead. Those over 2,000 instructions are built one at a
-// time after each other (the largest took over a minute and 1 GB in AMD's driver once); over 4,000 only with
-// LARECOMP_VK_BIG_CS=1, as elsewhere.
+// game finds it there, built or not, and one it needs early goes ahead. One is built at a time, those over 2,000
+// instructions on a large-shader thread beside them, one at a time too (the largest took over a minute and 1 GB in AMD's
+// driver); over 4,000 only with LARECOMP_VK_BIG_CS=1, as elsewhere.
 #define CS_EARLY_CODE 0x850
 #define CS_EARLY_MAX 0x40000  // (code bytes; the largest seen: 0x1e200 and the 17,905-instruction one, about 0x2ea00)
 typedef struct { uint8_t *code; size_t max, n; uint32_t local[3]; uint64_t h; } CsEarly;
 static CsEarly *cs_early;
 static int ncs_early;
-static WarmCs *cs_early_big[WARM_CS];
-static int ncs_early_big;
-static _Atomic int cs_early_next;
+static WarmCs *cs_early_big[WARM_CS], *cs_early_small[WARM_CS];
+static int ncs_early_big, ncs_early_small;
+static _Atomic int cs_early_next, cs_early_snext;
 
 static bool cs_prebuild_on(void) {
     static int on = -1;
@@ -4973,6 +4973,14 @@ static void cs_early_big_job(void *arg) {
     if (i >= ncs_early_big) return;
     warm_cs_build(cs_early_big[i]);
     if (i + 1 < ncs_early_big) run_heavy_job(cs_early_big_job, arg);
+}
+// (one at a time too: queued together they took every worker for the first 20 s, and the start screen's own shaders waited;
+// 0182 run, RX 9070)
+static void cs_early_small_job(void *arg) {
+    int i = atomic_fetch_add(&cs_early_snext, 1);
+    if (i >= ncs_early_small) return;
+    warm_cs_build(cs_early_small[i]);
+    if (i + 1 < ncs_early_small) run_job_at(cs_early_small_job, arg, true);
 }
 
 // One variant: translated (or loaded, if cached) and entered in the table. Returns its 1D texture slots (the ones that may
@@ -4991,6 +4999,9 @@ static int64_t cs_early_add(const CsEarly *e, uint32_t bufmask, WarmCs **out) {
         pthread_mutex_lock(&translate_lock);
         si = maxwell_translate(e->code, e->max, STAGE_COMPUTE, &k);
         pthread_mutex_unlock(&translate_lock);
+        if (si->num_insts > 2000 && si->scf_note[0])
+            LOG("[scf] cs %016llx (%u instructions, prebuilt as %016llx): %s\n", (unsigned long long)si->scf_hash, si->num_insts,
+                (unsigned long long)xh, si->scf_note);
         if (si->msl) xlat_store(xh, si);
         else LOG("[compute] the program's compute shaders: one not translated: %s\n", si->error);
     }
@@ -5043,10 +5054,13 @@ static void cs_early_job(void *arg) {  // (a worker, low priority: after what ea
         }
         free(cs_early[i].code);
     }
-    for (int i = 0; i < n; i++) if (add[i]->r.ninsts > 2000) cs_early_big[ncs_early_big++] = add[i];
-    LOG("[compute] the program's compute shaders: %d to build (%d of them buffer-texture variants, %d over 2,000 instructions, one "
-        "at a time); %d not translated or too large; read in %.1f s\n", n, nbuf, ncs_early_big, nbad, (SDL_GetTicksNS() - t0) / 1e9);
-    for (int i = 0; i < n; i++) if (add[i]->r.ninsts <= 2000) warm_cs_queue(add[i], true);
+    for (int i = 0; i < n; i++) {
+        if (add[i]->r.ninsts > 2000) cs_early_big[ncs_early_big++] = add[i];
+        else cs_early_small[ncs_early_small++] = add[i];
+    }
+    LOG("[compute] the program's compute shaders: %d to build (%d of them buffer-texture variants, %d over 2,000 "
+        "instructions); %d not translated or too large; read in %.1f s\n", n, nbuf, ncs_early_big, nbad, (SDL_GetTicksNS() - t0) / 1e9);
+    if (ncs_early_small) run_job_at(cs_early_small_job, NULL, true);
     if (ncs_early_big) run_heavy_job(cs_early_big_job, NULL);
     cs_early_done(NULL);
     free(add);

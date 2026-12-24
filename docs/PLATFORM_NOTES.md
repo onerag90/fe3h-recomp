@@ -166,7 +166,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
-## Session 20 (2026-12-23): 0.2.14 released, battle compute shaders found (0180 to 0182)
+## Session 20 (2026-12-23): 0.2.14 released, battle compute shaders found (0180 to 0183)
 - **0.2.14 released** (2026-12-22).
 - **HWDER** (Hyrule Warriors: Definitive Edition recomp, github.com/blocker-3/HWDER, MIT; read, no code taken): prepares
   shaders from a list with each shader's place in the game's files (path, offset, size, hash) and the exact pipeline
@@ -192,8 +192,16 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   program. Entered in the prewarm's table, so the game uses them built or not, and later sessions prebuild them even
   with the switch off (compare with fresh caches). Over 2,000 instructions: one at a time, after the rest was queued;
   over 4,000: only with `LARECOMP_VK_BIG_CS=1`. The log says how many, when all are built, and for each compute shader
-  the game first uses whether it was prebuilt and ready. Not run yet: compare a cold first battle on the RX 9070 with
-  and without it, then the RTX 3050 Ti laptop.
+  the game first uses whether it was prebuilt and ready.
+- **0182 run (RX 9070, both caches empty, start screen to battle; A without, B with):** 23 compute shaders in the program
+  (and 12 very large, skipped), 36 builds with the buffer-texture variants. Under 2,000 instructions: all 14 the battle
+  used were ready at first use; compute built in play up to then 27 s (A) against 2.2 s (B). The two of 3,971
+  instructions weren't: 61-102 s per build, six such builds one after another, all built only after 329 s; the battle
+  (71 s after the start) waited as long as without the switch. Worse in B: the prebuild took every worker for the first
+  20 s, 23,000 draws skipped for pipelines by t=25 against 9,400 (one run each). Memory alike (about 7.2 GB).
+- **0183:** one small build at a time, so the start screen's shaders aren't held up; the [scf] line for large ones. Next
+  run: with `LARECOMP_SCF_BAR=1 LARECOMP_SCF_BRX=1` too (structured, the 3,760 / 3,971-instruction ones built in 1.4-3.2 s
+  in session 13). Very large ones stay skipped, so the light patches' cause (8,630 without its partners) stays out.
 - **After 0182, if it works:** the very large ones as a group (structured, Batch B switches), none used until all are
   built: that was the cause of the light patches. AMD first; NVIDIA's build times and memory are a separate problem.
 
