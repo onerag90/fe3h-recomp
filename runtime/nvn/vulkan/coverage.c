@@ -88,6 +88,16 @@ static int found_where(uint64_t h) {
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
 
+// (shaderlist.c) with a sink set, on its thread, what the scan finds goes there with its place instead
+static __thread void (*sink)(uint64_t h, int stage, const ShaderPlace *at);
+static __thread ShaderPlace src;  // (what is being scanned; off: where the buffer starts in it)
+static void emit(uint64_t h, int stage, size_t pos, int where) {
+    if (!sink) { found_add(h, where); return; }
+    ShaderPlace at = src;
+    at.off += pos;
+    sink(h, stage, &at);
+}
+
 // ---- shaders in a buffer: those whose marker starts in [start, lim), read up to have
 static bool ctrl_ok(const uint8_t *c) {
     return rd32(c) == 0x98761234u && rd32(c + 0x700) % 4 == 0 && rd32(c + 0x700) <= CODE_MAX && rd32(c + 0x6FC) < (1u << 20);
@@ -104,7 +114,7 @@ static void scan(const uint8_t *b, size_t start, size_t lim, size_t have, int wh
         if (max > have - p) max = have - p;
         int stage = type == 1 ? STAGE_VERTEX : STAGE_FRAGMENT;
         size_t n = code_size(q, max, stage);
-        if (n) found_add(code_hash(q, n, stage), where);
+        if (n) emit(code_hash(q, n, stage), stage, p, where);
     }
     for (size_t p = start; p < lim && p + CTRL + 8 <= have; p++) {  // compute: its control section only
         const uint8_t *q = memchr(b + p, 0x34, lim - p);
@@ -114,7 +124,7 @@ static void scan(const uint8_t *b, size_t start, size_t lim, size_t have, int wh
         size_t max = rd32(q + 0x700) ? rd32(q + 0x700) : CODE_MAX;
         if (max > have - p - CTRL_CS) max = have - p - CTRL_CS;
         size_t n = code_size(q + CTRL_CS, max, STAGE_COMPUTE);
-        if (n) found_add(code_hash(q + CTRL_CS, n, STAGE_COMPUTE), where);
+        if (n) emit(code_hash(q + CTRL_CS, n, STAGE_COMPUTE), STAGE_COMPUTE, p + CTRL_CS, where);
     }
 }
 
@@ -273,6 +283,7 @@ static uint8_t *kt_unpack(const uint8_t *in, size_t n, size_t *out_n, size_t *us
 }
 
 // ---- the files
+static char root[1024];  // (the folder holding romfs/ and dlc/, with its slash)
 static int nfiles, npacked, nunpacked, nfailed;
 static uint64_t bytes_read, bytes_unpacked;
 
@@ -283,6 +294,7 @@ static void scan_packed(const uint8_t *b, size_t n, int where) {
     if (!u) { nfailed++; return; }
     nunpacked++;
     bytes_unpacked += un;
+    src.off = 0;
     scan(u, 0, un, un, where | IN_PACKED);
     free(u);
 }
@@ -292,7 +304,10 @@ static void scan_file(const char *path, uint64_t size, int where) {
     FILE *f = fopen(path, "rb");
     if (!f) return;
     nfiles++;
-    size_t n = strlen(path);
+    size_t n = strlen(path), rn = strlen(root);
+    snprintf(src.file, sizeof src.file, "%s", !strncmp(path, root, rn) ? path + rn : path);
+    src.entry = 0;
+    src.kind = PLACE_PACKED_FILE;
     if (n > 3 && !strcmp(path + n - 3, ".gz") && size >= 16 && size <= (256u << 20)) {
         uint8_t *b = malloc(size);
         if (b && fread(b, 1, size, f) == size) scan_packed(b, size, where);
@@ -301,6 +316,8 @@ static void scan_file(const char *path, uint64_t size, int where) {
     }
     uint8_t *b = malloc(CHUNK + KEEP);
     size_t have = 0, start = 0;
+    src.kind = PLACE_FILE;
+    src.off = 0;
     for (bool eof = !b; !eof;) {
         size_t got = fread(b + have, 1, CHUNK + KEEP - have, f);
         eof = got < CHUNK + KEEP - have;
@@ -308,7 +325,7 @@ static void scan_file(const char *path, uint64_t size, int where) {
         bytes_read += got;
         size_t lim = eof ? have : have - KEEP;
         scan(b, start, lim, have, where);
-        if (!eof) { memmove(b, b + lim - CTRL, have - lim + CTRL); have -= lim - CTRL; start = CTRL; }
+        if (!eof) { memmove(b, b + lim - CTRL, have - lim + CTRL); have -= lim - CTRL; src.off += lim - CTRL; start = CTRL; }
     }
     free(b);
     fclose(f);
@@ -321,7 +338,11 @@ static void scan_archive(const char *dir, int where) {
     snprintf(p1, sizeof p1, "%s/DATA1.bin", dir);
     FILE *i = fopen(p0, "rb"), *d = fopen(p1, "rb");
     uint8_t e[32];
-    while (i && d && fread(e, sizeof e, 1, i) == 1) {
+    size_t rn = strlen(root);
+    for (uint32_t k = 0; i && d && fread(e, sizeof e, 1, i) == 1; k++) {
+        snprintf(src.file, sizeof src.file, "%s", !strncmp(dir, root, rn) ? dir + rn : dir);
+        src.kind = PLACE_ARCHIVE;
+        src.entry = k;
         uint64_t off = rd64(e), packed = rd64(e + 16);
         if (!rd64(e + 24) || packed < 16 || packed > (256u << 20)) continue;
         uint8_t *b = malloc(packed);
@@ -384,7 +405,6 @@ static void report(void) {
         hit[0], all[0], hit[1], all[1], hit[2], all[2], plain, packed, prog, dlc, used_full ? " (list full)" : "");
 }
 
-static char root[1024];
 static uint8_t *mod_copy[4][3];  // (the program's sections, copied at the start: a reboot wipes them)
 static size_t mod_size[4][3];
 
@@ -636,6 +656,109 @@ static void *cov_main(void *arg) {
     return NULL;
 }
 
+static void find_root(void) {
+    const char *r = g_romfs_dir ? g_romfs_dir : "extracted/romfs";
+    size_t l = strlen(r);
+    while (l && (r[l - 1] == '/' || r[l - 1] == '\\')) l--;
+    while (l && r[l - 1] != '/' && r[l - 1] != '\\') l--;
+    snprintf(root, sizeof root, "%.*s", (int)l, r);
+}
+
+// ---- for shaderlist.c
+size_t vk_shader_code_size(const uint8_t *code, size_t max, int stage) { return code_size(code, max, stage); }
+uint64_t vk_shader_code_hash(const uint8_t *code, size_t n, int stage) { return code_hash(code, n, stage); }
+
+// The program's shaders with their places (the renderer's thread, at the start)
+void vk_find_shaders_program(void (*fn)(uint64_t, int, const ShaderPlace *)) {
+    sink = fn;
+    for (int i = 0; i < g_nmodules; i++) {
+        const Module *m = &g_modules[i];
+        const uint64_t sec[3][2] = {{m->text_off, m->text_size}, {m->ro_off, m->ro_size}, {m->data_off, m->data_size}};
+        for (int k = 0; k < 3; k++) {
+            src = (ShaderPlace){.kind = PLACE_PROGRAM, .entry = (uint32_t)i, .off = sec[k][0]};
+            scan((const uint8_t *)(uintptr_t)m->base + sec[k][0], 0, sec[k][1], sec[k][1], IN_PROGRAM);
+        }
+    }
+    sink = NULL;
+}
+// All the files' (a thread: a minute or more)
+void vk_find_shaders_files(void (*fn)(uint64_t, int, const ShaderPlace *)) {
+    find_root();
+    sink = fn;
+    char dir[1100];
+    snprintf(dir, sizeof dir, "%sromfs", root);
+    walk(dir, 0, IN_ROMFS);
+    snprintf(dir, sizeof dir, "%sdlc", root);
+    walk(dir, 0, IN_DLC);
+    sink = NULL;
+}
+
+// The bytes at a place, up to want (less at the end of what it's in), NULL if they can't be read. What was unpacked last
+// is kept: ask in the order of places. at NULL: free it. One thread.
+uint8_t *vk_read_place(const ShaderPlace *at, size_t want, size_t *got) {
+    static uint8_t *u;
+    static size_t un;
+    static ShaderPlace last;
+    if (!at) { free(u); u = NULL; return NULL; }
+    uint8_t *out = calloc(1, want);
+    *got = 0;
+    if (!out) return NULL;
+    if (at->kind == PLACE_PROGRAM) {
+        if (at->entry < (uint32_t)g_nmodules && at->off < g_modules[at->entry].size) {
+            const Module *m = &g_modules[at->entry];  // (within its section: between them nothing may be mapped)
+            const uint64_t sec[3][2] = {{m->text_off, m->text_size}, {m->ro_off, m->ro_size}, {m->data_off, m->data_size}};
+            for (int k = 0; k < 3; k++)
+                if (at->off >= sec[k][0] && at->off < sec[k][0] + sec[k][1]) {
+                    uint64_t have = sec[k][0] + sec[k][1] - at->off;
+                    *got = have < want ? (size_t)have : want;
+                    memcpy(out, (const uint8_t *)(uintptr_t)m->base + at->off, *got);
+                }
+        }
+    } else {
+        find_root();
+        char path[1300];
+        if (at->kind == PLACE_FILE) {
+            snprintf(path, sizeof path, "%s%s", root, at->file);
+            FILE *f = fopen(path, "rb");
+            if (f && !fseeko(f, (off_t)at->off, SEEK_SET)) *got = fread(out, 1, want, f);
+            if (f) fclose(f);
+        } else {
+            if (!u || last.kind != at->kind || last.entry != at->entry || strcmp(last.file, at->file)) {
+                free(u);
+                u = NULL;
+                last = *at;
+                uint64_t off = 0, size = 0;
+                uint8_t e[32];
+                bool ok = true;
+                if (at->kind == PLACE_ARCHIVE) {
+                    snprintf(path, sizeof path, "%s%s/DATA0.bin", root, at->file);
+                    FILE *i = fopen(path, "rb");
+                    ok = i && !fseeko(i, (off_t)at->entry * 32, SEEK_SET) && fread(e, sizeof e, 1, i) == 1;
+                    if (i) fclose(i);
+                    if (ok) { off = rd64(e); size = rd64(e + 16); }
+                    snprintf(path, sizeof path, "%s%s/DATA1.bin", root, at->file);
+                } else {
+                    snprintf(path, sizeof path, "%s%s", root, at->file);
+                    struct stat sb;
+                    ok = !stat(path, &sb);
+                    size = ok ? (uint64_t)sb.st_size : 0;
+                }
+                FILE *f = ok && size >= 16 && size <= (256u << 20) ? fopen(path, "rb") : NULL;
+                uint8_t *b = f ? malloc(size) : NULL;
+                if (b && !fseeko(f, (off_t)off, SEEK_SET) && fread(b, 1, size, f) == size) u = kt_unpack(b, size, &un, NULL);
+                free(b);
+                if (f) fclose(f);
+            }
+            if (u && at->off < un) {
+                *got = un - at->off < want ? un - (size_t)at->off : want;
+                memcpy(out, u + at->off, *got);
+            }
+        }
+    }
+    if (!*got) { free(out); return NULL; }
+    return out;
+}
+
 // ---- called by the renderer's thread (exec.c), at a shader's first use
 void vk_coverage_shader(uint64_t code, uint64_t const_offset, int stage) {
     static int on = -1;
@@ -644,11 +767,7 @@ void vk_coverage_shader(uint64_t code, uint64_t const_offset, int stage) {
         on = e && atoi(e) && (found = calloc(FOUND_CAP, sizeof *found));
         if (on) {
             cov_t0 = SDL_GetTicksNS();
-            const char *r = g_romfs_dir ? g_romfs_dir : "extracted/romfs";
-            size_t l = strlen(r);
-            while (l && (r[l - 1] == '/' || r[l - 1] == '\\')) l--;
-            while (l && r[l - 1] != '/' && r[l - 1] != '\\') l--;  // (the folder holding romfs/ and dlc/)
-            snprintf(root, sizeof root, "%.*s", (int)l, r);
+            find_root();
             for (int i = 0; i < g_nmodules; i++) {  // (here, not on the thread: a reboot wipes them)
                 const Module *m = &g_modules[i];
                 const uint8_t *b = (const uint8_t *)(uintptr_t)m->base;

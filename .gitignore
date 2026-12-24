@@ -19,6 +19,7 @@ generated-*/
 # build output, caches, saves and settings
 build/
 /cache/
+/shader-list.bin*
 save/
 /larecomp.ini
 /fe3hrecomp.ini

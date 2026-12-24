@@ -222,7 +222,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   the first time from empty caches.
 - **0185, defaults:** `LARECOMP_CS_PREBUILD`, `LARECOMP_SCF_BAR` and `LARECOMP_SCF_BRX` on for NVIDIA's and AMD's own driver
   on Windows (`g_vk.cs_tested`), `=0` turns each off; off under Wine / Proton, on Linux, RADV and Intel (not tested).
-  0184's order (the 3,760 ones ready within seconds) is seen on the laptop only; an older AMD card not at all: RX 6800
+  0184's order (the 3,760 ones ready within seconds) is not seen on an older AMD card: RX 6800
   XT before a release. Also:
   - The two SCF switches changed every shader's cache key; now only that of shaders with a BAR / BRX. Otherwise the
     new defaults would have thrown away every player's saved translations and prewarm.
@@ -230,6 +230,18 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     longer prebuilt at launch.
   - Very large compute shaders are skipped before being translated: 162 and 198 ms hitches in the laptop's first battle
     (134 and 163 ms of it translation; about 20 ms in run 2, with the translations cached). Not measured yet.
+- **0185 run (RX 9070, both caches empty, no switches):** validated there. All built 24 s after the start, about 35 s before
+  the battle; every prebuilt shader ready at first use, the 3,760 ones too. Longest frame at the first big effects 71 ms
+  (run C 127), at the second group 20 ms (122): skipping before translating removed those hitches (not rerun on the
+  laptop). Peak commit 6.5 GB, no errors; onerag90: effects fine, only the gambit cut-in incomplete the first time. Left:
+  hitches of 60-85 ms waiting for vertex / fragment pipelines, 40 s of those built in play.
+- **0186, the shader list (test, off; `shaderlist.c`, `list_*` in exec.c):** `LARECOMP_SHADER_LIST=record` notes every
+  vertex / fragment program and pipeline a session uses (the prewarm is off meanwhile), searches the files for each shader's
+  place and writes `shader-list.bin` (project folder or next to the exe, outside `cache`, ignored by git): code hashes,
+  places, sizes, keys and pipeline states, no code. `=1` reads the shaders from the player's files at the first draw,
+  translates them and builds everything on one worker in the order first used; a draw that needs one has it built at
+  once. Same make of graphics card only so far (depth formats differ between them). Tested on made-up files and a
+  stand-in driver. Check: from empty caches, is the first gambit cut-in complete? No clear gain, no list.
 - **After 0182, if it works:** the very large ones as a group (structured, Batch B switches), none used until all are
   built: that was the cause of the light patches. AMD first; NVIDIA's build times and memory are a separate problem.
 
