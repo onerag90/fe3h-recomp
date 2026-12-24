@@ -11,6 +11,7 @@ enum { PLACE_NONE, PLACE_PROGRAM, PLACE_FILE, PLACE_ARCHIVE, PLACE_PACKED_FILE }
 typedef struct { uint32_t kind, entry; uint64_t off; char file[112]; } ShaderPlace;
 size_t vk_shader_code_size(const uint8_t *code, size_t max, int stage);
 uint64_t vk_shader_code_hash(const uint8_t *code, size_t n, int stage);
-void vk_find_shaders_program(void (*fn)(uint64_t h, int stage, const ShaderPlace *at));
-void vk_find_shaders_files(void (*fn)(uint64_t h, int stage, const ShaderPlace *at));
+typedef void (*ShaderFound)(uint64_t h, int stage, size_t n, size_t max, const ShaderPlace *at);  // (n: code bytes; max: its constants' start)
+void vk_find_shaders_program(ShaderFound fn);
+void vk_find_shaders_files(ShaderFound fn);
 uint8_t *vk_read_place(const ShaderPlace *at, size_t want, size_t *got);

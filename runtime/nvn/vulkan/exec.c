@@ -1748,6 +1748,7 @@ static void save_glsl(const char *src, uint64_t addr, const char *suffix) {
 #endif
 #define XLAT_MAGIC 0x54414C58u  // "XLAT"
 
+static __thread bool xlat_old_brx;  // (list_match: keyed as before SCF_BAR / SCF_BRX were on by default)
 static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const ShaderKey *key) {
     uint64_t h = 0xcbf29ce484222325ull;
     for (const char *p = TRANSLATOR_ID; *p; p++) { h ^= (uint8_t)*p; h *= 0x100000001B3ull; }
@@ -1779,9 +1780,9 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
             brx |= (w & 0xfff0000000000000ull) == 0xe250000000000000ull;
         }
         extern bool scf_bar;
-        if (scf_bar && bar) scf = (scf ^ 0x53424152ull) * 0x100000001B3ull;
+        if (scf_bar && bar && !xlat_old_brx) scf = (scf ^ 0x53424152ull) * 0x100000001B3ull;
         extern bool scf_brx;  // (LARECOMP_SCF_BRX=1)
-        if (scf_brx && brx) scf = (scf ^ 0x53425258ull) * 0x100000001B3ull;
+        if (scf_brx && brx && !xlat_old_brx) scf = (scf ^ 0x53425258ull) * 0x100000001B3ull;
         extern uint64_t scf_brx_only[16];
         extern int scf_brx_nonly;
         for (int i = 0; brx && i < scf_brx_nonly; i++) scf = (scf ^ scf_brx_only[i]) * 0x100000001B3ull;
@@ -3241,9 +3242,162 @@ static void list_apply(void) {  // (the drawing thread, once)
     if (nlist_jobs) run_job_at(list_build, NULL, true);
 }
 
+// ---- =convert: which shaders and keys the records of cache/warm.bin belong to. A record has everything but that: its
+// translations' cache hashes (of the code and the key), and the pipeline's state, which holds most of the key: the vertex
+// inputs' and color outputs' kinds. So every shader of the game is hashed with every key the records call for, and what
+// comes out is looked up. Not in the state, so tried: integer vertex inputs the shader doesn't use (they are in the key
+// all the same), and the fragment shader's 1D slots bound to buffer textures.
+static uint8_t vk_kind(VkFormat f) {  // 0 float, 1 signed, 2 unsigned (as attr_kind / rt_kind)
+    static const uint8_t u[] = {13, 20, 27, 34, 41, 48, 55, 62, 68, 74, 81, 88, 95, 98, 101, 104, 107};  // (each _UINT; _SINT after it)
+    for (size_t i = 0; i < sizeof u; i++) if ((int)f == u[i] || (int)f == u[i] + 1) return (int)f == u[i] ? 2 : 1;
+    return 0;
+}
+
+typedef struct { uint64_t xh; int sh; ShaderKey key; } ListHit;  // (a wanted translation; sh -1: not found yet)
+static ListHit *hit_tab;
+static uint32_t hit_cap;
+static ListHit *hit_slot(uint64_t xh) {
+    uint32_t i = (uint32_t)(xh ^ (xh >> 29)) & (hit_cap - 1);
+    while (hit_tab[i].xh && hit_tab[i].xh != xh) i = (i + 1) & (hit_cap - 1);
+    return &hit_tab[i];
+}
+static int hit_try(const FoundShader *f, int i, const ShaderKey *k, bool old) {
+    int n = 0;
+    for (int o = 0; o <= (int)old; o++) {
+        xlat_old_brx = o;
+        uint64_t xh = xlat_key(f[i].code, f[i].s.max, (int)f[i].s.stage, k);
+        ListHit *h = xh ? hit_slot(xh) : NULL;
+        if (h && h->xh && h->sh < 0) { h->sh = i; h->key = *k; n++; }
+    }
+    xlat_old_brx = false;
+    return n;
+}
+static int key_add(ShaderKey *keys, int n, int cap, const ShaderKey *k) {
+    for (int i = 0; i < n; i++) if (!memcmp(&keys[i], k, sizeof *k)) return n;
+    if (n < cap) keys[n++] = *k;
+    return n;
+}
+
+static void list_match(const FoundShader *f, int nf) {  // (its own thread; the game goes on)
+    enum { KEYS = 8192, PAIRS = 8 };
+    uint64_t t0 = SDL_GetTicksNS();
+    FILE *file = fopen(warm_path(false), "rb");
+    uint32_t hdr[4] = {0};
+    if (!file || fread(hdr, sizeof hdr, 1, file) != 1 || hdr[0] != WARM_MAGIC || hdr[1] != WARM_VERSION || hdr[2] != sizeof(WarmRec)) {
+        LOG("[list] convert: no usable %s\n", warm_path(false));
+        if (file) fclose(file);
+        return;
+    }
+    WarmRec *r = malloc(WARM_PIPES * sizeof *r);
+    int nr = r ? (int)fread(r, sizeof *r, WARM_PIPES, file) : 0;
+    fclose(file);
+    hit_cap = 1 << 16;
+    hit_tab = calloc(hit_cap, sizeof *hit_tab);
+    ShaderKey *vk = calloc(KEYS, sizeof *vk), *fk = calloc(KEYS, sizeof *fk);
+    if (!nr || !hit_tab || !vk || !fk) { LOG("[list] convert: nothing to convert\n"); free(r); free(hit_tab); free(vk); free(fk); return; }
+    maxwell_gmem_base = HEAP_BASE;  // (as translate_program: part of the hash)
+    maxwell_gmem_size = HEAP_MAX;
+    int nvk = 0, nfk = 0, npair = 0;
+    struct { uint8_t slot, kind; } pair[PAIRS];
+    for (int i = 0; i < nr; i++) {
+        for (int s = 0; s < 2; s++) {
+            ListHit *h = hit_slot(r[i].xh[s]);
+            if (r[i].xh[s] && !h->xh) { h->xh = r[i].xh[s]; h->sh = -1; }
+        }
+        ShaderKey v, c;
+        memset(&v, 0, sizeof v);
+        memset(&c, 0, sizeof c);
+        v.glsl = c.glsl = 1;
+        v.flip_y = c.flip_y = nvn_window_origin() == 0;
+        v.depth_minus_one = nvn_depth_mode() == 0;
+        for (int a = 0; a < 32 && !maxwell_vs_raw_attribs; a++) {
+            if (!(r[i].k.attr_mask >> a & 1) || !(v.attr_kind[a] = vk_kind((VkFormat)r[i].k.attr_fmt[a]))) continue;
+            bool have = false;
+            for (int p = 0; p < npair; p++) have |= pair[p].slot == a && pair[p].kind == v.attr_kind[a];
+            if (!have && npair < PAIRS) { pair[npair].slot = (uint8_t)a; pair[npair++].kind = v.attr_kind[a]; }
+        }
+        for (uint32_t a = 0; a < r[i].k.ncolor && a < 8; a++) c.rt_kind[a] = vk_kind(r[i].k.color[a]);
+        c.vs_out_mask = r[i].vs_out_mask;
+        nvk = key_add(vk, nvk, KEYS, &v);
+        nfk = key_add(fk, nfk, KEYS, &c);
+    }
+    int nv = 0, ns[2] = {0}, hits[2][2] = {{0}}, want[2] = {0};
+    for (int i = 0; i < nf; i++) ns[f[i].s.stage == STAGE_FRAGMENT]++;
+    for (int i = 0; i < nf; i++) {  // the keys as the states say
+        bool frag = f[i].s.stage == STAGE_FRAGMENT;
+        const ShaderKey *k = frag ? fk : vk;
+        bool jump = !maxwell_input_size(f[i].code, f[i].s.max, (int)f[i].s.stage);  // (a jump table: also its key before 0185)
+        for (int j = 0; j < (frag ? nfk : nvk); j++) hits[frag][0] += hit_try(f, i, &k[j], jump);
+    }
+    int left[2] = {0};  // (each second try only if something is still missing)
+    for (int i = 0; i < nr; i++) for (int s = 0; s < 2; s++) left[s] += hit_slot(r[i].xh[s])->sh < 0;
+    int nbase = nvk;  // vertex shaders again, with integer inputs they don't use added
+    for (int j = 0; j < nbase && left[0]; j++)
+        for (uint32_t m = 1; m < 1u << npair; m++) {
+            ShaderKey k = vk[j];
+            bool ok = true;
+            for (int p = 0; p < npair; p++)
+                if (m >> p & 1) { if (k.attr_kind[pair[p].slot]) ok = false; else k.attr_kind[pair[p].slot] = pair[p].kind; }
+            if (ok) nvk = key_add(vk, nvk, KEYS, &k);
+        }
+    for (int i = 0; i < nf; i++) {
+        if (f[i].s.stage != STAGE_VERTEX || !maxwell_input_size(f[i].code, f[i].s.max, STAGE_VERTEX)) continue;
+        for (int j = nbase; j < nvk; j++) hits[0][1] += hit_try(f, i, &vk[j], false);
+    }
+    for (int i = 0; i < nf; i++) {  // fragment shaders again, with buffer textures in their 1D slots
+        if (f[i].s.stage != STAGE_FRAGMENT || !left[1]) continue;
+        ShaderKey k = fk[0];
+        k.vs_out_mask = ~0u;
+        pthread_mutex_lock(&translate_lock);
+        ShaderInfo *si = maxwell_translate(f[i].code, f[i].s.max, STAGE_FRAGMENT, &k);
+        pthread_mutex_unlock(&translate_lock);
+        uint32_t m = 0;
+        for (int t = 0; si->msl && t < si->ntex && t < 32; t++)
+            if (si->tex[t].type == TEXTYPE_1D && !si->tex[t].is_image) m |= 1u << t;
+        maxwell_free(si);
+        if (!m) continue;
+        nv++;
+        bool few = __builtin_popcount(m) <= 4;
+        for (uint32_t s = m; s; s = few ? (s - 1) & m : 0)  // (all of them bound, then each part of them)
+            for (int j = 0; j < nfk; j++) { k = fk[j]; key_set_buf_mask(&k, s); hits[1][1] += hit_try(f, i, &k, false); }
+    }
+    int nmiss[3] = {0}, npipe = 0;
+    for (int i = 0; i < nr; i++) {
+        const ListHit *v = hit_slot(r[i].xh[0]), *g = hit_slot(r[i].xh[1]);
+        if (v->sh < 0 || g->sh < 0) { nmiss[v->sh >= 0 ? 1 : g->sh >= 0 ? 0 : 2]++; continue; }
+        const ListShader *a = &f[v->sh].s, *b = &f[g->sh].s;
+        const uint64_t h[2] = {a->h, b->h};
+        const uint32_t n[2] = {a->n, b->n}, max[2] = {a->max, b->max};
+        ShaderKey k = g->key;
+        k.vs_out_mask = 0;  // (as recorded: worked out again when used)
+        if (key_buf_mask(&k)) {  // (the draw asks for the program without buffer textures first)
+            ShaderKey base = k;
+            key_set_buf_mask(&base, 0);
+            vk_list_note_prog(h, n, max, &v->key, &base);
+        }
+        PipeKey pk = r[i].k;
+        pk.prog = NULL;
+        for (uint32_t c = pk.ncolor; c < 8; c++) pk.color[c] = VK_FORMAT_UNDEFINED;  // (as warm_start cleans old records)
+        vk_list_note_pipe(vk_list_note_prog(h, n, max, &v->key, &k), &pk);
+        npipe++;
+    }
+    for (uint32_t i = 0; i < hit_cap; i++) want[0] += hit_tab[i].xh != 0;
+    LOG("[list] convert: %d pipelines in %s, %d different translations; %d vertex and %d fragment shaders in the game, tried with %d "
+        "and %d keys\n", nr, warm_path(false), want[0], ns[0], ns[1], nvk, nfk);
+    LOG("[list] convert: found %d vertex (%d with unused integer inputs) and %d fragment translations (%d with buffer textures; %d "
+        "shaders can have them)\n", hits[0][0] + hits[0][1], hits[0][1], hits[1][0] + hits[1][1], hits[1][1], nv);
+    LOG("[list] convert: %d of %d pipelines converted; without a shader: %d vertex, %d fragment, %d both; %.1f s\n", npipe, nr,
+        nmiss[0], nmiss[1], nmiss[2], (SDL_GetTicksNS() - t0) / 1e9);
+    free(r);
+    free(hit_tab);
+    free(vk);
+    free(fk);
+}
+
 static void list_start(void) {  // (the drawing thread, at the first draw)
     if (!vk_list_mode()) return;
     if (vk_list_mode() == 2) { vk_list_record_start(sizeof(PipeKey), g_vk.props.vendorID, list_flags()); return; }
+    if (vk_list_mode() == 3) { vk_list_convert_start(sizeof(PipeKey), g_vk.props.vendorID, list_flags(), list_match); return; }
     if (warm_off() || maxwell_dbg_code) { LOG("[list] not used: the prewarm is off\n"); return; }
     list_t0 = SDL_GetTicksNS();
     if (!vk_list_load(&list, sizeof(PipeKey), g_vk.props.vendorID, list_flags())) return;

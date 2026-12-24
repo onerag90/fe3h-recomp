@@ -89,13 +89,13 @@ static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v;
 static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
 
 // (shaderlist.c) with a sink set, on its thread, what the scan finds goes there with its place instead
-static __thread void (*sink)(uint64_t h, int stage, const ShaderPlace *at);
+static __thread ShaderFound sink;
 static __thread ShaderPlace src;  // (what is being scanned; off: where the buffer starts in it)
-static void emit(uint64_t h, int stage, size_t pos, int where) {
+static void emit(uint64_t h, int stage, size_t n, size_t max, size_t pos, int where) {
     if (!sink) { found_add(h, where); return; }
     ShaderPlace at = src;
     at.off += pos;
-    sink(h, stage, &at);
+    sink(h, stage, n, max, &at);
 }
 
 // ---- shaders in a buffer: those whose marker starts in [start, lim), read up to have
@@ -114,7 +114,7 @@ static void scan(const uint8_t *b, size_t start, size_t lim, size_t have, int wh
         if (max > have - p) max = have - p;
         int stage = type == 1 ? STAGE_VERTEX : STAGE_FRAGMENT;
         size_t n = code_size(q, max, stage);
-        if (n) emit(code_hash(q, n, stage), stage, p, where);
+        if (n) emit(code_hash(q, n, stage), stage, n, max, p, where);
     }
     for (size_t p = start; p < lim && p + CTRL + 8 <= have; p++) {  // compute: its control section only
         const uint8_t *q = memchr(b + p, 0x34, lim - p);
@@ -124,7 +124,7 @@ static void scan(const uint8_t *b, size_t start, size_t lim, size_t have, int wh
         size_t max = rd32(q + 0x700) ? rd32(q + 0x700) : CODE_MAX;
         if (max > have - p - CTRL_CS) max = have - p - CTRL_CS;
         size_t n = code_size(q + CTRL_CS, max, STAGE_COMPUTE);
-        if (n) emit(code_hash(q + CTRL_CS, n, STAGE_COMPUTE), STAGE_COMPUTE, p + CTRL_CS, where);
+        if (n) emit(code_hash(q + CTRL_CS, n, STAGE_COMPUTE), STAGE_COMPUTE, n, max, p + CTRL_CS, where);
     }
 }
 
@@ -669,7 +669,7 @@ size_t vk_shader_code_size(const uint8_t *code, size_t max, int stage) { return 
 uint64_t vk_shader_code_hash(const uint8_t *code, size_t n, int stage) { return code_hash(code, n, stage); }
 
 // The program's shaders with their places (the renderer's thread, at the start)
-void vk_find_shaders_program(void (*fn)(uint64_t, int, const ShaderPlace *)) {
+void vk_find_shaders_program(ShaderFound fn) {
     sink = fn;
     for (int i = 0; i < g_nmodules; i++) {
         const Module *m = &g_modules[i];
@@ -682,7 +682,7 @@ void vk_find_shaders_program(void (*fn)(uint64_t, int, const ShaderPlace *)) {
     sink = NULL;
 }
 // All the files' (a thread: a minute or more)
-void vk_find_shaders_files(void (*fn)(uint64_t, int, const ShaderPlace *)) {
+void vk_find_shaders_files(ShaderFound fn) {
     find_root();
     sink = fn;
     char dir[1100];

@@ -7,7 +7,8 @@
 //
 // =record: the prewarm is off (every program the game uses is then made, and noted, anew; the caches keep that quick).
 // The files are searched once for every shader's place (a minute or so), then the list is written every few seconds
-// while it grows. An existing list is added to. =1: exec.c list_start reads it at the first draw.
+// while it grows. An existing list is added to. =convert: the same from the prewarm's records of earlier sessions, without
+// playing again: exec.c list_match works out which shaders they belong to. =1: exec.c list_start reads it at the first draw.
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,7 +30,7 @@ int vk_list_mode(void) {
     static int m = -1;
     if (m < 0) {
         const char *e = getenv("LARECOMP_SHADER_LIST");
-        m = !e ? 0 : !strcmp(e, "record") ? 2 : atoi(e) != 0;
+        m = !e ? 0 : !strcmp(e, "record") ? 2 : !strcmp(e, "convert") ? 3 : atoi(e) != 0;
     }
     return m;
 }
@@ -85,14 +86,14 @@ static bool rec_on, rec_dirty, rec_full;
 static pthread_mutex_t rec_lock = PTHREAD_MUTEX_INITIALIZER;
 
 #define PLACES (1 << 17)  // every shader found in the files, by hash (open addressing)
-static struct { uint64_t h; ShaderPlace at; } *places;
+static struct { uint64_t h; uint32_t n, max; int stage; ShaderPlace at; uint8_t *code; } *places;  // (code: only to convert)
 static int nplaces;
 static uint32_t place_slot(uint64_t h) {
     uint32_t i = (uint32_t)(h ^ (h >> 31)) & (PLACES - 1);
     while (places[i].h && places[i].h != h) i = (i + 1) & (PLACES - 1);
     return i;
 }
-static void place_add(uint64_t h, int stage, const ShaderPlace *at) {
+static void place_add(uint64_t h, int stage, size_t n, size_t max, const ShaderPlace *at) {
     if (stage != STAGE_VERTEX && stage != STAGE_FRAGMENT) return;
     uint32_t i = place_slot(h);
     if (!places[i].h) {
@@ -101,6 +102,9 @@ static void place_add(uint64_t h, int stage, const ShaderPlace *at) {
         places[i].h = h;
     } else if (places[i].at.kind <= at->kind) return;  // (the quicker one to read: program, file, packed)
     places[i].at = *at;
+    places[i].n = (uint32_t)n;
+    places[i].max = (uint32_t)max;
+    places[i].stage = stage;
 }
 
 static int rec_shader(uint64_t h, int stage, uint32_t n, uint32_t max) {
@@ -178,25 +182,91 @@ static void *rec_main(void *arg) {
     return NULL;
 }
 
-void vk_list_record_start(uint32_t key_size, uint32_t vendor, uint32_t flags) {
+static bool rec_begin(uint32_t key_size, uint32_t vendor, uint32_t flags, bool *more) {
     const char *why;
     rec_key = key_size;
     rec_vendor = vendor;
     rec_flags = flags;
-    bool more = read_all(&rec, key_size, vendor, flags, &why);
-    if (!more) {
+    *more = read_all(&rec, key_size, vendor, flags, &why);
+    if (!*more) {
         rec.sh = calloc(MAX_SH, sizeof *rec.sh);
         rec.pr = calloc(MAX_PR, sizeof *rec.pr);
         rec.pipe_prog = calloc(MAX_PIPE, sizeof *rec.pipe_prog);
         rec.pipe_key = calloc(MAX_PIPE, key_size);
     }
     places = calloc(PLACES, sizeof *places);
-    if (!places || !rec.sh || !rec.pr || !rec.pipe_prog || !rec.pipe_key) { LOG("[list] out of memory: not recording\n"); return; }
+    if (!places || !rec.sh || !rec.pr || !rec.pipe_prog || !rec.pipe_key) { LOG("[list] out of memory\n"); return false; }
     vk_find_shaders_program(place_add);
-    rec_on = true;
+    return rec_on = true;
+}
+
+void vk_list_record_start(uint32_t key_size, uint32_t vendor, uint32_t flags) {
+    bool more;
+    if (!rec_begin(key_size, vendor, flags, &more)) return;
     LOG("[list] LARECOMP_SHADER_LIST=record: %s; searching the game files (the list is written after that)\n",
         more ? "adding to shader-list.bin" : "a new shader-list.bin");
     pthread_t th;
     if (pthread_create(&th, NULL, rec_main, NULL)) { LOG("[list] couldn't start its thread\n"); rec_on = false; }
+    else pthread_detach(th);
+}
+
+// ---- converting
+static void (*conv_match)(const FoundShader *f, int n);
+#define CONST_ROOM 0x2000  // (read past the code: jump tables are in the constants)
+
+static uint8_t *place_read(int i) {
+    size_t got = 0;
+    uint8_t *c = vk_read_place(&places[i].at, (size_t)places[i].max + CONST_ROOM, &got);
+    if (c && got >= places[i].n && vk_shader_code_hash(c, places[i].n, places[i].stage) == places[i].h) return c;
+    free(c);
+    return NULL;
+}
+
+static int place_cmp(const void *a, const void *b) {
+    const ShaderPlace *x = &places[*(const int *)a].at, *y = &places[*(const int *)b].at;
+    if (x->kind != y->kind) return x->kind < y->kind ? -1 : 1;
+    int c = strcmp(x->file, y->file);
+    if (c) return c;
+    if (x->entry != y->entry) return x->entry < y->entry ? -1 : 1;
+    return x->off < y->off ? -1 : x->off > y->off;
+}
+
+static void *conv_main(void *arg) {
+    (void)arg;
+    uint64_t t0 = SDL_GetTicksNS();
+    vk_find_shaders_files(place_add);
+    int *order = malloc(((size_t)nplaces + 1) * sizeof *order), n = 0, nf = 0;
+    FoundShader *f = calloc((size_t)nplaces + 1, sizeof *f);
+    if (!order || !f) { LOG("[list] convert: out of memory\n"); return NULL; }
+    for (int i = 0; i < PLACES; i++) if (places[i].h) order[n++] = i;
+    qsort(order, (size_t)n, sizeof *order, place_cmp);
+    for (int k = 0; k < n; k++) {
+        int i = order[k];
+        uint8_t *c = places[i].code ? places[i].code : place_read(i);
+        if (!c) continue;
+        f[nf++] = (FoundShader){{.h = places[i].h, .stage = (uint32_t)places[i].stage, .n = places[i].n, .max = places[i].max,
+                                 .at = places[i].at}, c};
+    }
+    vk_read_place(NULL, 0, NULL);
+    LOG("[list] convert: files searched in %.0f s: %d different shaders, %d read\n", (SDL_GetTicksNS() - t0) / 1e9, n, nf);
+    conv_match(f, nf);
+    rec_save();
+    LOG("[list] convert: done, %.0f s in all\n", (SDL_GetTicksNS() - t0) / 1e9);
+    for (int i = 0; i < nf; i++) free(f[i].code);
+    free(f);
+    free(order);
+    return NULL;
+}
+
+void vk_list_convert_start(uint32_t key_size, uint32_t vendor, uint32_t flags, void (*match)(const FoundShader *f, int n)) {
+    bool more;
+    if (!rec_begin(key_size, vendor, flags, &more)) return;
+    for (int i = 0; i < PLACES; i++)  // (here: a reboot wipes the program)
+        if (places[i].h && places[i].at.kind == PLACE_PROGRAM) places[i].code = place_read(i);
+    conv_match = match;
+    LOG("[list] LARECOMP_SHADER_LIST=convert: %s; searching the game files first\n",
+        more ? "adding to shader-list.bin" : "a new shader-list.bin");
+    pthread_t th;
+    if (pthread_create(&th, NULL, conv_main, NULL)) LOG("[list] couldn't start its thread\n");
     else pthread_detach(th);
 }

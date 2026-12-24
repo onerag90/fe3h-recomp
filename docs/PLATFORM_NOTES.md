@@ -242,6 +242,19 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   translates them and builds everything on one worker in the order first used; a draw that needs one has it built at
   once. Same make of graphics card only so far (depth formats differ between them). Tested on made-up files and a
   stand-in driver. Check: from empty caches, is the first gambit cut-in complete? No clear gain, no list.
+- **0186 runs (RX 9070; one battle recorded, then both caches empty with the list):** the list works. 150 of 156 programs
+  and 223 pipelines built 37 s after the start, on one worker, about 20 s before the battle; onerag90: the gambit cut-in
+  complete the first time (outlines before). By t=138, against the 0185 run (same battle, no list): pipelines built in
+  play 42 (2.2 s) against 232 (37.2 s); draws skipped for pipelines 357 against 11,785; 2 s intervals with a frame of
+  50 ms or more after loading 2 of 58 against 18. Peak commit 6.5 GB both. The start screen wasn't held up. 6 of 196 shaders
+  (1 vertex, 5 fragment) aren't in the files.
+- **0187 `LARECOMP_SHADER_LIST=convert`:** adds what `cache/warm.bin` holds from earlier sessions to the list, without
+  playing again. Its records lack only the shaders they belong to: every vertex / fragment shader in the files is hashed
+  with every key the records call for and looked up among their translations' hashes (`list_match`). Tested on made-up files
+  against a recorded list: the same, but for shaders not in the files; buffer-texture variants not covered by that test.
+  Not run on the real cache yet (about 3,450 pipelines).
+- **Open before players could get a list:** thousands of pipelines take minutes on one worker (0186: about 6 a second);
+  other makes of card (depth formats: D32 stands in for D24 on AMD); what a list for release should cover.
 - **After 0182, if it works:** the very large ones as a group (structured, Batch B switches), none used until all are
   built: that was the cause of the light patches. AMD first; NVIDIA's build times and memory are a separate problem.
 
