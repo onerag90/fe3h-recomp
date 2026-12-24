@@ -274,10 +274,13 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     Recording with the prewarm on works: file search 43 s in the background, no frame over 31 ms while it ran except
     at two loading screens. The list went from 216 programs / 362 pipelines to 229 / 382, so most of what this session used was in it.
     Setting a cache aside in `cache/previous` has not happened in the game yet (needs a translator change).
-- **Monastery NPC mesh detail seemed to do nothing (onerag90, RX 9070):** open. The patched code is in his generated game
-  code at all three places. The setting is read once at launch: going back to the start screen doesn't apply it, only
-  quitting does. 0189 logs whether it's on in this session, and with `LARECOMP_NPC_DETAIL_LOG=1` how many characters
-  it catches.
+- **Monastery NPC mesh detail stops working during a session (onerag90, RX 9070):** open. Right after loading, characters
+  have their outlines far away; after a lap round the Monastery they don't, closer up. 0189's log shows it: characters
+  are recognised for the first two minutes (up to 6,400 checks in 10 s), then none at all for the rest of the session
+  (over two minutes), while 3,500-5,800 checks per 10 s are of character models it doesn't recognise. So one of
+  `monastery_npc_check`'s conditions no longer holds after a while. 0190 logs which (`LARECOMP_NPC_DETAIL_LOG=1`), and
+  `LARECOMP_NPC_DETAIL_WIDE=1` (test) accepts every character in the scene. The setting is read once at launch (going
+  back to the start screen doesn't apply it); that wasn't the cause here.
 - **Open before players could get a list:** thousands of pipelines take minutes on one worker (0186: about 6 a second);
   other makes of card (depth formats: D32 stands in for D24 on AMD); what a list for release should cover.
 - **After 0182, if it works:** the very large ones as a group (structured, Batch B switches), none used until all are
