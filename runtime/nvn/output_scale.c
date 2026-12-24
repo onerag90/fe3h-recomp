@@ -7,8 +7,9 @@
 //   .75x / .50x / .25x  of Match display (scaled up to the window - with MetalFX on macOS when chosen)
 //   150% / 200%    of Match display: supersampling, shrunk to the window (exec.c post_process: area filter, then
 //                  sharpening) - smooth edges at any display size, where Match display has only SMAA
-//   Dynamic        Match display, lowered in steps while the GPU can't hold 60 fps and raised again when it can
-//                  (each change reallocates the render targets: a short hitch, so it changes rarely, with hysteresis)
+//   Dynamic        Match display, lowered in steps while the GPU can't hold the target frame rate and raised again
+//                  when it can (each change reallocates the render targets: a short hitch, so it changes rarely, with
+//                  hysteresis)
 // Test overrides: LARECOMP_SCALE=<f> (render height = 1080 x f), LARECOMP_WIDE_TEST=<f> (forced shape).
 #include <math.h>
 #include <stdlib.h>
@@ -28,29 +29,39 @@ static double g_dyn_gpu_sum, g_dyn_dt_sum, g_last_t;
 static int g_dyn_n, g_dyn_gpu_n, g_dyn_good;
 static double g_dyn_cool_until, g_dyn_probe_wait = 5.0, g_dyn_probe_at;
 static double g_dyn_last_raise = -100;
+static int g_dyn_fps = 60;
 
 static void dyn_update(double now, double gpu_ms) {
-    double dt = g_last_t > 0 ? (now - g_last_t) * 1000.0 : 16.7;
+    int fps = g_settings.frame_rate > 0 ? g_settings.frame_rate : 60;
+    if (fps != g_dyn_fps) {
+        g_dyn_fps = fps;
+        g_dyn_dt_sum = g_dyn_gpu_sum = 0;
+        g_dyn_n = g_dyn_gpu_n = g_dyn_good = 0;
+    }
+    double mult = 60.0 / fps;
+    int window = fps / 2;
+    if (window < 1) window = 1;
+    double dt = g_last_t > 0 ? (now - g_last_t) * 1000.0 : 16.7 * mult;
     g_last_t = now;
     if (dt > 250) return;  // (loading, menus, a stall: not the GPU's steady state)
     g_dyn_dt_sum += dt;
     g_dyn_n++;
     if (gpu_ms >= 0) { g_dyn_gpu_sum += gpu_ms; g_dyn_gpu_n++; }
-    if (g_dyn_n < 30) return;  // decide every ~half second
+    if (g_dyn_n < window) return;  // decide every ~half second
     double avg_dt = g_dyn_dt_sum / g_dyn_n, avg_gpu = g_dyn_gpu_n ? g_dyn_gpu_sum / g_dyn_gpu_n : -1;
     g_dyn_dt_sum = g_dyn_gpu_sum = 0;
     g_dyn_n = g_dyn_gpu_n = 0;
     if (now < g_dyn_cool_until) return;
     double prev = g_dyn;
-    bool slow = avg_dt > 17.4 || (avg_gpu >= 0 && avg_gpu > 14.5);
+    bool slow = avg_dt > 17.4 * mult || (avg_gpu >= 0 && avg_gpu > 14.5 * mult);
     if (slow) {
-        g_dyn = fmax(0.5, g_dyn - (avg_dt > 22 ? 0.1 : 0.05));
+        g_dyn = fmax(0.5, g_dyn - (avg_dt > 22.0 * mult ? 0.1 : 0.05));
         g_dyn_good = 0;
         if (now - g_dyn_last_raise < 3.0) g_dyn_probe_wait = fmin(g_dyn_probe_wait * 2, 60.0);  // raised too eagerly
     } else if (g_dyn < 1.0) {
         g_dyn_good++;
         // with GPU timing: raise when there is clear headroom; without (Vulkan): probe upwards now and then
-        bool room = avg_gpu >= 0 ? avg_gpu < 10.5 && g_dyn_good >= 4 : now >= g_dyn_probe_at && g_dyn_good >= 2 * (int)g_dyn_probe_wait;
+        bool room = avg_gpu >= 0 ? avg_gpu < 10.5 * mult && g_dyn_good >= 4 : now >= g_dyn_probe_at && g_dyn_good >= 2 * (int)g_dyn_probe_wait;
         if (room) { g_dyn = fmin(1.0, g_dyn + 0.05); g_dyn_good = 0; g_dyn_last_raise = now; g_dyn_probe_at = now + g_dyn_probe_wait; }
     }
     g_dyn = round(g_dyn * 20) / 20;

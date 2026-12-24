@@ -16,6 +16,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   MilqueAndToast)
 
 ### Settings
+- **Dynamic internal resolution** now follows the selected frame rate. Previously, choosing 30 fps could lower
+  resolution to 50% even while the game held a steady 30 fps. (#74, by MilqueAndToast)
 - **Monastery NPC mesh detail** (Windows) no longer stops working after you've walked around the Monastery for a while.
 
 ## 0.2.14 (2026-12-22)
