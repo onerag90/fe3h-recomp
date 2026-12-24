@@ -4,8 +4,21 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ## Unreleased
 
-- **Vulkan:** added V-Sync to Settings > Video. Auto keeps the existing behavior. Off can reduce stutter
-  but may cause tearing.
+### Performance
+- **Windows, NVIDIA and AMD:** the shaders for battle effects are built in the background as soon as the game starts, so
+  they're ready for the first battle. Before, the largest could take over a minute on AMD, with effects missing until
+  then. `LARECOMP_CS_PREBUILD=0` turns the background build off; `LARECOMP_SCF_BAR=0 LARECOMP_SCF_BRX=0` goes back to
+  the old form of the large ones. Not on yet on the Steam Deck, Linux and Intel graphics.
+- A short hitch the first time some battle effects appear is gone.
+- After an update that changes how shaders are made, the game no longer keeps building the old version's shaders at every
+  launch. They're set aside in `cache/previous`, in case you go back, and deleted at the next such update.
+- **Sharp menus and text:** less work each frame in menus, by reusing images instead of making new ones. (#69, by
+  MilqueAndToast)
+
+### Settings
+- **Monastery NPC mesh detail** (Windows) no longer stops working after you've walked around the Monastery for a while.
+- **Vulkan:** added V-Sync to Settings > Video. Auto keeps the existing behavior. Off requests Immediate
+  presentation mode, which can reduce stutter but may cause tearing. If unsupported, it falls back to FIFO.
 
 ## 0.2.14 (2026-12-22)
 

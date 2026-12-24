@@ -374,6 +374,10 @@ static void create_device(void) {
         vkGetPhysicalDeviceProperties2(g_vk.phys, &pp2);
         g_vk.radv = dp.driverID == VK_DRIVER_ID_MESA_RADV || strstr(g_vk.props.deviceName, "RADV");
         LOG("[vk] driver: %s %s%s\n", dp.driverName, dp.driverInfo, g_vk.radv ? " (RADV)" : "");
+#ifdef _WIN32
+        g_vk.cs_tested = (dp.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY || dp.driverID == VK_DRIVER_ID_AMD_PROPRIETARY) &&
+                         !plat_wine_version();
+#endif
     }
     g_vk.gmem_lazy = gmem_lazy_wanted(f12_have.bufferDeviceAddress);
     // Depth bias in 24-bit units on float depth (DEPTH24 formats stand in as D32 on AMD): the constant term of a float
@@ -510,20 +514,21 @@ static void create_device(void) {
             while (*q == ',' || *q == ' ') q++;
         }
         if (maxwell_scf) LOG("[scf] structured control flow on (%s)\n", maxwell_scf_nonly ? "listed shaders" : "every shader");
-        {   // (test) LARECOMP_SCF_BAR=1: compute shaders with barriers can be structured too (maxwell/scf.h scf_bar)
+        {   // LARECOMP_SCF_BAR=1 / 0: compute shaders with barriers can be structured too (maxwell/scf.h scf_bar). On by
+            // default where it's tested (cs_tested); so is SCF_BRX below
             extern bool scf_bar;
             const char *sb = getenv("LARECOMP_SCF_BAR");
-            scf_bar = maxwell_scf && sb && atoi(sb) != 0;
-            if (scf_bar) LOG("[scf] barriers: structured where every lane reaches them together (LARECOMP_SCF_BAR=1)\n");
+            scf_bar = maxwell_scf && (sb && *sb ? atoi(sb) != 0 : g_vk.cs_tested);
+            if (scf_bar) LOG("[scf] barriers: structured where every lane reaches them together (LARECOMP_SCF_BAR=0: off)\n");
         }
-        {   // (test) LARECOMP_SCF_BRX=1: programs with BRX jump tables can be structured too (maxwell/scf.h scf_brx)
+        {   // LARECOMP_SCF_BRX=1 / 0: programs with BRX jump tables can be structured too (maxwell/scf.h scf_brx)
             // LARECOMP_SCF_BRX=<hash>[,<hash>...]: only those shaders (finding which one goes wrong)
             extern bool scf_brx;
             extern uint64_t scf_brx_only[16];
             extern int scf_brx_nonly;
             const char *sx = getenv("LARECOMP_SCF_BRX");
             bool list = sx && strlen(sx) > 2;
-            scf_brx = maxwell_scf && sx && (list || atoi(sx) != 0);
+            scf_brx = maxwell_scf && (sx && *sx ? list || atoi(sx) != 0 : g_vk.cs_tested);
             for (const char *q = list ? sx : NULL; q && *q && scf_brx_nonly < 16;) {
                 const char *start = q;
                 uint64_t hv = strtoull(q, (char **)&q, 16);
@@ -531,7 +536,7 @@ static void create_device(void) {
                 scf_brx_only[scf_brx_nonly++] = hv;
                 while (*q == ',' || *q == ' ') q++;
             }
-            if (scf_brx) LOG("[scf] BRX: structured where its jump table was read, in %s (LARECOMP_SCF_BRX)\n",
+            if (scf_brx) LOG("[scf] BRX: structured where its jump table was read, in %s (LARECOMP_SCF_BRX=0: off)\n",
                              scf_brx_nonly ? "the listed shaders" : "every shader");
         }
         {   // (test) LARECOMP_SCF_DUP=1: code reached with different flow stacks (a subroutine called from two places)

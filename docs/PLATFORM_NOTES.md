@@ -166,6 +166,161 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
+## Session 20 (2026-12-23 and 24): battle shaders, shader list, #69, Monastery mesh detail (0180 to 0194)
+- **Start here next time (details below):**
+  1. **Review #72** (MilqueAndToast, optional libdeflate for resource loading; check its licence and loading times) **and #73**
+     (MilqueAndToast, V-Sync setting; conflicts in one file). Neither looked at yet. Their texture locking PR, split from #69, is
+     still to come: loading times before and after, and try it against 195937.
+  2. **0195, build the shader list faster:** more than one worker while the game's own shaders leave room, earliest scenes
+     first. Then a cold test on the RX 9070 with the larger list (229 programs, 382 pipelines so far): `mv cache cache-keep`, Adrenalin's
+     Reset Shader Cache, `LARECOMP_SHADER_LIST=1`; afterwards `rm -rf cache` and `mv cache-keep cache`.
+  3. **Until then, play with `LARECOMP_SHADER_LIST=record`** in places the list doesn't have yet: battles with magic, other maps,
+     menus, cutscenes. Keep `shader-list.bin` (not in git; outside `cache`).
+  4. **NVIDIA with the list:** translate the depth formats (D32_SFLOAT_S8 / D24_S8), so one list fits both makes, then test on the
+     laptop. Then decide what a release's list should cover; no list in a release before that.
+  5. **Later:** the very large compute shaders as a group (AMD first).
+- **Tests on other PCs, before the next release:**
+  - RTX 3050 Ti laptop: #69, `test-69.bat`, one run with Sharp menus on, one with it off: Load menu, resizing, a battle.
+  - RX 6800 XT: the battle compute shaders on by default (0185), `test-defaults.bat`, both runs into a battle with effects: when
+    the 3,760-instruction shaders are ready, longest frame, light patches.
+- **Waiting on others:** 220797 (what's in the player's DLC folder; the setup patch waits for it), 195937 (save), #59, #67 (waits for
+  #59), #34, #39, #50. kajerwhom: note about the mesh detail fix (0191) drafted, with the question of applying the setting without
+  a restart.
+- **Fetching a PR again:** `git fetch forgejo +pull/N/head:prN`. Without the `+`, a rewritten PR leaves an older `prN` branch as it
+  was (#69: the merge ran on the old code until `device.c` conflicted). Check `git log --oneline -1 prN` against the PR.
+- **0.2.14 released** (2026-12-22).
+- **HWDER** (Hyrule Warriors: Definitive Edition recomp, github.com/blocker-3/HWDER, MIT; read, no code taken): prepares
+  shaders from a list with each shader's place in the game's files (path, offset, size, hash) and the exact pipeline
+  state it is used with. That avoids what made our precompile useless on AMD (guessed state), but only works for
+  shaders that can be read from the files, and ours missed 12 of 15 compute shaders (0103).
+- **0180 (test, log only, `LARECOMP_SHADER_COVERAGE=1`):** how many of the shaders play uses can be found in the
+  player's files, now also unpacking the packed entries of the DATA0 / DATA1 archives and `.gz` files, and looking in
+  the program (`coverage.c`; lines start with `[coverage]`).
+- **0180 run (RX 9070, warm, monastery + battle):** every packed part unpacked (4,092, 12.8 GB; 65 s in all), so the
+  packed format is right. Found: 229 of 235 vertex and fragment shaders (26 only in packed parts, 9 in the program:
+  places the precompile never looked), but 3 of 21 compute shaders; 17 of the 18 missing came with the battle, 6 are
+  over 4,000 instructions (skipped anyway).
+- **Decided (onerag90):** try a prepared list for the vertex and fragment shaders; fine to ship hashes and file
+  positions in it, never code. First a cold start with and without it on the RX 9070: no clear gain, no list.
+- **0181 (test, same switch):** the missing shaders are searched for by their own code (kept in memory only) in the
+  files, in what's packed in them (also packed within packed, bare zlib) and in the program; `[coverage] search:` lines
+  say where, with the nearest control section. Shaders the first search found are included as a check.
+- **0181 run (RX 9070, one battle, no magic users):** all 12 missing compute shaders found whole, every one in the main
+  program's read-only data, its code 0x850 bytes after its control section (0x848 in the data files: why 0098 to 0104
+  and 0180 missed them). The check shaders were found too. Five tiny vertex / fragment shaders aren't in the files.
+- **0182 (test, `LARECOMP_CS_PREBUILD=1`, off by default):** the program's compute shaders built in the background from
+  the first draw on. No state to guess (a compute pipeline has none) and nothing shipped: read from the player's own
+  program. Entered in the prewarm's table, so the game uses them built or not, and later sessions prebuild them even
+  with the switch off (compare with fresh caches). Over 2,000 instructions: one at a time, after the rest was queued;
+  over 4,000: only with `LARECOMP_VK_BIG_CS=1`. The log says how many, when all are built, and for each compute shader
+  the game first uses whether it was prebuilt and ready.
+- **0182 run (RX 9070, both caches empty, start screen to battle; A without, B with):** 23 compute shaders in the program
+  (and 12 very large, skipped), 36 builds with the buffer-texture variants. Under 2,000 instructions: all 14 the battle
+  used were ready at first use; compute built in play up to then 27 s (A) against 2.2 s (B). The two of 3,971
+  instructions weren't: 61-102 s per build, six such builds one after another, all built only after 329 s; the battle
+  (71 s after the start) waited as long as without the switch. Worse in B: the prebuild took every worker for the first
+  20 s, 23,000 draws skipped for pipelines by t=25 against 9,400 (one run each). Memory alike (about 7.2 GB).
+- **0183:** one small build at a time, so the start screen's shaders aren't held up; the [scf] line for large ones. Next
+  run: with `LARECOMP_SCF_BAR=1 LARECOMP_SCF_BRX=1` too (structured, the 3,760 / 3,971-instruction ones built in 1.4-3.2 s
+  in session 13). Very large ones stay skipped, so the light patches' cause (8,630 without its partners) stays out.
+- **0183 run (C: as B, with `LARECOMP_SCF_BAR=1 LARECOMP_SCF_BRX=1`):** the small ones ready at first use again (14 of 14).
+  The two large ones the battle uses (3,760 instructions structured, 3,971 before) built in 1.6 and 3.7 s instead of
+  about 78, but only once the battle asked: two of 3,575 ("switch loop kept: barrier inside a branch at 218") were ahead
+  of them in the list and took 60 and 83 s; no battle so far used those. The start is no longer held up (draws skipped
+  for pipelines by t=14: A 448, B 3,719, C 234). Peak commit 6.9 GB. A and B, seen by onerag90: some slowdown and cut-ins
+  not complete the first time in B.
+- **0184:** large ones that stay a switch loop aren't prebuilt (the game builds them if it uses them, as before), so with
+  the two switches the 3,760 ones should be ready within seconds. Without them no large one of that kind is prebuilt.
+  Next: the RTX 3050 Ti laptop with all three switches (`test-cs-prebuild.bat`), then the defaults.
+- **0184 on the RTX 3050 Ti laptop (621.01, all three switches, `test-cs-prebuild.bat`):** run 1 (our cache set aside;
+  NVIDIA's own not cleared): all built 18 s after the start, the 16 the battle used ready at first use, both 3,760
+  ones among them; peak commit 6.1 GB (with the very large ones in session 14: 11.7-15 GB). Run 2: everything ready,
+  5.5 GB. 59.7-59.8 fps after loading, no errors. onerag90: effects fine in both, no light patches. The 3,760 ones built
+  in 0.3 s, so probably from NVIDIA's cache: a player's first launch can take longer. Run C on the RX 9070: no light
+  patches either; cut-ins still outlines the first time.
+- **Cut-ins as outlines the first time are vertex / fragment pipelines, not compute:** run C builds 6-10 of them in 2 s
+  windows (1.4-2.7 s in all) with no compute draw skipped there. That is the prepared list's job; its check: complete
+  the first time from empty caches.
+- **0185, defaults:** `LARECOMP_CS_PREBUILD`, `LARECOMP_SCF_BAR` and `LARECOMP_SCF_BRX` on for NVIDIA's and AMD's own driver
+  on Windows (`g_vk.cs_tested`), `=0` turns each off; off under Wine / Proton, on Linux, RADV and Intel (not tested).
+  0184's order (the 3,760 ones ready within seconds) is not seen on an older AMD card: RX 6800
+  XT before a release. Also:
+  - The two SCF switches changed every shader's cache key; now only that of shaders with a BAR / BRX. Otherwise the
+    new defaults would have thrown away every player's saved translations and prewarm.
+  - Large switch-loop compute shaders recorded by earlier versions (the 3,971 ones, 60-100 s in AMD's driver) are no
+    longer prebuilt at launch.
+  - Very large compute shaders are skipped before being translated: 162 and 198 ms hitches in the laptop's first battle
+    (134 and 163 ms of it translation; about 20 ms in run 2, with the translations cached). Not measured yet.
+- **0185 run (RX 9070, both caches empty, no switches):** validated there. All built 24 s after the start, about 35 s before
+  the battle; every prebuilt shader ready at first use, the 3,760 ones too. Longest frame at the first big effects 71 ms
+  (run C 127), at the second group 20 ms (122): skipping before translating removed those hitches (not rerun on the
+  laptop). Peak commit 6.5 GB, no errors; onerag90: effects fine, only the gambit cut-in incomplete the first time. Left:
+  hitches of 60-85 ms waiting for vertex / fragment pipelines, 40 s of those built in play.
+- **0186, the shader list (test, off; `shaderlist.c`, `list_*` in exec.c):** `LARECOMP_SHADER_LIST=record` notes every
+  vertex / fragment program and pipeline a session uses (the prewarm is off meanwhile), searches the files for each shader's
+  place and writes `shader-list.bin` (project folder or next to the exe, outside `cache`, ignored by git): code hashes,
+  places, sizes, keys and pipeline states, no code. `=1` reads the shaders from the player's files at the first draw,
+  translates them and builds everything on one worker in the order first used; a draw that needs one has it built at
+  once. Same make of graphics card only so far (depth formats differ between them). Tested on made-up files and a
+  stand-in driver. Check: from empty caches, is the first gambit cut-in complete? No clear gain, no list.
+- **0186 runs (RX 9070; one battle recorded, then both caches empty with the list):** the list works. 150 of 156 programs
+  and 223 pipelines built 37 s after the start, on one worker, about 20 s before the battle; onerag90: the gambit cut-in
+  complete the first time (outlines before). By t=138, against the 0185 run (same battle, no list): pipelines built in
+  play 42 (2.2 s) against 232 (37.2 s); draws skipped for pipelines 357 against 11,785; 2 s intervals with a frame of
+  50 ms or more after loading 2 of 58 against 18. Peak commit 6.5 GB both. The start screen wasn't held up. 6 of 196 shaders
+  (1 vertex, 5 fragment) aren't in the files.
+- **0187 `LARECOMP_SHADER_LIST=convert`:** adds what `cache/warm.bin` holds from earlier sessions to the list, without
+  playing again. Its records lack only the shaders they belong to: every vertex / fragment shader in the files is hashed
+  with every key the records call for and looked up among their translations' hashes (`list_match`). Tested on made-up files
+  against a recorded list: the same, but for shaders not in the files; buffer-texture variants not covered by that test.
+  Run on the real cache (RX 9070 PC, 54 s): 290 of 3,450 pipelines converted; the list went from 156 programs / 248
+  pipelines / 196 shaders to 216 / 362 / 271 (240 different of the game's 1,121 vertex and fragment shaders). Of the others,
+  nearly all lacked both shaders: they are copies from older translators. The 3,450 records hold only 152 different
+  pipeline states, 145 of them in the list, and about four in five of the saved translations (sample of about 100 of 3,547,
+  by file date) are older than the current translator. So little was left to convert.
+- **0188 (run on the RX 9070, results below):**
+  - **Old caches were never dropped.** `warm_start_files` drops a record whose translation is gone, on the assumption that a
+    translator change removes them; nothing did, so each launch built the pipelines of every earlier version. Now
+    `cache/translator.txt` names the version; at another version's first use the translations and prewarm records are set
+    aside in `cache/previous` (taken back if that version runs again; what was there before is deleted). Test switches
+    that change the keys are not part of the version: their copies still add up. A cache without the file is taken as the
+    current version's, so existing leftovers stay until the next translator change. By hand, in a source checkout:
+    `find cache/xlat -name '*.bin' ! -newer runtime/nvn/maxwell/scf_cfg.c -delete` (the translator file changed last).
+  - **`LARECOMP_SHADER_LIST=record` in normal play:** the prewarm stays on; programs and pipelines are noted at their
+    first use in the session (`get_pipe`), prebuilt or not. The files are searched only when a shader turns up whose place
+    isn't known; one not in the files is marked, so it isn't searched for again. The list is written without holding up
+    the drawing thread. One from another make of card is kept as `shader-list.bin.old`.
+  - **Run (RX 9070, 6.5 minutes with the Monastery; old translations deleted by date first):** 2,904 records dropped; at launch 333
+    programs and 546 pipelines built in 0.1 s (2,135 / 3,447 in 2.4 s before), 69 compute shaders instead of 277.
+    Recording with the prewarm on works: file search 43 s in the background, no frame over 31 ms while it ran except
+    at two loading screens. The list went from 216 programs / 362 pipelines to 229 / 382, so most of what this session used was in it.
+    Setting a cache aside in `cache/previous` has not happened in the game yet (needs a translator change).
+- **#69 (snapshot reuse, MilqueAndToast), split as asked; squash-merged (914d215b):** the cache only, texture locking comes
+  as its own PR. Code read: a snapshot is reused only for the same image (generation numbers); at most two sizes per texture, 16 in
+  all. RX 9070, Load menu, Sharp menus on: image views created per 2 s 240 -> 0, copies and draws unchanged, nothing
+  skipped; onerag90: looks fine, resizing and the Monastery included. Not seen in the log: a battle. One 1.8 s freeze as
+  the save loaded, when FSR 4 first started at 1280x720 (probably its first set-up at that size); 170 ms per FSR restart
+  while resizing. **Not tested on NVIDIA: do that before the release** (RTX 3050 Ti laptop, `test-69.bat`, Sharp menus on and
+  off), together with the RX 6800 XT run.
+- **Monastery NPC mesh detail stopped working during a session (onerag90, RX 9070):** right after loading, characters
+  have their outlines far away; after a lap round the Monastery they don't, closer up. 0189's log: up to 6,400 checks
+  in 10 s recognised at first, none after about two minutes. 0190's log: characters turn to "older handle" one after another
+  about a minute in. Cause: the check compared the 16 bits after an actor's slot number with the slot's generation, but
+  the game doesn't keep the generation there: when it makes a handle it takes the slot from the actor and the
+  generation from the scene's table. Both are 0 while a slot is in its first use, so it worked until the slots were reused.
+  With `LARECOMP_NPC_DETAIL_WIDE=1` (accepts any live character model) the outlines stayed for the whole lap.
+  - **0191: compares the slot number only. Validated on the RX 9070:** same lap without the switch, onerag90: the outlines
+    stay; the log recognises characters in every 10 s of play up to the end (160 s), and no slot check fails. No frame spikes after
+    loading. Not tested on other PCs.
+    Not looked into: 2,400-3,700 checks per 10 s are of models whose row names another slot ("row has another slot");
+    nothing looked wrong for it. `LARECOMP_NPC_DETAIL_LOG` and `LARECOMP_NPC_DETAIL_WIDE` stay as test switches.
+  - The setting is read once at launch (going back to the start screen doesn't apply it); that wasn't the cause.
+- Patch numbering continues at 0195 (0194: these notes).
+- **Open before players could get a list:** thousands of pipelines take minutes on one worker (0186: about 6 a second);
+  other makes of card (depth formats: D32 stands in for D24 on AMD); what a list for release should cover.
+- **After 0182, if it works:** the very large ones as a group (structured, Batch B switches), none used until all are
+  built: that was the cause of the light patches. AMD first; NVIDIA's build times and memory are a separate problem.
+
 ## Session 19 (2026-12-22): #70, #61, #71 merged, 0.2.14 prepared
 - **Merged (merge commits this time, not squash):** #70 (90854d7e), #61 (6c61d720), #71 (9d061215), all by
   MilqueAndToast. Tested together on the RTX 3050 Ti laptop (621.01, 1080p, DLSS Quality, `make dist` builds of `fe3h`

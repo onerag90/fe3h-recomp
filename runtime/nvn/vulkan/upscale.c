@@ -474,6 +474,7 @@ static bool ui_image(TexBackend *b, TexBackend *src, uint32_t w, uint32_t h) {
     VkImageCreateInfo ci = ui_image_info(src, w, h);
     VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
     if (vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL) != VK_SUCCESS) return false;
+    b->image_generation = 0;
     b->width = w; b->height = h; b->format = src->format; b->aspect = src->aspect;
     b->depth = b->layers = b->levels = b->samples = 1; b->base_type = VK_IMAGE_VIEW_TYPE_2D;
     vk_image_init_layout(vk_cmd(), b->image, b->aspect);
@@ -637,6 +638,7 @@ void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain
                 ui_depth_reject("depth VkFormat %d cannot copy into UI attachment", d->format);
                 return;
             }
+            ui.ds[i].image_generation = 0;  // the slot may have held another texture even at the same extent
             ui.depth[i] = depth;
             ui.depth_base[i] = d->image;
             ui.depth_stale[i] = false;
@@ -656,6 +658,7 @@ void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain
                     ui_depth_reject("depth VkFormat %d cannot reload UI attachment", ui.ds[i].format);
                     return;
                 }
+                ui.ds[i].image_generation = 0;
                 ui.depth_stale[i] = false;
                 extern uint32_t vk_view_gen; vk_view_gen++;
             }
@@ -674,6 +677,7 @@ void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain
                                 g.out_w, g.out_h, ui.nearest_seed, ui.spatial_mode);
         else
             vk_ui_blit(c, &ui.image, ui.nearest_seed ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+        ui.image.image_generation = 0;
         ui.color = color;
         ui.base_image = c->image;
         ui.base_w = c->width;
