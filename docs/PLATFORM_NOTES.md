@@ -274,13 +274,16 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     Recording with the prewarm on works: file search 43 s in the background, no frame over 31 ms while it ran except
     at two loading screens. The list went from 216 programs / 362 pipelines to 229 / 382, so most of what this session used was in it.
     Setting a cache aside in `cache/previous` has not happened in the game yet (needs a translator change).
-- **Monastery NPC mesh detail stops working during a session (onerag90, RX 9070):** open. Right after loading, characters
-  have their outlines far away; after a lap round the Monastery they don't, closer up. 0189's log shows it: characters
-  are recognised for the first two minutes (up to 6,400 checks in 10 s), then none at all for the rest of the session
-  (over two minutes), while 3,500-5,800 checks per 10 s are of character models it doesn't recognise. So one of
-  `monastery_npc_check`'s conditions no longer holds after a while. 0190 logs which (`LARECOMP_NPC_DETAIL_LOG=1`), and
-  `LARECOMP_NPC_DETAIL_WIDE=1` (test) accepts every character in the scene. The setting is read once at launch (going
-  back to the start screen doesn't apply it); that wasn't the cause here.
+- **Monastery NPC mesh detail stopped working during a session (onerag90, RX 9070):** right after loading, characters
+  have their outlines far away; after a lap round the Monastery they don't, closer up. 0189's log: up to 6,400 checks
+  in 10 s recognised at first, none after about two minutes. 0190's log: characters turn to "older handle" one after another
+  about a minute in. Cause: the check compared the 16 bits after an actor's slot number with the slot's generation, but
+  the game doesn't keep the generation there: when it makes a handle it takes the slot from the actor and the
+  generation from the scene's table. Both are 0 while a slot is in its first use, so it worked until the slots were reused.
+  With `LARECOMP_NPC_DETAIL_WIDE=1` (accepts any live character model) the outlines stayed for the whole lap.
+  - **0191 (implemented, not run yet):** compares the slot number only. Check: outlines after a lap without the switch.
+    Not looked into: about half the checks at the start are of models whose row names another slot ("row has another slot").
+  - The setting is read once at launch (going back to the start screen doesn't apply it); that wasn't the cause.
 - **Open before players could get a list:** thousands of pipelines take minutes on one worker (0186: about 6 a second);
   other makes of card (depth formats: D32 stands in for D24 on AMD); what a list for release should cover.
 - **After 0182, if it works:** the very large ones as a group (structured, Batch B switches), none used until all are

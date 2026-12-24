@@ -22,13 +22,13 @@ static uint64_t guest_value(uint64_t address, size_t size) {
 }
 
 // Why a model isn't taken for an active Monastery character (MODEL_OK: it is), in the order the checks are made
-enum { MODEL_OK, NO_ACTOR, BAD_INDEX, NOT_IN_SCENE, OLD_HANDLE, NO_ROW, NO_RECORD, NOT_ACTIVE, OTHER_SLOT, N_WHY };
+enum { MODEL_OK, NO_ACTOR, BAD_INDEX, NOT_IN_SCENE, WRONG_SLOT, NO_ROW, NO_RECORD, NOT_ACTIVE, OTHER_SLOT, N_WHY };
 static const char *const why_name[N_WHY] = {"recognised", "not a character", "index out of range", "not in its scene slot",
-                                            "older handle", "no such row", "no record", "not active", "row has another slot"};
+                                            "other slot in its own data", "no such row", "no record", "not active", "row has another slot"};
 typedef struct { unsigned slot, row, rows, active, flags, alternate, registered; } NpcInfo;  // (for the test log)
 
 // The selector is shared by other meshes. Require an embedded field actor model,
-// its live scene slot and generation, and its active Monastery field registration.
+// its live scene slot, and its active Monastery field registration.
 static int monastery_npc_check(uint64_t model, NpcInfo *n) {
     enum { MODEL_OFFSET = 0xf10, FIELD_ACTOR_TYPE = 9, SCENE_SLOTS = 1442, FIELD_ROWS = 500 };
     if (model < GUEST_LO + MODEL_OFFSET || model >= GUEST_HI)
@@ -50,12 +50,12 @@ static int monastery_npc_check(uint64_t model, NpcInfo *n) {
         return NOT_IN_SCENE;
 
     uint64_t info = guest_value(header[4] + 8, 8);
-    uint32_t handle;
-    uint16_t generation;
-    if (!info || !read_guest(info + 4, &handle, sizeof handle) || (handle & 0xffff) != slot ||
-        !read_guest(scene + 0x14508 + 2 * slot, &generation, sizeof generation) ||
-        (handle >> 16) != generation)
-        return OLD_HANDLE;
+    uint16_t own_slot;
+    // (The slot only. The 16 bits after it aren't the slot's generation: the game takes that from the scene's table when
+    // it makes a handle. Comparing them held only while a slot was in its first use, so no character was recognised any
+    // more after a while. The slot pointing back at this actor, above, already means that it is the live one.)
+    if (!info || !read_guest(info + 4, &own_slot, sizeof own_slot) || own_slot != slot)
+        return WRONG_SLOT;
 
     uint64_t world = guest_value(guest_value(0x7001aa9298ull, 8), 8);
     if (world) n->rows = (unsigned)guest_value(world + 0xfa8, 4);
@@ -131,6 +131,6 @@ uint32_t rt_monastery_npc_lod_distance(uint64_t model, uint32_t bits) {
     int why = monastery_npc_check(model, &n);
     if (log) log_check(model, why, &n);
     // (test, LARECOMP_NPC_DETAIL_WIDE=1: any live character model in its scene slot will do)
-    return why == MODEL_OK || (wide > 0 && why >= OLD_HANDLE) ? 0 : bits;
+    return why == MODEL_OK || (wide > 0 && why >= WRONG_SLOT) ? 0 : bits;
 }
 #endif
