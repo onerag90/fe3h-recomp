@@ -1691,8 +1691,10 @@ typedef struct {
     uint64_t xh[2];     // the translations' cache hashes (cache/xlat): the program by content, 0 when not cached
     bool base_recorded; // already noted for the next session
     bool warm;          // prebuilt at launch (prewarm below)
-    uint64_t list_h[2];  // (LARECOMP_SHADER_LIST=record) the shaders' code by hash, and its size
-    uint32_t list_n[2];
+    uint64_t list_h[2];  // (LARECOMP_SHADER_LIST=record) the shaders' code by hash, its size, where its constants start,
+    uint32_t list_n[2], list_max[2];  // ... and the keys (kept apart: a prebuilt program has none of its own)
+    ShaderKey list_vk, list_fk;
+    bool list_based;     // (noted as a base program)
     uint64_t waited_ns; // draws' time waiting for it to build (wait_built)
     // (LARECOMP_VK_GPL) the shaders as pipeline libraries, built with the program (gpl_shader_lib): the vertex
     // shader's pre-rasterization library (filled polygons) and the fragment shader's; NULL: full builds only.
@@ -1817,7 +1819,85 @@ static uint64_t xlat_key(const uint8_t *blob, size_t max_size, int stage, const 
     return h;
 }
 
+// The translations and the prewarm's records belong to one translator (TRANSLATOR_ID): another can't use them. They used
+// to stay for good, and the prewarm went on building the pipelines of every earlier version at each launch (0187: about
+// four in five of the translations on the RX 9070 PC). cache/translator.txt names the version the cache is of. At
+// another version's first use it is set aside in cache/previous, and taken back if that version runs again (an older
+// release, another branch); what was in there before is deleted. SPIR-V and pipeline caches go by content: they stay.
+// A cache from before there was a translator.txt is taken as this version's: which it is can't be told.
+#define CACHE_ID "cache/translator.txt"
+static const char *const CACHE_SET[] = {"xlat", "warm.bin", "warm-raw.bin", "warm-base.bin", "warm-base-raw.bin", "warm_cs.bin"};
+static bool cache_id_read(const char *path, char id[64]) {
+    FILE *f = fopen(path, "rb");
+    size_t n = f ? fread(id, 1, 63, f) : 0;
+    if (f) fclose(f);
+    id[n] = 0;
+    id[strcspn(id, "\r\n")] = 0;
+    return id[0] != 0;
+}
+static bool cache_id_write(const char *path, const char *id) {
+    FILE *f = fopen(path, "wb");
+    bool ok = f && fprintf(f, "%s\n", id) > 0;
+    if (f && fclose(f)) ok = false;
+    return ok;
+}
+static bool cache_move(const char *from, const char *to) {  // (false: something is still there)
+    bool ok = true;
+    for (size_t i = 0; ok && i < sizeof CACHE_SET / sizeof *CACHE_SET; i++) {
+        char a[96], b[96];
+        struct stat sb;
+        snprintf(a, sizeof a, "%s/%s", from, CACHE_SET[i]);
+        snprintf(b, sizeof b, "%s/%s", to, CACHE_SET[i]);
+        if (!stat(a, &sb)) ok = !rename(a, b);
+    }
+    return ok;
+}
+static void cache_empty(const char *dir) {  // (a folder of plain files)
+    DIR *d = opendir(dir);
+    if (!d) return;
+    for (struct dirent *e; (e = readdir(d));) {
+        char p[400];
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") && snprintf(p, sizeof p, "%s/%s", dir, e->d_name) < (int)sizeof p) remove(p);
+    }
+    closedir(d);
+    rmdir(dir);
+}
+static void *cache_discard(void *arg) {  // (thousands of files: not on the drawing thread)
+    (void)arg;
+    cache_empty("cache/discard/xlat");
+    cache_empty("cache/discard");
+    remove("cache/discard");  // (if it's a file)
+    return NULL;
+}
+static void cache_version_check(void) {
+    char id[64], prev[64];
+    struct stat sb;
+    mkdir("cache", 0755);
+    if (!cache_id_read(CACHE_ID, id)) { cache_id_write(CACHE_ID, TRANSLATOR_ID); return; }
+    if (strcmp(id, TRANSLATOR_ID)) {
+        if (!stat("cache/discard", &sb)) cache_discard(NULL);  // (left by a session that ended meanwhile)
+        bool back = cache_id_read("cache/previous/translator.txt", prev) && !strcmp(prev, TRANSLATOR_ID);
+        bool ok = stat("cache/previous", &sb) || !rename("cache/previous", "cache/discard");
+        if (ok) {
+            mkdir("cache/previous", 0755);
+            ok = cache_move("cache", "cache/previous") && cache_id_write("cache/previous/translator.txt", id);
+        }
+        if (ok && back) ok = cache_move("cache/discard", "cache");
+        if (ok) ok = cache_id_write(CACHE_ID, TRANSLATOR_ID);
+        LOG("[shader] cache: made by shader translator %s, this is %s: %s\n", id, TRANSLATOR_ID,
+            !ok ? "couldn't set it aside, tried again at the next launch"
+            : back ? "set aside in cache/previous; the one from last time is back in use"
+                   : "set aside in cache/previous, a new one started");
+    }
+    if (!stat("cache/discard", &sb)) {
+        pthread_t th;
+        if (!pthread_create(&th, NULL, cache_discard, NULL)) pthread_detach(th);
+    }
+}
+static pthread_once_t cache_once = PTHREAD_ONCE_INIT;  // (before anything reads or writes the files above)
+
 static ShaderInfo *xlat_load(uint64_t h) {
+    pthread_once(&cache_once, cache_version_check);
     char path[64];
     snprintf(path, sizeof path, "cache/xlat/%016llx.bin", (unsigned long long)h);
     FILE *f = fopen(path, "rb");
@@ -1838,6 +1918,7 @@ static ShaderInfo *xlat_load(uint64_t h) {
 
 static void xlat_store(uint64_t h, const ShaderInfo *si) {
     if (!si->msl) return;  // (failures aren't kept: a fixed translator retries them)
+    pthread_once(&cache_once, cache_version_check);
     static bool made;
     if (!made) { made = true; mkdir("cache", 0755); mkdir("cache/xlat", 0755); }
     char path[64], tmp[72];
@@ -2198,6 +2279,25 @@ static Prog *warm_find(NvnProgram *np, const ShaderKey *vkey, const ShaderKey *f
 static void warm_start(void);
 static _Atomic int list_ready;
 static void list_apply(void);
+
+// (LARECOMP_SHADER_LIST=record; all on the drawing thread) What the list needs of a program, at its first use in the
+// session: the prewarm's programs are known by their translations only, so this can't wait until later
+static void list_prog_seen(Prog *p, const NvnProgram *np, const ShaderKey *vkey, const ShaderKey *fkey) {
+    if (vk_list_mode() != 2 || p->list_h[0]) return;
+    for (int i = 0; i < 2; i++) {
+        const uint8_t *c = (const uint8_t *)(uintptr_t)np->stages[i].code_addr;
+        p->list_max[i] = np->stages[i].const_offset ? (uint32_t)np->stages[i].const_offset : 0x10000;
+        size_t n = vk_shader_code_size(c, p->list_max[i], i);
+        if (n) { p->list_n[i] = (uint32_t)n; p->list_h[i] = vk_shader_code_hash(c, n, i); }
+    }
+    p->list_vk = *vkey;
+    p->list_fk = *fkey;
+    p->list_fk.vs_out_mask = 0;  // (from the vertex shader's translation, worked out again when used)
+}
+static int list_note(const Prog *p) {
+    if (vk_list_mode() != 2 || !p || !p->list_h[0] || !p->list_h[1]) return -1;
+    return vk_list_note_prog(p->list_h, p->list_n, p->list_max, &p->list_vk, &p->list_fk);
+}
 static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     if (!(np->stage_mask & 1) || !(np->stage_mask & 2)) return NULL;
     warm_start();
@@ -2225,6 +2325,7 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     if (w) {
         prog_tab[slot].key = h;
         prog_tab[slot].prog = w;
+        list_prog_seen(w, np, vkey, fkey);
         return w;
     }
     Prog *p = calloc(1, sizeof *p);
@@ -2236,12 +2337,7 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     }
     p->vkey = *vkey;
     p->fkey = *fkey;
-    if (vk_list_mode() == 2)
-        for (int i = 0; i < 2; i++) {
-            const uint8_t *c = (const uint8_t *)(uintptr_t)p->code[i];
-            size_t n = vk_shader_code_size(c, p->cmax[i], i);
-            if (n) { p->list_n[i] = (uint32_t)n; p->list_h[i] = vk_shader_code_hash(c, n, i); }
-        }
+    list_prog_seen(p, np, vkey, fkey);
     run_translate(translate_program, p);
     return p;
 }
@@ -2502,7 +2598,7 @@ typedef struct {
 } PipeKey;
 
 typedef struct { PipeKey k; uint64_t hash; VkPipeline pipe; _Atomic int state; uint64_t waited_ns;
-                 _Atomic(VkPipeline) opt; bool listed; _Atomic int claimed; } Pipe;  // state: 0 building, 1 ready, 2 failed
+                 _Atomic(VkPipeline) opt; bool listed, noted; _Atomic int claimed; } Pipe;  // state: 0 building, 1 ready, 2 failed
 // (listed: from the shader list, built by whoever claims it first, the list's job or a draw that needs it)
 // The handle to bind: the full build that replaced a linked pipeline (opt, LARECOMP_VK_GPL=1), else pipe. A linked
 // pipeline stays alive after it is replaced (command buffers in flight may use it), as every pipeline does.
@@ -2801,7 +2897,7 @@ static uint64_t warm_t0;
 
 static bool warm_off(void) {
     static int off = -1;
-    if (off < 0) off = vk_list_mode() == 2 || getenv("LARECOMP_VK_NO_PREWARM") || getenv("LARECOMP_VK_NO_XLAT_CACHE") || sync_shaders();
+    if (off < 0) off = getenv("LARECOMP_VK_NO_PREWARM") || getenv("LARECOMP_VK_NO_XLAT_CACHE") || sync_shaders();
     return off;
 }
 
@@ -2842,22 +2938,8 @@ static const char *warm_path(bool tmp) {
     return tmp ? "cache/warm.bin.tmp" : "cache/warm.bin";
 }
 
-// (LARECOMP_SHADER_LIST=record) a program the game used, and a pipeline of it
-static int list_note(const Prog *p) {
-    if (vk_list_mode() != 2 || !p || !p->list_h[0] || !p->list_h[1]) return -1;
-    const uint32_t max[2] = {(uint32_t)p->cmax[0], (uint32_t)p->cmax[1]};
-    ShaderKey fk = p->fkey;
-    fk.vs_out_mask = 0;  // (from the vertex shader's translation, worked out again when used)
-    return vk_list_note_prog(p->list_h, p->list_n, max, &p->vkey, &fk);
-}
 static void warm_record(const Pipe *pp) {
     const Prog *pr = pp->k.prog;
-    if (vk_list_mode() == 2) {
-        PipeKey k = pp->k;
-        k.prog = NULL;
-        vk_list_note_pipe(list_note(pr), &k);
-        return;
-    }
     if (warm_off() || !pr || !pr->xh[0] || !pr->xh[1] || !pr->vi) return;
     WarmRec r;
     memset(&r, 0, sizeof r);
@@ -2962,7 +3044,7 @@ static const char *base_path(void) {
 }
 
 static void warm_note_base(Prog *p) {
-    if (vk_list_mode() == 2 && !p->base_recorded) { p->base_recorded = true; list_note(p); return; }
+    if (vk_list_mode() == 2 && !p->list_based) { p->list_based = true; list_note(p); }
     if (p->warm || p->base_recorded || warm_off() || !p->xh[0] || !p->xh[1]) return;
     p->base_recorded = true;
     for (size_t i = 0; i < nbases; i++)
@@ -3017,6 +3099,7 @@ static void warm_start(void) {
     list_start();
 }
 static void warm_start_files(void) {
+    pthread_once(&cache_once, cache_version_check);
     warm_cs_start();
     warm_cs_program();
     FILE *f = fopen(warm_path(false), "rb");
@@ -5822,6 +5905,14 @@ static Pipe *get_pipe(const PipeKey *k) {  // the pipeline for a key (built on a
         if (!gpl_link(pp)) run_job(build_pipeline, pp);  // (LARECOMP_VK_GPL: linked here, ready at once)
     } else if (pp->listed && !atomic_load(&pp->claimed) && !atomic_exchange(&pp->claimed, 1)) {
         run_job(build_pipeline, pp);  // (from the shader list, not built yet: now, ahead of the rest)
+    }
+    if (!pp->noted) {  // (its first use in the session, prebuilt or not)
+        pp->noted = true;
+        if (vk_list_mode() == 2) {
+            PipeKey lk = *k;
+            lk.prog = NULL;
+            vk_list_note_pipe(list_note(k->prog), &lk);
+        }
     }
     return pp;
 }

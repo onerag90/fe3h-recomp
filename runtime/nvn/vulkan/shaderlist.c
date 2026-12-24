@@ -5,14 +5,15 @@
 //
 // shader-list.bin holds hashes, places, sizes and pipeline states. No code: the player's PC reads that from its own files.
 //
-// =record: the prewarm is off (every program the game uses is then made, and noted, anew; the caches keep that quick).
-// The files are searched once for every shader's place (a minute or so), then the list is written every few seconds
-// while it grows. An existing list is added to. =convert: the same from the prewarm's records of earlier sessions, without
+// =record: every program and pipeline is noted when the game first uses it in the session, whether the prewarm built it or
+// not, so it can stay on in normal play. The list is written every few seconds while it grows; an existing one is added to.
+// The files are only searched (a minute or so, in the background) once a shader turns up whose place isn't known. =convert: the same from the prewarm's records of earlier sessions, without
 // playing again: exec.c list_match works out which shaders they belong to. =1: exec.c list_start reads it at the first draw.
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <SDL3/SDL_thread.h>
 #include <SDL3/SDL_timer.h>
 
 #include "../../hle.h"
@@ -149,35 +150,61 @@ void vk_list_note_pipe(int prog, const void *key) {
     pthread_mutex_unlock(&rec_lock);
 }
 
+static bool rec_searched;  // (the files, in this session)
+
 static void rec_save(void) {
-    pthread_mutex_lock(&rec_lock);
     int nowhere[2] = {0};
+    pthread_mutex_lock(&rec_lock);
     for (int i = 0; i < rec.nsh; i++) {
         uint32_t s = place_slot(rec.sh[i].h);
-        if (places[s].h) rec.sh[i].at = places[s].at;
-        else if (rec.sh[i].at.kind == PLACE_NONE) nowhere[rec.sh[i].stage == STAGE_FRAGMENT]++;
+        if (places[s].h) { rec.sh[i].at = places[s].at; rec.sh[i].searched = 0; }
+        else if (rec.sh[i].at.kind == PLACE_NONE) {
+            nowhere[rec.sh[i].stage == STAGE_FRAGMENT]++;
+            if (rec_searched) rec.sh[i].searched = 1;
+        }
     }
     ListHead h = {LIST_MAGIC, LIST_VERSION, rec_key, rec_vendor, rec_flags, (uint32_t)rec.nsh, (uint32_t)rec.npr, (uint32_t)rec.npipe};
-    FILE *f = fopen(LIST_PATH ".tmp", "wb");
-    bool ok = f && fwrite(&h, sizeof h, 1, f) == 1 && fwrite(rec.sh, sizeof *rec.sh, h.nsh, f) == h.nsh &&
-              fwrite(rec.pr, sizeof *rec.pr, h.npr, f) == h.npr && fwrite(rec.pipe_prog, 4, h.npipe, f) == h.npipe &&
-              fwrite(rec.pipe_key, rec_key, h.npipe, f) == h.npipe;
-    if (f && fclose(f)) ok = false;
-    if (ok) { remove(LIST_PATH); ok = !rename(LIST_PATH ".tmp", LIST_PATH); }
-    rec_dirty = false;
+    // (copied, and written without the lock: the drawing thread takes it to note things)
+    const struct { const void *p; size_t n; } part[] = {{&h, sizeof h}, {rec.sh, h.nsh * sizeof *rec.sh}, {rec.pr, h.npr * sizeof *rec.pr},
+                                                        {rec.pipe_prog, h.npipe * (size_t)4}, {rec.pipe_key, h.npipe * (size_t)rec_key}};
+    size_t total = 0, at = 0;
+    for (int i = 0; i < 5; i++) total += part[i].n;
+    uint8_t *buf = malloc(total);
+    for (int i = 0; buf && i < 5; i++) { memcpy(buf + at, part[i].p, part[i].n); at += part[i].n; }
+    if (buf) rec_dirty = false;
     pthread_mutex_unlock(&rec_lock);
-    LOG("[list] %s: %u programs, %u pipelines, %u shaders (%d vertex, %d fragment not in the files)%s\n",
-        ok ? "saved" : "couldn't save shader-list.bin", h.npr, h.npipe, h.nsh, nowhere[0], nowhere[1], rec_full ? "; full" : "");
+    FILE *f = buf ? fopen(LIST_PATH ".tmp", "wb") : NULL;
+    bool ok = f && fwrite(buf, 1, total, f) == total;
+    if (f && fclose(f)) ok = false;
+    free(buf);
+    if (ok) { remove(LIST_PATH); ok = !rename(LIST_PATH ".tmp", LIST_PATH); }
+    LOG("[list] %s: %u programs, %u pipelines, %u shaders (%d vertex, %d fragment %s)%s\n",
+        ok ? "saved" : "couldn't save shader-list.bin", h.npr, h.npipe, h.nsh, nowhere[0], nowhere[1],
+        rec_searched ? "not in the files" : "with no place yet", rec_full ? "; full" : "");
+}
+
+static bool rec_unplaced(void) {  // a shader the files haven't been searched for
+    bool any = false;
+    pthread_mutex_lock(&rec_lock);
+    for (int i = 0; i < rec.nsh && !any; i++)
+        any = rec.sh[i].at.kind == PLACE_NONE && !rec.sh[i].searched && !places[place_slot(rec.sh[i].h)].h;
+    pthread_mutex_unlock(&rec_lock);
+    return any;
 }
 
 static void *rec_main(void *arg) {
     (void)arg;
-    uint64_t t0 = SDL_GetTicksNS();
-    vk_find_shaders_files(place_add);
-    LOG("[list] files searched in %.0f s: %d different shaders\n", (SDL_GetTicksNS() - t0) / 1e9, nplaces);
+    SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
     for (;;) {
-        if (rec_dirty) rec_save();
         SDL_Delay(5000);
+        if (rec_dirty) rec_save();  // (before the search: a session may end during it)
+        if (rec_searched || !rec_unplaced()) continue;
+        uint64_t t0 = SDL_GetTicksNS();
+        LOG("[list] new shaders: searching the game files for their places\n");
+        vk_find_shaders_files(place_add);
+        rec_searched = true;
+        LOG("[list] files searched in %.0f s: %d different shaders\n", (SDL_GetTicksNS() - t0) / 1e9, nplaces);
+        rec_save();
     }
     return NULL;
 }
@@ -189,6 +216,13 @@ static bool rec_begin(uint32_t key_size, uint32_t vendor, uint32_t flags, bool *
     rec_flags = flags;
     *more = read_all(&rec, key_size, vendor, flags, &why);
     if (!*more) {
+        FILE *f = fopen(LIST_PATH, "rb");
+        if (f) {  // (another graphics card's or version's: not written over)
+            fclose(f);
+            remove(LIST_PATH ".old");
+            LOG("[list] shader-list.bin can't be added to (%s): %s\n", why,
+                rename(LIST_PATH, LIST_PATH ".old") ? "couldn't rename it" : "kept as shader-list.bin.old");
+        }
         rec.sh = calloc(MAX_SH, sizeof *rec.sh);
         rec.pr = calloc(MAX_PR, sizeof *rec.pr);
         rec.pipe_prog = calloc(MAX_PIPE, sizeof *rec.pipe_prog);
@@ -203,8 +237,8 @@ static bool rec_begin(uint32_t key_size, uint32_t vendor, uint32_t flags, bool *
 void vk_list_record_start(uint32_t key_size, uint32_t vendor, uint32_t flags) {
     bool more;
     if (!rec_begin(key_size, vendor, flags, &more)) return;
-    LOG("[list] LARECOMP_SHADER_LIST=record: %s; searching the game files (the list is written after that)\n",
-        more ? "adding to shader-list.bin" : "a new shader-list.bin");
+    LOG("[list] LARECOMP_SHADER_LIST=record: %s (%d programs, %d pipelines so far)\n",
+        more ? "adding to shader-list.bin" : "a new shader-list.bin", rec.npr, rec.npipe);
     pthread_t th;
     if (pthread_create(&th, NULL, rec_main, NULL)) { LOG("[list] couldn't start its thread\n"); rec_on = false; }
     else pthread_detach(th);
@@ -249,6 +283,7 @@ static void *conv_main(void *arg) {
     }
     vk_read_place(NULL, 0, NULL);
     LOG("[list] convert: files searched in %.0f s: %d different shaders, %d read\n", (SDL_GetTicksNS() - t0) / 1e9, n, nf);
+    rec_searched = true;
     conv_match(f, nf);
     rec_save();
     LOG("[list] convert: done, %.0f s in all\n", (SDL_GetTicksNS() - t0) / 1e9);

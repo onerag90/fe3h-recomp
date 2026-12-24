@@ -252,7 +252,23 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   playing again. Its records lack only the shaders they belong to: every vertex / fragment shader in the files is hashed
   with every key the records call for and looked up among their translations' hashes (`list_match`). Tested on made-up files
   against a recorded list: the same, but for shaders not in the files; buffer-texture variants not covered by that test.
-  Not run on the real cache yet (about 3,450 pipelines).
+  Run on the real cache (RX 9070 PC, 54 s): 290 of 3,450 pipelines converted; the list went from 156 programs / 248
+  pipelines / 196 shaders to 216 / 362 / 271 (240 different of the game's 1,121 vertex and fragment shaders). Of the others,
+  nearly all lacked both shaders: they are copies from older translators. The 3,450 records hold only 152 different
+  pipeline states, 145 of them in the list, and about four in five of the saved translations (sample of about 100 of 3,547,
+  by file date) are older than the current translator. So little was left to convert.
+- **0188 (tested on made-up files and a stand-in driver; not run in the game yet):**
+  - **Old caches were never dropped.** `warm_start_files` drops a record whose translation is gone, on the assumption that a
+    translator change removes them; nothing did, so each launch built the pipelines of every earlier version. Now
+    `cache/translator.txt` names the version; at another version's first use the translations and prewarm records are set
+    aside in `cache/previous` (taken back if that version runs again; what was there before is deleted). Test switches
+    that change the keys are not part of the version: their copies still add up. A cache without the file is taken as the
+    current version's, so existing leftovers stay until the next translator change. By hand, in a source checkout:
+    `find cache/xlat -name '*.bin' ! -newer runtime/nvn/maxwell/scf_cfg.c -delete` (the translator file changed last).
+  - **`LARECOMP_SHADER_LIST=record` in normal play:** the prewarm stays on; programs and pipelines are noted at their
+    first use in the session (`get_pipe`), prebuilt or not. The files are searched only when a shader turns up whose place
+    isn't known; one not in the files is marked, so it isn't searched for again. The list is written without holding up
+    the drawing thread. One from another make of card is kept as `shader-list.bin.old`.
 - **Open before players could get a list:** thousands of pipelines take minutes on one worker (0186: about 6 a second);
   other makes of card (depth formats: D32 stands in for D24 on AMD); what a list for release should cover.
 - **After 0182, if it works:** the very large ones as a group (structured, Batch B switches), none used until all are

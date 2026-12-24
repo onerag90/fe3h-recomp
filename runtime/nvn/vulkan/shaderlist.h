@@ -1,12 +1,13 @@
 // The shader list (shaderlist.c): the vertex / fragment programs and pipelines a session used, so another can build them
-// before the game asks. LARECOMP_SHADER_LIST=record writes shader-list.bin, =convert adds what cache/warm.bin holds from
+// before the game asks. LARECOMP_SHADER_LIST=record writes shader-list.bin while you play, =convert adds what cache/warm.bin holds from
 // earlier sessions, =1 uses it (exec.c list_*).
 #pragma once
 #include <stdbool.h>
 #include "../maxwell/shader.h"
 #include "coverage.h"
 
-typedef struct { uint64_t h; uint32_t stage, n, max, pad; ShaderPlace at; } ListShader;  // (n: code bytes; max: where its constants start)
+// (n: code bytes; max: where its constants start; searched: the files were, and it isn't in them)
+typedef struct { uint64_t h; uint32_t stage, n, max, searched; ShaderPlace at; } ListShader;
 typedef struct { uint32_t vs, fs; ShaderKey vkey, fkey; } ListProg;                     // (indices into the shaders)
 typedef struct {
     ListShader *sh;

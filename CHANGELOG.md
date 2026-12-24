@@ -10,6 +10,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   then. `LARECOMP_CS_PREBUILD=0` turns the background build off; `LARECOMP_SCF_BAR=0 LARECOMP_SCF_BRX=0` goes back to
   the old form of the large ones. Not on yet on the Steam Deck, Linux and Intel graphics.
 - A short hitch the first time some battle effects appear is gone.
+- After an update that changes how shaders are made, the game no longer keeps building the old version's shaders at every
+  launch. They're set aside in `cache/previous`, in case you go back, and deleted at the next such update.
 
 ## 0.2.14 (2026-12-22)
 
