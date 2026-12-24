@@ -3986,6 +3986,25 @@ static void snapshot_copied(Snap *s, int slot, const TexBackend *src) {
     snap_ok[slot] = true;
 }
 
+void vk_texture_bindings_forget(NvnTexture *t) {
+    bool bound = st.rt.depth == t;
+    if (bound) st.rt.depth = NULL;
+    for (int i = 0; i < st.rt.ncolor; i++)
+        if (st.rt.color[i] == t) { st.rt.color[i] = NULL; bound = true; }
+    if (bound) {
+        vk_end_pass();
+        st.rt_dirty = true;
+    }
+    if (dbg_depth == t) dbg_depth = NULL;
+    for (int i = 0; i < dbg_ncolor; i++) if (dbg_color[i] == t) dbg_color[i] = NULL;
+    for (int i = 0; i < nfeedback; i++) if (feedback_tex[i] == t) { nfeedback = 0; break; }
+    for (int i = 0; i < 16; i++)
+        if (snaps[i].key == (uintptr_t)t) {
+            snapshot_disown(&snaps[i]);
+            snapshot_release_image(&snaps[i].copy);
+        }
+}
+
 static NvnTexture *shader_texture_object(int stage, ShaderTexture *st_) {
     int slot = ((int)st_->handle_offset - 0x20) / 8;
     uint64_t h = (slot >= 0 && slot < 32) ? st.tex[stage][slot] : 0;
@@ -4998,7 +5017,6 @@ static int g_cs_n;  // (compute program table below)
 // programs, shared copies - and the heap import: its pages are replaced (re-imported on first use).
 void vk_exec_reset(void) {
     snapshots_reset();
-    ups_guest_reset();
     memset(prog_tab, 0, sizeof prog_tab);
     memset(pipe_tab, 0, sizeof pipe_tab);
     for (int i = 0; i < nwarm_pipes; i++) warm_insert(warm_pipes[i]);  // (by content: still valid)
@@ -5030,6 +5048,8 @@ void vk_exec_reset(void) {
     vc_bytes = 0;
     if (vc_page_gpu) memset(vc_page_gpu, 0, HEAP_MAX / VC_PAGE);
     vc_epoch++;
+    dbg_depth = NULL;
+    dbg_ncolor = 0;
     st_defaults();
 }
 
@@ -7780,7 +7800,9 @@ void backend_execute(uint64_t handle) {
     const uint64_t replay_begin = debug_epoch ? SDL_GetTicksNS() : 0;
     const uint64_t event = debug_epoch ? fe3h_debug_event_begin(DEBUG_EVENT_REPLAY, 0) : 0;
     PROF_T0();
+    nvn_texture_pool_begin();
     exec_list(handle, 0);
+    nvn_texture_pool_end();
     if (debug_epoch) {
         fe3h_debug_event_end(event);
         fe3h_debug_span(DEBUG_REPLAY, SDL_GetTicksNS() - replay_begin);

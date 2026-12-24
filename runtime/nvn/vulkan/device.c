@@ -1081,24 +1081,26 @@ static NvnTexture *g_last_presented;
 
 const float *vk_shot_crop(void) { return g_shot_crop; }
 
-void backend_present(NvnTexture *t);
-static void backend_present_texture(NvnTexture *t, bool guest);
+static void backend_present_locked(NvnTexture *t, bool guest);
 void backend_represent(void) {
-    if (g_last_presented) backend_present_texture(g_last_presented, false);
-    else SDL_Delay(16);
+    vk_backend_lock();
+    bool have = g_last_presented != NULL;
+    if (have) backend_present_locked(g_last_presented, false);
+    vk_backend_unlock();
+    if (!have) SDL_Delay(16);
 }
 
-static void backend_present_locked(NvnTexture *t, bool guest);
-void vk_backend_lock(void);
-void vk_backend_unlock(void);
+void vk_present_texture_forget(NvnTexture *t) {
+    if (g_last_presented == t) g_last_presented = NULL;  // backend mutex held
+}
+
 bool vk_backend_stop(uint64_t timeout_ms);
 void vk_save_warm_bases(void);
-static void backend_present_texture(NvnTexture *t, bool guest) {
+void backend_present(NvnTexture *t) {
     vk_backend_lock();
-    backend_present_locked(t, guest);
+    backend_present_locked(t, true);
     vk_backend_unlock();
 }
-void backend_present(NvnTexture *t) { backend_present_texture(t, true); }
 // Upscalers (test tooling): LARECOMP_WINDOW_SHOT=<frame>[+<n>[*<stride>]] saves a series of window frames
 // (build/window_1.png ...), used to compare consecutive frames for jitter.
 static void backend_present_locked(NvnTexture *t, bool guest) {
@@ -1374,13 +1376,16 @@ void backend_init(void) {
 // ---- in-place reboot (runtime/main.c teardown; main thread, guest threads stopped)
 void backend_reset(void) {
     if (!g_vk.dev) return;
+    vk_backend_lock();
     ups_xess_reset();
     vkDeviceWaitIdle(g_vk.dev);
     extern void vk_textures_reset(void);
     extern void vk_exec_reset(void);
+    ups_guest_reset();
     vk_textures_reset();
     vk_exec_reset();
     g_last_presented = NULL;
+    vk_backend_unlock();
 }
 void backend_guest_memory_reset(void) {}  // (exec.c re-imports the heap on first use)
 void backend_clear_window(void) {
