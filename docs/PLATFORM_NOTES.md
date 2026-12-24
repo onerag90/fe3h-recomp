@@ -274,6 +274,13 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     Recording with the prewarm on works: file search 43 s in the background, no frame over 31 ms while it ran except
     at two loading screens. The list went from 216 programs / 362 pipelines to 229 / 382, so most of what this session used was in it.
     Setting a cache aside in `cache/previous` has not happened in the game yet (needs a translator change).
+- **#69 (snapshot reuse, MilqueAndToast), split as asked; to merge:** the cache only, texture locking comes as its own
+  PR. Code read: a snapshot is reused only for the same image (generation numbers); at most two sizes per texture, 16 in
+  all. RX 9070, Load menu, Sharp menus on: image views created per 2 s 240 -> 0, copies and draws unchanged, nothing
+  skipped; onerag90: looks fine, resizing and the Monastery included. Not seen in the log: a battle. One 1.8 s freeze as
+  the save loaded, when FSR 4 first started at 1280x720 (probably its first set-up at that size); 170 ms per FSR restart
+  while resizing. **Not tested on NVIDIA: do that before the release** (RTX 3050 Ti laptop, `test-69.bat`, Sharp menus on and
+  off), together with the RX 6800 XT run. Open, not looked at yet: #72 (libdeflate), #73 (V-Sync setting).
 - **Monastery NPC mesh detail stopped working during a session (onerag90, RX 9070):** right after loading, characters
   have their outlines far away; after a lap round the Monastery they don't, closer up. 0189's log: up to 6,400 checks
   in 10 s recognised at first, none after about two minutes. 0190's log: characters turn to "older handle" one after another
