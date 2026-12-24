@@ -2980,6 +2980,12 @@ static void warm_done(int n) {
             (SDL_GetTicksNS() - warm_t0) / 1e9);
 }
 
+// True while startup prewarm or multiple background shader builds are active (so dynamic resolution does not mistake
+// CPU compilation contention for GPU overload). Excludes single-thread low-priority compute prebuild and heavy_worker.
+bool vk_shaders_busy(void) {
+    return atomic_load(&warm_left) > 0 || atomic_load(&jobs_queued) > 1 || atomic_load(&jobs_running) > 1;
+}
+
 static void warm_build(void *arg) {  // one recorded program and its pipelines (a worker, low priority)
     WarmProg *w = arg;
     if (atomic_exchange(&w->taken, 1)) return;  // (already built: the game needed it first, warm_find)

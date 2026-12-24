@@ -11,6 +11,7 @@ typedef struct {
 // dw x dh: the window's drawable size in pixels; now: seconds; gpu_ms: GPU time of the last frame (< 0: unknown)
 void output_scale(double dw, double dh, bool reshape_allowed, double now, double gpu_ms, OutScale *o);
 double output_scale_dynamic_factor(void);
+void output_scale_set_dynamic_paused(bool paused);
 
 // Fit and center the selected source texels in the cropped viewport. False keeps the original crop and viewport.
 bool output_integer_viewport(unsigned rw, unsigned rh, float crop[4], double *vx, double *vy, double *vw, double *vh);

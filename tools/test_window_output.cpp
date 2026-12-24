@@ -333,12 +333,48 @@ int main() {
     assert(!output_fit_canvas(2561, 1440, 1280, 720, &x, &y, &w, &h));
     assert(x == 0.5 && y == 0 && w == 2560 && h == 1440);
 
+    // Dynamic resolution pauses during background shader builds without starving or stalling indefinitely.
+    g_settings.res_mode = RES_DYNAMIC;
+    g_settings.upscaler = UPSCALE_BILINEAR;
+    OutScale os{};
+    double now = 1.0;
+    // 1. Slow frames while paused (under the 120 s cap) do not lower dynamic resolution.
+    output_scale_set_dynamic_paused(true);
+    for (int i = 0; i < 90; i++, now += 0.025) output_scale(3840, 2160, false, now, -1, &os);
+    assert(fabs(output_scale_dynamic_factor() - 1.0) < 1e-9);
+    // 2. Unpausing into steady 60 fps holds 1.00.
+    output_scale_set_dynamic_paused(false);
+    for (int i = 0; i < 30; i++, now += 1.0 / 60.0) output_scale(3840, 2160, false, now, -1, &os);
+    assert(fabs(output_scale_dynamic_factor() - 1.0) < 1e-9);
+    // 3. Repeated short pauses during sustained slow frames do not starve step-down.
+    for (int r = 0; r < 4; r++) {
+        output_scale_set_dynamic_paused(false);
+        for (int i = 0; i < 10; i++, now += 0.025) output_scale(3840, 2160, false, now, -1, &os);
+        output_scale_set_dynamic_paused(true);
+        for (int i = 0; i < 3; i++, now += 0.025) output_scale(3840, 2160, false, now, -1, &os);
+    }
+    output_scale_set_dynamic_paused(false);
+    assert(output_scale_dynamic_factor() < 0.95);
+    // 4. A continuous pause past the 120 s cap resumes normal sampling and steps down if still slow.
+    double before_cap = output_scale_dynamic_factor();
+    output_scale_set_dynamic_paused(true);
+    for (int i = 0; i < 4860; i++, now += 0.025) output_scale(3840, 2160, false, now, -1, &os);
+    assert(output_scale_dynamic_factor() < before_cap - 0.04);
+    output_scale_set_dynamic_paused(false);
+
+    // Back to 1.00 (GPU headroom) before the next checks.
+    output_scale_set_dynamic_paused(false);
+    for (int i = 0; i < 4000 && output_scale_dynamic_factor() < 1.0; i++, now += 1.0 / 60.0)
+        output_scale(3840, 2160, false, now, 5.0, &os);
+    assert(fabs(output_scale_dynamic_factor() - 1.0) < 1e-9);
+    now += 5.0;
+    output_scale(3840, 2160, false, now, 5.0, &os);  // (the gap is ignored: the next frame starts a new window)
+    logs();
+
     // Dynamic resolution scales its frame-time and GPU-time thresholds to the 30 fps cap.
     g_settings.res_mode = RES_DYNAMIC;
     g_settings.upscaler = UPSCALE_FSR1;
     g_settings.frame_rate = 30;
-    OutScale os{};
-    double now = 10.0;
     auto step_dyn = [&](int frames, double dt_ms, double gpu_ms) {
         for (int i = 0; i < frames; ++i) {
             now += dt_ms / 1000.0;

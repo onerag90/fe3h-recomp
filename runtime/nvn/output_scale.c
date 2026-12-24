@@ -27,11 +27,27 @@
 static double g_dyn = 1.0;
 static double g_dyn_gpu_sum, g_dyn_dt_sum, g_last_t;
 static int g_dyn_n, g_dyn_gpu_n, g_dyn_good;
+#define DYN_PAUSE_MAX_S 120.0
+
 static double g_dyn_cool_until, g_dyn_probe_wait = 5.0, g_dyn_probe_at;
 static double g_dyn_last_raise = -100;
 static int g_dyn_fps = 60;
+static bool g_dyn_paused;
+static double g_dyn_pause_since = -1.0;
+
+void output_scale_set_dynamic_paused(bool paused) {
+    g_dyn_paused = paused;
+    if (!paused) g_dyn_pause_since = -1.0;
+}
 
 static void dyn_update(double now, double gpu_ms) {
+    if (g_dyn_paused) {
+        if (g_dyn_pause_since < 0) g_dyn_pause_since = now;
+        if (now - g_dyn_pause_since < DYN_PAUSE_MAX_S) {
+            g_last_t = now;
+            return;
+        }
+    }
     int fps = g_settings.frame_rate > 0 ? g_settings.frame_rate : 60;
     if (fps != g_dyn_fps) {
         g_dyn_fps = fps;
