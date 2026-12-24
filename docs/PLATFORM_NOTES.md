@@ -166,7 +166,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
-## Session 20 (2026-12-23): 0.2.14 released, battle compute shaders found (0180 to 0183)
+## Session 20 (2026-12-23): 0.2.14 released, battle compute shaders found (0180 to 0184)
 - **0.2.14 released** (2026-12-22).
 - **HWDER** (Hyrule Warriors: Definitive Edition recomp, github.com/blocker-3/HWDER, MIT; read, no code taken): prepares
   shaders from a list with each shader's place in the game's files (path, offset, size, hash) and the exact pipeline
@@ -202,6 +202,15 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **0183:** one small build at a time, so the start screen's shaders aren't held up; the [scf] line for large ones. Next
   run: with `LARECOMP_SCF_BAR=1 LARECOMP_SCF_BRX=1` too (structured, the 3,760 / 3,971-instruction ones built in 1.4-3.2 s
   in session 13). Very large ones stay skipped, so the light patches' cause (8,630 without its partners) stays out.
+- **0183 run (C: as B, with `LARECOMP_SCF_BAR=1 LARECOMP_SCF_BRX=1`):** the small ones ready at first use again (14 of 14).
+  The two large ones the battle uses (3,760 instructions structured, 3,971 before) built in 1.6 and 3.7 s instead of
+  about 78, but only once the battle asked: two of 3,575 ("switch loop kept: barrier inside a branch at 218") were ahead
+  of them in the list and took 60 and 83 s; no battle so far used those. The start is no longer held up (draws skipped
+  for pipelines by t=14: A 448, B 3,719, C 234). Peak commit 6.9 GB. A and B, seen by onerag90: some slowdown and cut-ins
+  not complete the first time in B.
+- **0184:** large ones that stay a switch loop aren't prebuilt (the game builds them if it uses them, as before), so with
+  the two switches the 3,760 ones should be ready within seconds. Without them no large one of that kind is prebuilt.
+  Next: the RTX 3050 Ti laptop with all three switches (`test-cs-prebuild.bat`), then the defaults.
 - **After 0182, if it works:** the very large ones as a group (structured, Batch B switches), none used until all are
   built: that was the cause of the light patches. AMD first; NVIDIA's build times and memory are a separate problem.
 

@@ -4952,7 +4952,9 @@ static void warm_cs_start(void) {
 // guessed. Each goes into the prewarm's table under its translation's hash, as if an earlier session had recorded it: the
 // game finds it there, built or not, and one it needs early goes ahead. One is built at a time, those over 2,000
 // instructions on a large-shader thread beside them, one at a time too (the largest took over a minute and 1 GB in AMD's
-// driver); over 4,000 only with LARECOMP_VK_BIG_CS=1, as elsewhere.
+// driver); over 4,000 only with LARECOMP_VK_BIG_CS=1, as elsewhere. Large ones that didn't become structured code are left
+// out: 60-100 s each in AMD's driver, and in the way of the others (0183 run: two the battle never used held up two it did).
+// If the game uses one, it is built then, as without this switch.
 #define CS_EARLY_CODE 0x850
 #define CS_EARLY_MAX 0x40000  // (code bytes; the largest seen: 0x1e200 and the 17,905-instruction one, about 0x2ea00)
 typedef struct { uint8_t *code; size_t max, n; uint32_t local[3]; uint64_t h; } CsEarly;
@@ -4984,7 +4986,7 @@ static void cs_early_small_job(void *arg) {
 }
 
 // One variant: translated (or loaded, if cached) and entered in the table. Returns its 1D texture slots (the ones that may
-// be bound to buffer textures, a variant of its own), -1 if it isn't translated or is too large
+// be bound to buffer textures, a variant of its own), -1 if it isn't translated or is too large, -2 if left out
 static int64_t cs_early_add(const CsEarly *e, uint32_t bufmask, WarmCs **out) {
     *out = NULL;
     maxwell_gmem_base = HEAP_BASE;  // (as compute_program: part of the hash)
@@ -5006,7 +5008,8 @@ static int64_t cs_early_add(const CsEarly *e, uint32_t bufmask, WarmCs **out) {
         else LOG("[compute] the program's compute shaders: one not translated: %s\n", si->error);
     }
     int64_t m = -1;
-    if (si->msl && (si->num_insts <= 4000 || big_cs_on())) {
+    if (si->msl && si->num_insts > 2000 && strstr(si->scf_note, "switch loop")) m = -2;  // (left to the game, see above)
+    else if (si->msl && (si->num_insts <= 4000 || big_cs_on())) {
         m = 0;
         for (int i = 0; i < si->ntex && i < 32; i++)
             if (si->tex[i].type == TEXTYPE_1D && !si->tex[i].is_image) m |= 1u << i;
@@ -5042,11 +5045,12 @@ static void cs_early_job(void *arg) {  // (a worker, low priority: after what ea
     uint64_t t0 = SDL_GetTicksNS();
     qsort(cs_early, (size_t)ncs_early, sizeof *cs_early, cs_early_cmp);  // (small ones first)
     WarmCs **add = calloc((size_t)ncs_early * 2 + 1, sizeof *add);
-    int n = 0, nbad = 0, nbuf = 0;
+    int n = 0, nbad = 0, nbuf = 0, nleft = 0;
     for (int i = 0; i < ncs_early; i++) {
         WarmCs *w;
         int64_t m = cs_early_add(&cs_early[i], 0, &w);
-        if (m < 0) nbad++;
+        if (m == -2) nleft++;
+        else if (m < 0) nbad++;
         if (w) add[n++] = w;
         if (m > 0) {
             cs_early_add(&cs_early[i], (uint32_t)m, &w);
@@ -5059,7 +5063,7 @@ static void cs_early_job(void *arg) {  // (a worker, low priority: after what ea
         else cs_early_small[ncs_early_small++] = add[i];
     }
     LOG("[compute] the program's compute shaders: %d to build (%d of them buffer-texture variants, %d over 2,000 "
-        "instructions); %d not translated or too large; read in %.1f s\n", n, nbuf, ncs_early_big, nbad, (SDL_GetTicksNS() - t0) / 1e9);
+        "instructions); %d large ones left out (not structured), %d not translated or too large; read in %.1f s\n", n, nbuf, ncs_early_big, nleft, nbad, (SDL_GetTicksNS() - t0) / 1e9);
     if (ncs_early_small) run_job_at(cs_early_small_job, NULL, true);
     if (ncs_early_big) run_heavy_job(cs_early_big_job, NULL);
     cs_early_done(NULL);
