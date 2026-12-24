@@ -166,7 +166,28 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
-## Session 20 (2026-12-23): 0.2.14 released, battle compute shaders found (0180 to 0184)
+## Session 20 (2026-12-23 and 24): battle shaders, shader list, #69, Monastery mesh detail (0180 to 0194)
+- **Start here next time (details below):**
+  1. **Review #72** (MilqueAndToast, optional libdeflate for resource loading; check its licence and loading times) **and #73**
+     (MilqueAndToast, V-Sync setting; conflicts in one file). Neither looked at yet. Their texture locking PR, split from #69, is
+     still to come: loading times before and after, and try it against 195937.
+  2. **0195, build the shader list faster:** more than one worker while the game's own shaders leave room, earliest scenes
+     first. Then a cold test on the RX 9070 with the larger list (229 programs, 382 pipelines so far): `mv cache cache-keep`, Adrenalin's
+     Reset Shader Cache, `LARECOMP_SHADER_LIST=1`; afterwards `rm -rf cache` and `mv cache-keep cache`.
+  3. **Until then, play with `LARECOMP_SHADER_LIST=record`** in places the list doesn't have yet: battles with magic, other maps,
+     menus, cutscenes. Keep `shader-list.bin` (not in git; outside `cache`).
+  4. **NVIDIA with the list:** translate the depth formats (D32_SFLOAT_S8 / D24_S8), so one list fits both makes, then test on the
+     laptop. Then decide what a release's list should cover; no list in a release before that.
+  5. **Later:** the very large compute shaders as a group (AMD first).
+- **Tests on other PCs, before the next release:**
+  - RTX 3050 Ti laptop: #69, `test-69.bat`, one run with Sharp menus on, one with it off: Load menu, resizing, a battle.
+  - RX 6800 XT: the battle compute shaders on by default (0185), `test-defaults.bat`, both runs into a battle with effects: when
+    the 3,760-instruction shaders are ready, longest frame, light patches.
+- **Waiting on others:** 220797 (what's in the player's DLC folder; the setup patch waits for it), 195937 (save), #59, #67 (waits for
+  #59), #34, #39, #50. kajerwhom: note about the mesh detail fix (0191) drafted, with the question of applying the setting without
+  a restart.
+- **Fetching a PR again:** `git fetch forgejo +pull/N/head:prN`. Without the `+`, a rewritten PR leaves an older `prN` branch as it
+  was (#69: the merge ran on the old code until `device.c` conflicted). Check `git log --oneline -1 prN` against the PR.
 - **0.2.14 released** (2026-12-22).
 - **HWDER** (Hyrule Warriors: Definitive Edition recomp, github.com/blocker-3/HWDER, MIT; read, no code taken): prepares
   shaders from a list with each shader's place in the game's files (path, offset, size, hash) and the exact pipeline
@@ -274,13 +295,13 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     Recording with the prewarm on works: file search 43 s in the background, no frame over 31 ms while it ran except
     at two loading screens. The list went from 216 programs / 362 pipelines to 229 / 382, so most of what this session used was in it.
     Setting a cache aside in `cache/previous` has not happened in the game yet (needs a translator change).
-- **#69 (snapshot reuse, MilqueAndToast), split as asked; to merge:** the cache only, texture locking comes as its own
-  PR. Code read: a snapshot is reused only for the same image (generation numbers); at most two sizes per texture, 16 in
+- **#69 (snapshot reuse, MilqueAndToast), split as asked; squash-merged (914d215b):** the cache only, texture locking comes
+  as its own PR. Code read: a snapshot is reused only for the same image (generation numbers); at most two sizes per texture, 16 in
   all. RX 9070, Load menu, Sharp menus on: image views created per 2 s 240 -> 0, copies and draws unchanged, nothing
   skipped; onerag90: looks fine, resizing and the Monastery included. Not seen in the log: a battle. One 1.8 s freeze as
   the save loaded, when FSR 4 first started at 1280x720 (probably its first set-up at that size); 170 ms per FSR restart
   while resizing. **Not tested on NVIDIA: do that before the release** (RTX 3050 Ti laptop, `test-69.bat`, Sharp menus on and
-  off), together with the RX 6800 XT run. Open, not looked at yet: #72 (libdeflate), #73 (V-Sync setting).
+  off), together with the RX 6800 XT run.
 - **Monastery NPC mesh detail stopped working during a session (onerag90, RX 9070):** right after loading, characters
   have their outlines far away; after a lap round the Monastery they don't, closer up. 0189's log: up to 6,400 checks
   in 10 s recognised at first, none after about two minutes. 0190's log: characters turn to "older handle" one after another
@@ -294,6 +315,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     Not looked into: 2,400-3,700 checks per 10 s are of models whose row names another slot ("row has another slot");
     nothing looked wrong for it. `LARECOMP_NPC_DETAIL_LOG` and `LARECOMP_NPC_DETAIL_WIDE` stay as test switches.
   - The setting is read once at launch (going back to the start screen doesn't apply it); that wasn't the cause.
+- Patch numbering continues at 0195 (0194: these notes).
 - **Open before players could get a list:** thousands of pipelines take minutes on one worker (0186: about 6 a second);
   other makes of card (depth formats: D32 stands in for D24 on AMD); what a list for release should cover.
 - **After 0182, if it works:** the very large ones as a group (structured, Batch B switches), none used until all are
