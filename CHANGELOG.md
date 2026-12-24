@@ -13,6 +13,9 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - After an update that changes how shaders are made, the game no longer keeps building the old version's shaders at every
   launch. They're set aside in `cache/previous`, in case you go back, and deleted at the next such update.
 
+### Settings
+- **Monastery NPC mesh detail** (Windows) no longer stops working after you've walked around the Monastery for a while.
+
 ## 0.2.14 (2026-12-22)
 
 ### Performance

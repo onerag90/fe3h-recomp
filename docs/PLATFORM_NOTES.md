@@ -281,8 +281,11 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   the game doesn't keep the generation there: when it makes a handle it takes the slot from the actor and the
   generation from the scene's table. Both are 0 while a slot is in its first use, so it worked until the slots were reused.
   With `LARECOMP_NPC_DETAIL_WIDE=1` (accepts any live character model) the outlines stayed for the whole lap.
-  - **0191 (implemented, not run yet):** compares the slot number only. Check: outlines after a lap without the switch.
-    Not looked into: about half the checks at the start are of models whose row names another slot ("row has another slot").
+  - **0191: compares the slot number only. Validated on the RX 9070:** same lap without the switch, onerag90: the outlines
+    stay; the log recognises characters in every 10 s of play up to the end (160 s), and no slot check fails. No frame spikes after
+    loading. Not tested on other PCs.
+    Not looked into: 2,400-3,700 checks per 10 s are of models whose row names another slot ("row has another slot");
+    nothing looked wrong for it. `LARECOMP_NPC_DETAIL_LOG` and `LARECOMP_NPC_DETAIL_WIDE` stay as test switches.
   - The setting is read once at launch (going back to the start screen doesn't apply it); that wasn't the cause.
 - **Open before players could get a list:** thousands of pipelines take minutes on one worker (0186: about 6 a second);
   other makes of card (depth formats: D32 stands in for D24 on AMD); what a list for release should cover.
