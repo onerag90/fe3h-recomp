@@ -45,7 +45,7 @@ static uint64_t cum_exec, cum_wait, cum_draws, cum_submits;  // (profiling) neve
 uint64_t renderer_present_count(void);
 uint64_t vk_debug_draw_count(void) { return cum_draws; }
 static uint64_t debug_upload_accounted;
-static uint32_t prof_end_line[4096];  // passes ended, by the exec.c line that ended them (0: submit / present)
+static uint32_t prof_end_line[16384];  // passes ended, by the exec.c line that ended them (0: submit / present)
 uint64_t prof_views_created;  // textures.c vk_image_view cache misses
 uint64_t prof_up_ns = ~0ull;  // textures.c upload checks (~0: profiling off)
 #define PROF_T0() uint64_t prof_t0_ = prof ? SDL_GetTicksNS() : 0
@@ -530,7 +530,7 @@ VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
                                             {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1024},
                                             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1024}};
             VkDescriptorPoolCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 8192,
-                                             .poolSizeCount = 5, .pPoolSizes = sizes};
+                                             .poolSizeCount = (uint32_t)(sizeof sizes / sizeof sizes[0]), .pPoolSizes = sizes};
             VK_CHECK(vkCreateDescriptorPool(g_vk.dev, &ci, NULL, &s->pools[s->npools++]));
         }
         VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
@@ -1114,7 +1114,7 @@ const char *renderer_stats(void) {
                  prof_tex_full_bytes / 1048576.0, (unsigned long long)prof_tex_dyn);
         n = strlen(stats_text);
         snprintf(stats_text + n, sizeof stats_text - n, " | pass ends:");
-        for (int l = 0; l < 4096; l++)
+        for (int l = 0; l < (int)(sizeof prof_end_line / sizeof *prof_end_line); l++)
             if (prof_end_line[l] > 20) { n = strlen(stats_text); snprintf(stats_text + n, sizeof stats_text - n, " %d:%u", l, prof_end_line[l]); }
         memset(prof_end_line, 0, sizeof prof_end_line);
         n = strlen(stats_text);
@@ -1304,7 +1304,7 @@ static int dbg_ncolor;
 // upscaler's cut ends a pass from inside draw_(), when st.rt already holds the next draw's targets.
 static void vk_end_pass_at(int line) {
     if (!in_pass) return;
-    if (prof && line < 4096) prof_end_line[line]++;
+    if (prof && line >= 0 && line < (int)(sizeof prof_end_line / sizeof *prof_end_line)) prof_end_line[line]++;
     vkCmdEndRendering(vk_cmd());
     in_pass = false;
     struct { int ncolor; NvnTexture *color[8], *depth; } rt = {dbg_ncolor, {0}, dbg_depth};
