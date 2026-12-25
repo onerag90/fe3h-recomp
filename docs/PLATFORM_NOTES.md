@@ -178,8 +178,9 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   1. **#77** (faster half-float conversion on AMD): asked on 2026-12-25 to have it on by default only with AMD's own Windows
      driver, `LARECOMP_H2F=hw` elsewhere. Tested as it was on the RX 9070 (fine). It changes the shader translator, so everyone's
      shaders are rebuilt once: merge it before 0195's cold test. On NVIDIA the translator's test shaders came out identical.
-  2. **#72** (libdeflate): undecided whether to bundle it for releases. It makes everyone rebuild the game code once, so best in the
-     same release as #59. Needs an NVIDIA run if it's on by default.
+  2. **#72** (libdeflate): **decided (onerag90): bundle it**, only the decompression parts, in `third_party/` with the licence notice,
+     on in release builds; the game's decoder stays as the fallback, `LARECOMP_LIBDEFLATE=0` turns it off. It makes everyone rebuild
+     the game code once, so it goes in the same release as #59. Needs an NVIDIA run (on by default).
   3. **#59:** cursor and free-roam camera fixed by kajerwhom (2026-12-23), needs a rebase, then the RX 9070 again. It removes
      `g_settings.frame_rate`, which #74's `dyn_update` reads: no merge conflict, but the build breaks until that's adapted.
      #67 waits for it.
