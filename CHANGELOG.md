@@ -18,6 +18,9 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 ### Settings
 - **Monastery NPC mesh detail** (Windows) no longer stops working after you've walked around the Monastery for a while.
 
+### Fixes
+- **Vulkan:** fixed an internal graphics memory setup error. (#79, by MilqueAndToast)
+
 ## 0.2.14 (2026-12-22)
 
 ### Performance
