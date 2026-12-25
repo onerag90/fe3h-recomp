@@ -14,8 +14,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   launch. They're set aside in `cache/previous`, in case you go back, and deleted at the next such update.
 - **Sharp menus and text:** less work each frame in menus, by reusing images instead of making new ones. (#69, by
   MilqueAndToast)
-- **Vulkan and audio:** lower CPU overhead while drawing frames and updating audio. (by MilqueAndToast)
-- **Vulkan:** groups texture uploads to reduce waits during loading. (by MilqueAndToast)
+- **Vulkan and audio:** lower CPU overhead while drawing frames and updating audio. (#78, by MilqueAndToast)
+- **Vulkan:** groups texture uploads to reduce waits during loading. (#80, by MilqueAndToast)
 
 ### Settings
 - **Dynamic internal resolution** now follows the selected frame rate. Previously, choosing 30 fps could lower
@@ -28,13 +28,9 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - **Vulkan:** Dynamic internal resolution no longer drops during shader rebuilds at launch (such as after a driver or
   game update) or bursts of background shader compilation, where CPU load could push resolution down to 50% before
   gameplay started. (#75, by MilqueAndToast)
-
-### Fixes
 - **Vulkan:** fixed an internal graphics memory setup error. (#79, by MilqueAndToast)
-
-### Fixes
 - **Vulkan:** fixed a timing issue that could cause the renderer to use an outdated or already freed texture while
-  loading or changing scenes. (by MilqueAndToast)
+  loading or changing scenes. (#76, by MilqueAndToast)
 
 ## 0.2.14 (2026-12-22)
 
