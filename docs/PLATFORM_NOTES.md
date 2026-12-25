@@ -119,11 +119,16 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Wrong terrain textures after loading a map**, until a restart (report 195937, 0.2.12, RTX 5070 Ti, NVIDIA 621.01;
   Abyss almost every time): still there in 0.2.13; outdated textures and the vertex cache ruled out. Paused, needs the
   player's save: see session 18, end. Not the black tiles of a cold start, which go away.
+- **A candle's glow flickers behind the cathedral altar** (session 19): the soft glow around a candle seen through the gate's
+  bars switches fully on and off with the camera still, only close up and at certain angles. RX 9070 (FSR 4 and FSR 1) and
+  RTX 3050 Ti (DLSS), also without #76 to #80, so older than those. **Ruled out:** the temporal upscalers' jitter (FSR 1 has none).
+  Lead, not checked: we answer the game's ReportCounter type 1 with 0 (exec.c `CMD_REPORT_COUNTER`); if it counts visible
+  samples, the game may decide with it whether a glow shows. Minor.
 - **Rebuilding the game code can take very long on some PCs:** 1,016 s on the RTX 3050 Ti laptop (0.2.13 test build,
   11 jobs), 957 s of it one file, `sdk_063.c` (476 KB of C). The same file took 401 of 419 s on a Ryzen 7 9700X under
   Proton (16 jobs, report 225361), so it isn't the laptop or its OneDrive folder. Not looked into yet; splitting or
   compiling that file differently could shorten setup for everyone.
-- **Setup accepts some wrong game files** (reports 225361 and 220797, session 19): the start screen's "v1.2.0" is fixed
+- **Setup accepts some wrong game files** (reports 225361 and 220797, session 18, part 3): the start screen's "v1.2.0" is fixed
   text and setup checks only the program id, so an older `exefs` passes; DLC packs aren't checked for size or content.
 - Wine / Proton has no `curl.exe`: no update check (said in Settings since 0170), and no Get AMD FSR / NVIDIA DLSS /
   Intel XeSS (greyed out since 0173). Neither message seen under Proton yet.
@@ -166,7 +171,33 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
-## Session 20 (2026-12-23 and 24): battle shaders, shader list, #69, Monastery mesh detail (0180 to 0194)
+## Session 19 (2026-12-25): #73 to #76 and #78 to #80 merged, tested on AMD and NVIDIA
+- **Session numbers follow the chats:** what these notes called sessions 19 and 20 was still the session 18 chat, so they're now
+  session 18, parts 3 and 4. Older commit messages still say 19 and 20.
+- **Start here next time:**
+  1. **#77** (faster half-float conversion on AMD): asked on 2026-12-25 to have it on by default only with AMD's own Windows
+     driver, `LARECOMP_H2F=hw` elsewhere. Tested as it was on the RX 9070 (fine). It changes the shader translator, so everyone's
+     shaders are rebuilt once: merge it before 0195's cold test. On NVIDIA the translator's test shaders came out identical.
+  2. **#72** (libdeflate): undecided whether to bundle it for releases. It makes everyone rebuild the game code once, so best in the
+     same release as #59. Needs an NVIDIA run if it's on by default.
+  3. **#59:** cursor and free-roam camera fixed by kajerwhom (2026-12-23), needs a rebase, then the RX 9070 again. It removes
+     `g_settings.frame_rate`, which #74's `dyn_update` reads: no merge conflict, but the build breaks until that's adapted.
+     #67 waits for it.
+  4. **0195 and the shader list:** see session 18, part 4, points 2 to 5.
+- **Before the next release:** the RX 6800 XT test from session 18, part 4 (battle compute shaders on by default).
+- **Merged:** #74, #73, #75 (rebased onto #74, both change `dyn_update`), then #79, #78, #76, #80 (rebased onto #76).
+- **RX 9070:** V-Sync On = FIFO, Off = immediate, saved over a restart; Auto is FIFO there
+  (borderless has no mailbox). Dynamic at 30 fps: 2.5 min at a steady 30 without a drop. Second batch with #77: movie, Monastery,
+  battle, start screen and back twice; peak commit 6.3 GB.
+- **RTX 3050 Ti laptop (621.01, 1080p, DLSS Quality, `make dist` build with #76 to #80):** Sharp menus off and on, resizing, movie,
+  battle, start screen and back, V-Sync in all three settings: no errors, 59.8 fps; peak commit 5.9 GB. **Covers #69 on NVIDIA too.**
+- **Dark leaves in the Monastery** (whole leaf cards near black next to bright ones): the same on both makes and without #76 to
+  #80, so not from these. Not compared with a Switch.
+- **`cache/previous` works both ways** (0188, RX 9070): set aside at #77's translator change, back in use on returning to `fe3h`.
+- **Not tested:** #75 with a real shader rebuild here (MilqueAndToast did, RX 9070 XT); Linux.
+- **#50:** CikaZ87 (Steam Deck): applied resolution changes go back to automatic; MilqueAndToast is looking into it.
+
+## Session 18, part 4 (2026-12-23 and 24): battle shaders, shader list, #69, Monastery mesh detail (0180 to 0194)
 - **Start here next time (details below):**
   1. **Review #72** (MilqueAndToast, optional libdeflate for resource loading; check its licence and loading times) **and #73**
      (MilqueAndToast, V-Sync setting; conflicts in one file). Neither looked at yet. Their texture locking PR, split from #69, is
@@ -321,7 +352,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **After 0182, if it works:** the very large ones as a group (structured, Batch B switches), none used until all are
   built: that was the cause of the light patches. AMD first; NVIDIA's build times and memory are a separate problem.
 
-## Session 19 (2026-12-22): #70, #61, #71 merged, 0.2.14 prepared
+## Session 18, part 3 (2026-12-22): #70, #61, #71 merged, 0.2.14 prepared
 - **Merged (merge commits this time, not squash):** #70 (90854d7e), #61 (6c61d720), #71 (9d061215), all by
   MilqueAndToast. Tested together on the RTX 3050 Ti laptop (621.01, 1080p, DLSS Quality, `make dist` builds of `fe3h`
   before and after, two runs each), then merged on the RX 9070 (1440p, FSR 4): no errors, 59.8 fps in steady play.
