@@ -332,5 +332,59 @@ int main() {
     x = 0; y = 0; w = 1280; h = 720;
     assert(!output_fit_canvas(2561, 1440, 1280, 720, &x, &y, &w, &h));
     assert(x == 0.5 && y == 0 && w == 2560 && h == 1440);
+
+    // Dynamic resolution scales its frame-time and GPU-time thresholds to the 30 fps cap.
+    g_settings.res_mode = RES_DYNAMIC;
+    g_settings.upscaler = UPSCALE_FSR1;
+    g_settings.frame_rate = 30;
+    OutScale os{};
+    double now = 10.0;
+    auto step_dyn = [&](int frames, double dt_ms, double gpu_ms) {
+        for (int i = 0; i < frames; ++i) {
+            now += dt_ms / 1000.0;
+            output_scale(1280, 720, false, now, gpu_ms, &os);
+        }
+    };
+    step_dyn(60, 33.3, -1.0);  // steady 30 fps holds 1.00
+    assert(std::fabs(output_scale_dynamic_factor() - 1.0) < 1e-6);
+    step_dyn(30, 33.3, 20.0);  // steady 30 fps with 20 ms GPU holds 1.00 (< 29 ms)
+    assert(std::fabs(output_scale_dynamic_factor() - 1.0) < 1e-6);
+    logged("");
+    step_dyn(15, 38.0, -1.0);  // > 34.8 ms drops 0.05
+    assert(std::fabs(output_scale_dynamic_factor() - 0.95) < 1e-6);
+    now += 2.0;  // past 1.5 s cooldown
+    step_dyn(1, 33.3, -1.0);  // > 250 ms gap ignored; primes g_last_t
+    step_dyn(15, 46.0, -1.0);  // > 44.0 ms drops 0.10
+    assert(std::fabs(output_scale_dynamic_factor() - 0.85) < 1e-6);
+    now += 2.0;
+    step_dyn(1, 33.3, 18.0);
+    step_dyn(60, 33.3, 18.0);  // 4 windows with gpu < 21.0 ms raises 0.05
+    assert(std::fabs(output_scale_dynamic_factor() - 0.90) < 1e-6);
+
+    // Switching to 60 fps resets the accumulator and keeps the original 60 fps thresholds.
+    g_settings.frame_rate = 60;
+    now += 2.0;
+    step_dyn(1, 16.7, -1.0);
+    step_dyn(30, 16.7, -1.0);
+    assert(std::fabs(output_scale_dynamic_factor() - 0.90) < 1e-6);
+    step_dyn(30, 18.0, -1.0);  // > 17.4 ms drops 0.05
+    assert(std::fabs(output_scale_dynamic_factor() - 0.85) < 1e-6);
+    now += 2.0;
+    step_dyn(1, 16.7, -1.0);
+    step_dyn(30, 24.0, -1.0);  // > 22.0 ms drops 0.10
+    assert(std::fabs(output_scale_dynamic_factor() - 0.75) < 1e-6);
+
+    // Higher targets (e.g. 120 fps) scale proportionally (8.7 ms / 11.0 ms, 60-frame window).
+    g_settings.frame_rate = 120;
+    now += 2.0;
+    step_dyn(1, 8.33, -1.0);
+    step_dyn(60, 8.33, -1.0);  // steady 120 fps holds 0.75
+    assert(std::fabs(output_scale_dynamic_factor() - 0.75) < 1e-6);
+    step_dyn(60, 9.0, -1.0);   // > 8.7 ms drops 0.05
+    assert(std::fabs(output_scale_dynamic_factor() - 0.70) < 1e-6);
+    now += 2.0;
+    step_dyn(1, 8.33, 5.0);
+    step_dyn(240, 8.33, 5.0);  // 4 windows with gpu < 5.25 ms raises 0.05
+    assert(std::fabs(output_scale_dynamic_factor() - 0.75) < 1e-6);
     puts("test_window_output: passed");
 }
