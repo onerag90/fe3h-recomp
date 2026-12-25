@@ -27,6 +27,9 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   game update) or bursts of background shader compilation, where CPU load could push resolution down to 50% before
   gameplay started. (#75, by MilqueAndToast)
 
+### Fixes
+- **Vulkan:** fixed an internal graphics memory setup error. (#79, by MilqueAndToast)
+
 ## 0.2.14 (2026-12-22)
 
 ### Performance
