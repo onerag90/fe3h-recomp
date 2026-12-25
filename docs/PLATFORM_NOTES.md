@@ -185,7 +185,16 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
      `g_settings.frame_rate`, which #74's `dyn_update` reads: no merge conflict, but the build breaks until that's adapted.
      #67 waits for it.
   4. **0195 and the shader list:** see session 18, part 4, points 2 to 5.
-- **Before the next release:** the RX 6800 XT test from session 18, part 4 (battle compute shaders on by default).
+- **RX 6800 XT (26.12.1, 1440p, FSR 4, the same test build with #77): the battle compute shaders on by default (0185) accepted
+  on an older AMD card.** Monastery, then the prologue battle; onerag90: everything fine. Run 1, our cache empty: all built
+  16.9 s after the start (the two 3,760 ones 1.7 and 4.7 s), and no prebuilt shader kept the game waiting. Longest frame 9.3 s,
+  once, while FSR 4 started on the way into the Monastery (0.1 s in run 2). Peak commit 7.8 GB, 7.3 in run 2. **#77 is fine there
+  too** (hardware conversion on, no errors).
+  - **That PC's game isn't 1.2.0:** main 0x20a0000 bytes and 34,597 functions (1.2.0: 0x21e8000 and 35,549), and the DLC never
+    loads. The start screen didn't say so (see "Setup accepts some wrong game files"). The large battle shaders are the same ones,
+    so the result stands. Give it the desktop's `extracted` before it's used for #59 or #72, whose patches need 1.2.0.
+  - **One late frame (31 to 36 ms) in nearly every 2 s of play there, at 59.9 fps, in both runs;** RX 9070 and RTX 3050 Ti: 18 to 19.
+    Not noticed in play, cause and age unknown. To try when next there: V-Sync Off (#73's report: FIFO with FreeSync on AMD).
 - **Merged:** #74, #73, #75 (rebased onto #74, both change `dyn_update`), then #79, #78, #76, #80 (rebased onto #76).
 - **RX 9070:** V-Sync On = FIFO, Off = immediate, saved over a restart; Auto is FIFO there
   (borderless has no mailbox). Dynamic at 30 fps: 2.5 min at a steady 30 without a drop. Second batch with #77: movie, Monastery,
