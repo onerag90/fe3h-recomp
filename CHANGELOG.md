@@ -15,6 +15,7 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - **Sharp menus and text:** less work each frame in menus, by reusing images instead of making new ones. (#69, by
   MilqueAndToast)
 - **Vulkan and audio:** lower CPU overhead while drawing frames and updating audio. (by MilqueAndToast)
+- **Vulkan:** groups texture uploads to reduce waits during loading. (by MilqueAndToast)
 
 ### Settings
 - **Dynamic internal resolution** now follows the selected frame rate. Previously, choosing 30 fps could lower

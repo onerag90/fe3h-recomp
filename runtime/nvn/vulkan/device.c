@@ -1121,6 +1121,7 @@ static void backend_present_locked(NvnTexture *t, bool guest) {
     TexBackend *b = vk_tex(t, true);
     b->presented = true;
     vk_end_pass();
+    vk_sync_pending_for_present();
     static const float black[4] = {0, 0, 0, 1};
     uint64_t t0 = SDL_GetTicksNS();
     const uint64_t acquire = epoch ? fe3h_debug_event_begin(DEBUG_EVENT_ACQUIRE, 0) : 0;
@@ -1385,6 +1386,7 @@ void backend_init(void) {
 void backend_reset(void) {
     if (!g_vk.dev) return;
     vk_backend_lock();
+    renderer_submit();  // close and submit any deferred uploads before waiting and destroying textures
     ups_xess_reset();
     vkDeviceWaitIdle(g_vk.dev);
     extern void vk_textures_reset(void);

@@ -93,6 +93,48 @@ static uint64_t submit_seq;  // last submitted
 static pthread_mutex_t seq_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool in_pass;
 
+// Per-NVN-queue tracking for upload-only command lists (primarily CMD_COPY_BUFFER_TO_TEXTURE).
+// FE3H's streaming queue submits thousands of single-texture uploads followed immediately by nvnQueueFinish(); because
+// copy_buffer_to_texture() already copies guest source bytes into the transient staging ring on the CPU, grouping
+// those texture uploads into the next non-upload submit (or every 16 MB of staged data, fence wait, present, reset,
+// or explicit flush such as CMD_COPY_BUFFER_TO_BUFFER) avoids per-texture vkQueueSubmit2 + GPU drain round-trips.
+// CMD_COPY_BUFFER_TO_BUFFER still calls renderer_flush() before its CPU memmove, so it is not grouped; keeping it in
+// op_is_upload_only() only avoids a redundant second drain if nvnQueueFinish() follows.
+#define QUEUE_SYNC_MAX 16
+#define UPLOAD_BATCH_BYTES (16ull << 20)
+static struct { uint64_t queue; bool needs_sync; } q_sync_tab[QUEUE_SYNC_MAX];
+static int q_sync_n;
+static bool q_sync_overflow;
+static uint64_t pending_upload_bytes;
+
+static bool op_is_upload_only(uint8_t op) {
+    return op == CMD_END || op == CMD_JUMP || op == CMD_CALL || op == CMD_SET_COPY_STRIDES ||
+           op == CMD_BARRIER || op == CMD_COPY_BUFFER_TO_TEXTURE || op == CMD_COPY_BUFFER_TO_BUFFER;
+}
+
+static int q_sync_find(uint64_t queue) {
+    for (int i = 0; i < q_sync_n; i++) if (q_sync_tab[i].queue == queue) return i;
+    return -1;
+}
+
+static void q_sync_mark(uint64_t queue) {
+    int i = q_sync_find(queue);
+    if (i >= 0) { q_sync_tab[i].needs_sync = true; return; }
+    if (q_sync_n < QUEUE_SYNC_MAX) {
+        q_sync_tab[q_sync_n].queue = queue;
+        q_sync_tab[q_sync_n].needs_sync = true;
+        q_sync_n++;
+    } else {
+        q_sync_overflow = true;
+    }
+}
+
+static void q_sync_reset(void) {
+    q_sync_n = 0;
+    q_sync_overflow = false;
+    pending_upload_bytes = 0;
+}
+
 uint64_t vk_completed_seq(void) {
     uint64_t v = 0;
     vkGetSemaphoreCounterValue(g_vk.dev, g_vk.timeline, &v);
@@ -428,6 +470,7 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
     submit_seq++;
     cur_sub = (cur_sub + 1) % SUBS;  // (with submit_seq: renderer_fence_seq reads both)
     pthread_mutex_unlock(&seq_lock);
+    pending_upload_bytes = 0;
     pt_check_submit(submit_ns);
     stat_flushes++;
     cum_submits++;
@@ -479,6 +522,11 @@ bool vk_backend_stop(uint64_t timeout_ms) {
     }
 }
 
+void vk_sync_pending_for_present(void) {
+    Sub *s = &subs[cur_sub];
+    if (s->seq == submit_seq + 1 && s->main_begun) vk_full_barrier(s->main);
+}
+
 void renderer_submit(void) {
     vk_backend_lock();
     vk_submit_extra(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
@@ -492,11 +540,31 @@ void renderer_flush(void) {
 }
 
 void renderer_sync(void) {
+    renderer_submit();
     pthread_mutex_lock(&seq_lock);
     uint64_t s = submit_seq;
     pthread_mutex_unlock(&seq_lock);
     wait_why = "QueueFinish / sync all";
     vk_wait_seq(s);
+}
+
+void renderer_queue_finish(uint64_t queue) {
+    vk_backend_lock();
+    int i = q_sync_find(queue);
+    bool need = q_sync_overflow || (i >= 0 && q_sync_tab[i].needs_sync);
+    if (i >= 0) q_sync_tab[i].needs_sync = false;
+    vk_backend_unlock();
+    if (!need) return;
+    renderer_sync();
+}
+
+void renderer_queue_finalize(uint64_t queue) {
+    vk_backend_lock();
+    int i = q_sync_find(queue);
+    if (i >= 0) {
+        q_sync_tab[i] = q_sync_tab[--q_sync_n];
+    }
+    vk_backend_unlock();
 }
 
 uint64_t renderer_fence_seq(void) {
@@ -516,6 +584,16 @@ void renderer_wait_seq(uint64_t seq) {
     pthread_mutex_lock(&seq_lock);
     uint64_t s = submit_seq;
     pthread_mutex_unlock(&seq_lock);
+    if (seq > s) {
+        vk_backend_lock();
+        Sub *cur = &subs[cur_sub];
+        if (cur->seq == submit_seq + 1 && (cur->main_begun || cur->upload_begun) && cur->seq <= seq)
+            vk_submit_extra(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
+        pthread_mutex_lock(&seq_lock);
+        s = submit_seq;
+        pthread_mutex_unlock(&seq_lock);
+        vk_backend_unlock();
+    }
     wait_why = seq > s ? "SyncWait (fence not submitted yet)" : "SyncWait";
     vk_wait_seq(seq > s ? s : seq);  // not submitted yet (other thread): everything submitted so far
 }
@@ -631,6 +709,7 @@ VkSpan vk_transient(uint64_t size, uint64_t align) {
             c->used = off + size;
             c->seq = pending;
             stat_upload_bytes += size;
+            pending_upload_bytes += size;
             return (VkSpan){c->buf, off, c->ptr + off};
         }
     }
@@ -654,6 +733,7 @@ VkSpan vk_transient(uint64_t size, uint64_t align) {
     chunks[pick].used = size;
     chunks[pick].seq = pending;
     stat_upload_bytes += size;
+    pending_upload_bytes += size;
     return (VkSpan){chunks[pick].buf, 0, chunks[pick].ptr};
 }
 
@@ -5058,6 +5138,7 @@ void vk_exec_reset(void) {
     vc_epoch++;
     dbg_depth = NULL;
     dbg_ncolor = 0;
+    q_sync_reset();
     st_defaults();
 }
 
@@ -7562,18 +7643,19 @@ void renderer_save_texture_tex(TexBackend *b, const char *path) {
 }
 
 // ================================================================== executor (renderer.m exec_list)
-static void exec_list(uint64_t handle, int depth) {
+static void exec_list(uint64_t handle, int depth, bool *upload_only) {
     uint64_t p = handle;
     for (int guard = 0; guard < 10000000; guard++) {
         CmdRec *r = (CmdRec *)(uintptr_t)p;
         void *x = r->extra;
         if (r->op < CMD_COUNT) op_counts[r->op]++;
+        if (*upload_only && !op_is_upload_only(r->op)) *upload_only = false;
         switch (r->op) {
         case CMD_END: return;
         case CMD_JUMP: p = r->x[0]; continue;
         case CMD_CALL: {
             const uint64_t *h = x;
-            for (uint64_t i = 0; i < r->x[0] && depth < 8; i++) exec_list(h[i], depth + 1);
+            for (uint64_t i = 0; i < r->x[0] && depth < 8; i++) exec_list(h[i], depth + 1, upload_only);
             break;
         }
         case CMD_BIND_PROGRAM: bind_program((NvnProgram *)(uintptr_t)r->x[0], (uint32_t)r->x[1]); break;
@@ -7813,14 +7895,15 @@ static void exec_list(uint64_t handle, int depth) {
     }
 }
 
-void backend_execute(uint64_t handle) {
+void backend_execute_queue(uint64_t queue, uint64_t handle) {
     vk_backend_lock();
+    bool upload_only = true;
     const unsigned debug_epoch = fe3h_debug_epoch();
     const uint64_t replay_begin = debug_epoch ? SDL_GetTicksNS() : 0;
     const uint64_t event = debug_epoch ? fe3h_debug_event_begin(DEBUG_EVENT_REPLAY, 0) : 0;
     PROF_T0();
     nvn_texture_pool_begin();
-    exec_list(handle, 0);
+    exec_list(handle, 0, &upload_only);
     nvn_texture_pool_end();
     if (debug_epoch) {
         fe3h_debug_event_end(event);
@@ -7828,9 +7911,12 @@ void backend_execute(uint64_t handle) {
     }
     PROF_ADD(prof_exec);
     if (prof) cum_exec += SDL_GetTicksNS() - prof_t0_;
+    if (!upload_only) q_sync_mark(queue);
     static int sync_submit = -1;
     if (sync_submit < 0) sync_submit = getenv("LARECOMP_SYNC_SUBMIT") ? 1 : 0;
     if (sync_submit) renderer_flush();
-    else renderer_submit();
+    else if (!upload_only || pending_upload_bytes >= UPLOAD_BATCH_BYTES) renderer_submit();
     vk_backend_unlock();
 }
+
+void backend_execute(uint64_t handle) { backend_execute_queue(0, handle); }

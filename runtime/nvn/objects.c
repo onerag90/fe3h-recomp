@@ -107,7 +107,7 @@ NVN(nvnQueueBuilderGetQueueMemorySize) { RET(G(uint64_t, A(0), 0x20)); }
 NVN(nvnQueueBuilderGetMemory) { RET(G(uint64_t, A(0), 0x18)); }
 
 NVN(nvnQueueInitialize) { RET(1); }
-NVN(nvnQueueFinalize) { (void)c; }
+NVN(nvnQueueFinalize) { (void)c; renderer_queue_finalize(A(0)); }
 NVN(nvnQueueSetDebugLabel) { (void)c; }
 NVN(nvnQueueGetError) { RET(0); }
 NVN(nvnQueueGetTotalCommandMemoryUsed) { RET(0); }
@@ -117,10 +117,10 @@ NVN(nvnQueueResetMemoryUsageCounts) { (void)c; }
 NVN(nvnQueueSubmitCommands) {
     int n = (int)A(1);
     const uint64_t *handles = AP(2);
-    for (int i = 0; i < n; i++) backend_execute(handles[i]);
+    for (int i = 0; i < n; i++) backend_execute_queue(A(0), handles[i]);
 }
 NVN(nvnQueueFlush) { (void)c; }
-NVN(nvnQueueFinish) { (void)c; renderer_sync(); }
+NVN(nvnQueueFinish) { (void)c; renderer_queue_finish(A(0)); }
 
 static NvnSync *sync_of(uint64_t guest) {
     NvnSync *s = HOST(NvnSync, guest);

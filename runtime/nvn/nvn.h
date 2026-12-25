@@ -138,6 +138,9 @@ enum {
 // renderer backend (runtime/nvn/metal.m)
 void backend_init(void);
 void backend_execute(uint64_t handle);            // run a recorded command list
+void backend_execute_queue(uint64_t queue, uint64_t handle);
+void renderer_queue_finish(uint64_t queue);
+void renderer_queue_finalize(uint64_t queue);
 void backend_present(NvnTexture *tex);            // show a texture in the window
 void backend_texture_destroyed(NvnTexture *tex);
 void backend_pool_written(uint64_t addr, uint64_t size);

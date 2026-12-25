@@ -264,6 +264,8 @@ void renderer_sync(void) {
     wait_cb(c);
     g_wait_kind = 0;
 }
+void renderer_queue_finish(uint64_t queue) { (void)queue; renderer_sync(); }
+void renderer_queue_finalize(uint64_t queue) { (void)queue; }
 
 // Sequence number a fence placed now belongs to: the pending (uncommitted) work's submission, else the last one.
 uint64_t renderer_fence_seq(void) {
@@ -2793,3 +2795,4 @@ void backend_execute(uint64_t handle) {
         else renderer_submit();  // the guest fences (nvnSyncWait) before reusing memory the GPU reads
     }
 }
+void backend_execute_queue(uint64_t queue, uint64_t handle) { (void)queue; backend_execute(handle); }
