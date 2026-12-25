@@ -859,6 +859,19 @@ static void tab_display(void) {
         }
         if (opt_choice("Frame rate", &fi, fr, 2, 1, fd)) g_settings.frame_rate = fi ? 60 : 30;
     }
+#ifndef __APPLE__
+    {
+        static const char *const modes[] = {"Auto", "On", "Off"};
+        const bool forced = getenv("LARECOMP_VK_PRESENT") != nullptr;
+        if (forced) opt_disable_next();
+        if (opt_choice("V-Sync", &g_settings.vsync, modes, 3, VSYNC_AUTO,
+                       forced ? "Set for this session by LARECOMP_VK_PRESENT."
+                              : "Auto uses the game's default display mode. On waits for the display to refresh. "
+                                "Off can reduce stutter but may cause screen tearing. If unavailable, On is used. "
+                                "The frame rate limit stays the same."))
+            settings_save();
+    }
+#endif
     if (opt_toggle("Background dimming", &g_settings.bg_dim, true,
                    "Dims the game behind this settings menu so it stands out. Off leaves the game fully visible "
                    "behind the menu."))

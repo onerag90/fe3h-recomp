@@ -806,7 +806,8 @@ static VkPresentModeKHR present_mode(const VkPhysicalDeviceSurfaceInfo2KHR *surf
     // a throttled / captured / busy compositor slowed the whole game (4-21 fps with the GPU mostly idle; mailbox:
     // 60). No tearing. LARECOMP_VK_PRESENT=fifo|immediate|mailbox to choose.
     const char *e = getenv("LARECOMP_VK_PRESENT");
-    VkPresentModeKHR want = !e || !strcmp(e, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR
+    if (!e) e = g_settings.vsync == VSYNC_OFF ? "immediate" : g_settings.vsync == VSYNC_ON ? "fifo" : "mailbox";
+    VkPresentModeKHR want = !strcmp(e, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR
                           : !strcmp(e, "immediate") ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
     VkPresentModeKHR m[16];
     uint32_t n = sizeof m / sizeof *m;
@@ -825,6 +826,8 @@ static VkPresentModeKHR present_mode(const VkPhysicalDeviceSurfaceInfo2KHR *surf
 
 static uint64_t debug_swapchain_generation;
 static VkPresentModeKHR debug_vk_present_mode;
+// Track the preference separately so a FIFO fallback does not trigger a rebuild every frame.
+static int swapchain_vsync;
 
 static void create_swapchain(void) {
     const VkPhysicalDeviceSurfaceInfo2KHR *surface_info = NULL;
@@ -884,6 +887,9 @@ static void create_swapchain(void) {
     VK_CHECK(vkCreateSwapchainKHR(g_vk.dev, &ci, NULL, &g_vk.swapchain));
     ++debug_swapchain_generation;
     debug_vk_present_mode = ci.presentMode;
+    swapchain_vsync = g_settings.vsync;
+    LOG("[vk] present mode: %s\n", ci.presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" :
+                                  ci.presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "fifo");
     for (uint32_t i = 0; i < g_vk.sc_count; i++) vkDestroyImageView(g_vk.dev, g_vk.sc_views[i], NULL);
     if (old) vkDestroySwapchainKHR(g_vk.dev, old, NULL);
     g_vk.sc_format = sf.format;
@@ -947,7 +953,8 @@ bool vk_frame_begin(const float clear[4]) {
     int w, h;
     SDL_GetWindowSizeInPixels(window, &w, &h);
     if (!w || !h) return false;  // minimised
-    if (!g_vk.swapchain || (uint32_t)w != g_vk.sc_extent.width || (uint32_t)h != g_vk.sc_extent.height) recreate_swapchain();
+    if (!g_vk.swapchain || (uint32_t)w != g_vk.sc_extent.width || (uint32_t)h != g_vk.sc_extent.height ||
+        swapchain_vsync != g_settings.vsync) recreate_swapchain();
     if (!g_vk.swapchain) return false;
     static int trace = -1;
     if (trace < 0) trace = getenv("LARECOMP_VK_TRACE") != NULL;

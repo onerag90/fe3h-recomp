@@ -54,6 +54,7 @@ Settings g_settings = {
     .rumble = true,
     .rumble_strength = 100,
     .show_fps = false,
+    .vsync = VSYNC_AUTO,
     .frame_rate = 60,
     .bg_dim = true,
     .pad_menu_combo = true,
@@ -246,6 +247,8 @@ void settings_load(void) {
         else if (!strcmp(key, "reverb")) g_settings.reverb = atoi(val) != 0;
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
+        else if (!strcmp(key, "vsync"))
+            g_settings.vsync = !strcmp(val, "off") ? VSYNC_OFF : !strcmp(val, "on") ? VSYNC_ON : VSYNC_AUTO;
         else if (!strcmp(key, "frame_rate")) g_settings.frame_rate = atoi(val) == 30 ? 30 : 60;
         else if (!strcmp(key, "bg_dim")) g_settings.bg_dim = atoi(val) != 0;
         else if (!strcmp(key, "resolution_v2")) res_v2 = true;
@@ -380,6 +383,7 @@ void settings_save(void) {
     fprintf(f, "reverb = %d\n", g_settings.reverb);
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);
     fprintf(f, "show_fps = %d\n", g_settings.show_fps);
+    fprintf(f, "vsync = %s\n", g_settings.vsync == VSYNC_OFF ? "off" : g_settings.vsync == VSYNC_ON ? "on" : "auto");
     fprintf(f, "frame_rate = %d\n", g_settings.frame_rate);
     fprintf(f, "bg_dim = %d\n", g_settings.bg_dim);
     fprintf(f, "upscaler = %s\n", g_settings.upscaler == UPSCALE_INTEGER ? "integer" :

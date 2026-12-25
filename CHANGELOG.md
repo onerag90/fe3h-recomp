@@ -19,6 +19,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - **Dynamic internal resolution** now follows the selected frame rate. Previously, choosing 30 fps could lower
   resolution to 50% even while the game held a steady 30 fps. (#74, by MilqueAndToast)
 - **Monastery NPC mesh detail** (Windows) no longer stops working after you've walked around the Monastery for a while.
+- **Vulkan:** added V-Sync to Settings > Video. Auto keeps the existing behavior. Off requests Immediate
+  presentation mode, which can reduce stutter but may cause tearing. If unsupported, it falls back to FIFO.
 
 ## 0.2.14 (2026-12-22)
 
