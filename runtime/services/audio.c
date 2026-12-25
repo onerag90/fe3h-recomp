@@ -710,6 +710,12 @@ struct Effect {
     bool aux_ok, was_enabled;
 };
 
+static bool audio_log_on(void) {
+    static int on = -1;
+    if (on < 0) on = getenv("LARECOMP_AUDIO_LOG") != NULL;
+    return on != 0;
+}
+
 // Effect slot update from EffectInParameterVersion1 (0xC0 bytes: type, is_new, enabled, mix, buffers, order, data).
 static void effect_update(Effect *fx, const uint8_t *e) {
     if (fx->type != e[0]) memset(&fx->rv.p, 0, sizeof fx->rv.p), fx->rv.ready = 0, fx->r3.ready = 0, fx->aux_ok = 0;
@@ -757,7 +763,7 @@ static void effect_update(Effect *fx, const uint8_t *e) {
     if (e[1] || !fx->rv.ready) {
         memcpy(fx->rv.raw, d, sizeof fx->rv.raw);
         memcpy(&fx->rv.p, d, sizeof fx->rv.p);
-        if (getenv("LARECOMP_AUDIO_LOG"))
+        if (audio_log_on())
             LOG("[audren] reverb init: ch %u rate %d early %d/%d pre %d late %d/%d decay %d hf %d col %d gains %d/%d/%d\n",
                 ch, fx->rv.p.sample_rate, fx->rv.p.early_mode, fx->rv.p.early_gain, fx->rv.p.pre_delay,
                 fx->rv.p.late_mode, fx->rv.p.late_gain, fx->rv.p.decay_time, fx->rv.p.hf_decay_ratio,
@@ -1222,7 +1228,7 @@ static void update_voice(Renderer *r, Voice *v, const uint8_t *p, uint8_t *out) 
         const uint8_t *b = p + 36 + f * 12;
         if (b[0] && !v->bq_on[f]) {
             v->bq_reset[f] = 1;
-            if (getenv("LARECOMP_AUDIO_LOG")) {
+            if (audio_log_on()) {
                 int16_t k[5];
                 memcpy(k, b + 2, 10);
                 LOG("[audren] v%ld biquad%d on: %d %d %d / %d %d\n", (long)(v - r->voice), f, k[0], k[1], k[2], k[3], k[4]);
@@ -1260,8 +1266,9 @@ static void update_voice(Renderer *r, Voice *v, const uint8_t *p, uint8_t *out) 
                 wb->loop_start = wb->loop_end = 0;
             }
             wb->sent = 0;
-            static int dumped;
-            if (getenv("LARECOMP_AUDIO_DUMPWB") && !dumped && wb->size > 0x100000 && v->fmt == 6 && v->ds_addr) {
+            static int dumped, dump_wb = -1;
+            if (dump_wb < 0) dump_wb = getenv("LARECOMP_AUDIO_DUMPWB") != NULL;
+            if (dump_wb && !dumped && wb->size > 0x100000 && v->fmt == 6 && v->ds_addr) {
                 dumped = 1;
                 FILE *f = fopen("build/wb_dump.bin", "wb");
                 if (f) {
@@ -1355,7 +1362,7 @@ static void update_splitters(Renderer *r, const uint8_t *p, const uint8_t *end) 
                     memcpy(s->dest, p + 16, cnt * 4);
                     s->ndest = cnt;
                 }
-                if (getenv("LARECOMP_AUDIO_LOG")) {
+                if (audio_log_on()) {
                     LOG("[audren] splitter %u: %u Hz ->", id, sr);
                     for (uint32_t k = 0; k < cnt; k++) LOG(" %d", s->dest[k]);
                     LOG("\n");
@@ -1371,7 +1378,7 @@ static void update_splitters(Renderer *r, const uint8_t *p, const uint8_t *end) 
                 memcpy(&d->mix, p + 0x68, 4);
                 d->used = p[0x6C];
                 if (d->used && !was_used) memcpy(d->prev, d->vol, sizeof d->prev);
-                if (getenv("LARECOMP_AUDIO_LOG")) {
+                if (audio_log_on()) {
                     LOG("[audren] splitter dest %u: mix %d used %u:", id, d->mix, d->used);
                     for (int k = 0; k < MIXBUF_MAX; k++)
                         if (d->vol[k] != 0) LOG(" %d=%.3f", k, d->vol[k]);
@@ -1461,7 +1468,7 @@ static void request_update(Renderer *r, IpcReq *req, IpcResp *resp) {
                 e[0] == 2 || e[0] == 4 || e[0] == 5 ? "" : " (not implemented)", i,
                 *(const int32_t *)(e + 4), e[2]);
         }
-        if (e[0] && getenv("LARECOMP_AUDIO_LOG")) {
+        if (e[0] && audio_log_on()) {
             static uint8_t last[16][0xC0];
             if (i < 16 && memcmp(last[i], e, 0xC0)) {
                 memcpy(last[i], e, 0xC0);
@@ -1805,7 +1812,7 @@ static void *audout_thread(void *arg) {
 
 static void audio_out(Service *s, IpcReq *req, IpcResp *resp) {
     AudioOut *a = s->state;
-    if (getenv("LARECOMP_AUDIO_LOG") && req->cmd != 3 && req->cmd != 7) {
+    if (audio_log_on() && req->cmd != 3 && req->cmd != 7) {
         IpcBuf *ob = out_buf(req, 0);
         LOG("[audout] cmd %u out %llx/%llx\n", req->cmd, ob ? (unsigned long long)ob->addr : 0ull,
             ob ? (unsigned long long)ob->size : 0ull);
@@ -1818,7 +1825,7 @@ static void audio_out(Service *s, IpcReq *req, IpcResp *resp) {
         IpcBuf *b = in_buf(req, 0);
         uint64_t tag = IN(uint64_t, 0);
         uint64_t size = b && b->size >= 0x28 ? ((uint64_t *)(uintptr_t)b->addr)[3] : 0;
-        if (getenv("LARECOMP_AUDIO_LOG") && b)
+        if (audio_log_on() && b)
             LOG("[audout] append tag %llx buf %llx size %llx: %llx %llx %llx %llx %llx\n", (unsigned long long)tag,
                 (unsigned long long)b->addr, (unsigned long long)b->size, ((unsigned long long *)(uintptr_t)b->addr)[0],
                 ((unsigned long long *)(uintptr_t)b->addr)[1], ((unsigned long long *)(uintptr_t)b->addr)[2],
@@ -1844,7 +1851,7 @@ static void audio_out(Service *s, IpcReq *req, IpcResp *resp) {
         if (n > max) n = max;
         if (b && b->size) memset((void *)(uintptr_t)b->addr, 0, b->size);  // SDK reads entry 0 even when n == 0
         for (int i = 0; i < n; i++) ((uint64_t *)(uintptr_t)b->addr)[i] = a->released[i];
-        if (getenv("LARECOMP_AUDIO_LOG") && n) LOG("[audout] released %d (first %llx)\n", n, (unsigned long long)a->released[0]);
+        if (audio_log_on() && n) LOG("[audout] released %d (first %llx)\n", n, (unsigned long long)a->released[0]);
         memmove(a->released, a->released + n, (a->released_n - n) * 8);
         a->released_n -= n;
         pthread_mutex_unlock(&a->lock);
