@@ -128,8 +128,9 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   11 jobs), 957 s of it one file, `sdk_063.c` (476 KB of C). The same file took 401 of 419 s on a Ryzen 7 9700X under
   Proton (16 jobs, report 225361), so it isn't the laptop or its OneDrive folder. Not looked into yet; splitting or
   compiling that file differently could shorten setup for everyone.
-- **Setup accepts some wrong game files** (reports 225361 and 220797, session 18, part 3): the start screen's "v1.2.0" is fixed
-  text and setup checks only the program id, so an older `exefs` passes; DLC packs aren't checked for size or content.
+- **Setup accepts some wrong game files** (reports 225361 and 220797, session 18, part 3). The `exefs` half is done (session 19):
+  main's build id is checked (`main_is_120`, launcher.mm); setup refuses another version, and a copy already set up gets a
+  warning on the start screen but still plays. DLC packs still aren't checked for size or content (waits for 220797).
 - Wine / Proton has no `curl.exe`: no update check (said in Settings since 0170), and no Get AMD FSR / NVIDIA DLSS /
   Intel XeSS (greyed out since 0173). Neither message seen under Proton yet.
 - Pipeline libraries (`LARECOMP_VK_GPL=1`, test only; Prepare Shaders with them): on AMD 26.11.2 a plain start after
@@ -191,8 +192,8 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   once, while FSR 4 started on the way into the Monastery (0.1 s in run 2). Peak commit 7.8 GB, 7.3 in run 2. **#77 is fine there
   too** (hardware conversion on, no errors).
   - **That PC's game isn't 1.2.0:** main 0x20a0000 bytes and 34,597 functions (1.2.0: 0x21e8000 and 35,549), and the DLC never
-    loads. The start screen didn't say so (see "Setup accepts some wrong game files"). The large battle shaders are the same ones,
-    so the result stands. Give it the desktop's `extracted` before it's used for #59 or #72, whose patches need 1.2.0.
+    loads. Only its `exefs`: the start screen's check found the `romfs` clean, the same pair as in report 225361. The start
+    screen didn't say so; now it does. The large battle shaders are the same ones, so the result stands. Give it the desktop's `extracted` before it's used for #59 or #72, whose patches need 1.2.0.
   - **One late frame (31 to 36 ms) in nearly every 2 s of play there, at 59.9 fps, in both runs;** RX 9070 and RTX 3050 Ti: 18 to 19.
     Not noticed in play, cause and age unknown. To try when next there: V-Sync Off (#73's report: FIFO with FreeSync on AMD).
 - **Merged:** #74, #73, #75 (rebased onto #74, both change `dyn_update`), then #79, #78, #76, #80 (rebased onto #76).

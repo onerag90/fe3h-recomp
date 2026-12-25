@@ -25,6 +25,9 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   but the picture may tear; where the graphics card doesn't offer it, On is used. (#73, by MilqueAndToast)
 
 ### Fixes
+- **Setup** checks that your `exefs` folder is from version 1.2.0 and says so if it isn't. Before, one from the game
+  without its update was accepted, and DLC, some mods and some settings then didn't work. If you're already set up with
+  one, you can keep playing, and the start screen tells you.
 - **Vulkan:** Dynamic internal resolution no longer drops during shader rebuilds at launch (such as after a driver or
   game update) or bursts of background shader compilation, where CPU load could push resolution down to 50% before
   gameplay started. (#75, by MilqueAndToast)

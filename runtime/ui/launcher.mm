@@ -100,6 +100,10 @@ static void save_png(id<MTLTexture> tex, const char *path) {
 // Fire Emblem: Three Houses' program id (exefs/main.npdm): the game files are checked by it. Its romfs has nx/ at the top.
 #define FE3H_PROGRAM_ID 0x010055D009F78000ull
 #define ROMFS_MARKER "nx"
+// The build id of 1.2.0's exefs/main (NSO header, 0x40; zeros after these 16 bytes): the version is checked by it, the
+// program id is the same in every version. tools/patches.py's game-code patches need the same one.
+static const uint8_t FE3H_MAIN_BUILD_ID[32] = {0x89, 0x04, 0x84, 0x49, 0xba, 0x23, 0x8c, 0x8c,
+                                               0xf5, 0x65, 0x51, 0x8b, 0x83, 0xbf, 0x02, 0xd3};
 // The release tag this build is (also names the release files; Makefile / tools/bundle_macos.sh / make_dmg.sh read
 // it): beta_<n> until 1.0, then v<major>.<minor>.<patch>.
 #define LARECOMP_VERSION "beta_4"
@@ -279,6 +283,22 @@ static uint64_t npdm_program_id(const std::string &path) {
     return id;
 }
 
+// Whether an exefs/main is 1.2.0's. An older one (the base game's, without the update) with 1.2.0's romfs plays, but
+// without DLC and without what depends on the version (reports: RecompLauncher 225361). What it is goes to the log.
+static bool main_is_120(const std::string &path) {
+    uint8_t h[0x60] = {0};
+    FILE *f = fopen(path.c_str(), "rb");
+    size_t n = f ? fread(h, 1, sizeof h, f) : 0;
+    if (f) fclose(f);
+    bool nso = n == sizeof h && !memcmp(h, "NSO0", 4);
+    if (nso && !memcmp(h + 0x40, FE3H_MAIN_BUILD_ID, sizeof FE3H_MAIN_BUILD_ID)) return true;
+    char id[33] = "";
+    for (int i = 0; i < 16; i++) snprintf(id + i * 2, 3, "%02x", h[0x40 + i]);
+    fprintf(stderr, "[launcher] %s: not version 1.2.0 (%s%s)\n", path.c_str(), nso ? "build id " : "not an NSO file",
+            nso ? id : "");
+    return false;
+}
+
 // Files under dir, counting stops at limit. The full game's romfs/ holds about 3700; the 1.2.0 update's own romfs
 // (what extracting the update package alone gives) about 75, and the game crashes at start with only those.
 #define ROMFS_MIN_FILES 1000
@@ -299,6 +319,7 @@ static int count_files(const std::string &dir, int limit) {
 }
 
 static std::string g_romfs_dirty;  // (check_copied_files) what isn't clean in the romfs, "" = clean: a warning only
+static bool g_exefs_other;         // (check_copied_files) exefs/main isn't 1.2.0's: a warning only, setup refuses new ones
 
 static std::string check_copied_files(const std::string &root) {
     if (!file_exists(root + "/exefs/main")) return "No game files";
@@ -306,6 +327,16 @@ static std::string check_copied_files(const std::string &root) {
     if (id != FE3H_PROGRAM_ID) {
         fprintf(stderr, "[launcher] exefs/main.npdm: program id %016llx\n", (unsigned long long)id);
         return "Not Fire Emblem: Three Houses";
+    }
+    {  // (read again only when the file changes: the settings page asks every frame)
+        static std::string c_root;
+        static long long c_mtime = -1, c_size = -1;
+        struct stat st = {};
+        stat((root + "/exefs/main").c_str(), &st);
+        if (root != c_root || (long long)st.st_mtime != c_mtime || (long long)st.st_size != c_size) {
+            c_root = root, c_mtime = (long long)st.st_mtime, c_size = (long long)st.st_size;
+            g_exefs_other = !main_is_120(root + "/exefs/main");
+        }
     }
     if (!file_exists(root + "/romfs/" ROMFS_MARKER)) return "Game data missing";
     {  // (counted again only when the romfs folder changes: the settings page asks every frame)
@@ -354,9 +385,10 @@ static void set_job(const std::string &s, bool failed = false, const std::string
     pthread_mutex_unlock(&g_lock);
 }
 
-// Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-13>, screenshots)
+// Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-14>, screenshots)
 enum { FAIL_NOT_FOUND = 1, FAIL_UNUSABLE, FAIL_COPY, FAIL_VERSION, FAIL_MISSING, FAIL_BUILD, FAIL_UPDATE_ONLY, FAIL_CFG,
-       FAIL_TOOLS, FAIL_FLAT, FAIL_OWN_COPY, FAIL_DISK_FULL, FAIL_COMPILER_CACHE, FAIL_COUNT };
+       FAIL_TOOLS, FAIL_FLAT, FAIL_OWN_COPY, FAIL_DISK_FULL, FAIL_COMPILER_CACHE,
+       FAIL_OTHER_VERSION, FAIL_COUNT };
 static void set_failure(int k) {
     static const char *const head[] = {"", "No game files found in that folder", "Those files can't be used",
                                        "Setup didn't finish", "Not the right game", "Game files incomplete",
@@ -365,7 +397,8 @@ static void set_failure(int k) {
                                        "The download was extracted without its folders",
                                        "That's FE3H Recomp's own copy of the game files",
                                        "The game code didn't build: the disk is full",
-                                       "The game code didn't build"};
+                                       "The game code didn't build",
+                                       "Not version 1.2.0 of the game"};
     static const char *const hint[] = {
         "",
         "Choose the folder that holds the game files.",
@@ -388,7 +421,9 @@ static void set_failure(int k) {
         "Make sure there's about 2 GB free on the drive with the game files and try again.",
         "The compiler that builds the game code couldn't use its cache folder. This has been seen when the Windows "
         "version runs through Wine or Proton (for example on a Steam Deck). Please report it on the project's issue "
-        "page and attach fe3hrecomp.log from the program's folder."};
+        "page and attach fe3hrecomp.log from the program's folder.",
+        "The exefs folder is from another version, usually the base game without its update. Extract exefs and romfs "
+        "again with the 1.2.0 update applied to both, and choose that folder."};
     static_assert(sizeof head / sizeof *head == FAIL_COUNT && sizeof hint / sizeof *hint == FAIL_COUNT, "one each");
     if (k >= 1 && k < FAIL_COUNT) set_job(head[k], true, hint[k]);
 }
@@ -579,6 +614,7 @@ static void *extract_thread(void *) {
         goto check;
     }
     if (!build_id_ok(exefs + "/main")) { set_failure(FAIL_VERSION); goto done; }
+    if (!main_is_120(exefs + "/main")) { set_failure(FAIL_OTHER_VERSION); goto done; }  // (nothing copied or deleted yet)
     if (count_files(romfs, ROMFS_MIN_FILES) < ROMFS_MIN_FILES) { set_failure(FAIL_UPDATE_ONLY); goto done; }
     {
         rt_remove_game_files(g_root.c_str());  // (an earlier or interrupted setup's; removes the folder too)
@@ -2117,8 +2153,9 @@ extern "C" void launcher_run(const char *root) {
                 ImGui::SetCursorPosX(x0);
                 static int ndlc = -1;  // (the packs in <game files>/dlc: runtime/services/aoc.c)
                 if (ndlc < 0) ndlc = (int)own_dlc().size();
-                if (ndlc) ImGui::TextColored(ImVec4(0.66f, 0.76f, 0.98f, 1), "Nintendo Switch  \xc2\xb7  v1.2.0  \xc2\xb7  %s", dlc_count(ndlc).c_str());
-                else ImGui::TextColored(ImVec4(0.66f, 0.76f, 0.98f, 1), "Nintendo Switch  \xc2\xb7  v1.2.0");
+                const char *ver_s = g_exefs_other ? "not v1.2.0" : "v1.2.0";
+                if (ndlc) ImGui::TextColored(ImVec4(0.66f, 0.76f, 0.98f, 1), "Nintendo Switch  \xc2\xb7  %s  \xc2\xb7  %s", ver_s, dlc_count(ndlc).c_str());
+                else ImGui::TextColored(ImVec4(0.66f, 0.76f, 0.98f, 1), "Nintendo Switch  \xc2\xb7  %s", ver_s);
 #ifndef __APPLE__
                 if (vk_prepare_available()) {  // (Prepare Shaders: done for this version and these settings, or not)
                     static int seen_ph = -1;
@@ -2131,7 +2168,16 @@ extern "C" void launcher_run(const char *root) {
                     else ImGui::TextDisabled("Shaders not prepared: they're built as you play.");
                 }
 #endif
-                if (!g_romfs_dirty.empty()) {  // (mods or edited files in the game files: a crash risk, not a blocker)
+                if (g_exefs_other) {  // (it plays, and a player may be in the middle of it: not a blocker)
+                    ImGui::SetCursorPosX(x0);
+                    ImGui::TextColored(ImVec4(1, 0.72f, 0.4f, 1), "!  Your exefs folder isn't from version 1.2.0: set up again");
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("It's usually the base game's, without the update. You can play, but DLC, some mods\n"
+                                          "and some settings don't work with it.\n\n"
+                                          "Back up the save folder first, and extracted/dlc if you put your DLC there yourself.\n"
+                                          "Then extract exefs and romfs again with the 1.2.0 update applied to both, delete the\n"
+                                          "game files under Settings > Game Files and set up again.");
+                } else if (!g_romfs_dirty.empty()) {  // (mods or edited files in the game files: a crash risk, not a blocker)
                     ImGui::SetCursorPosX(x0);
                     ImGui::TextColored(ImVec4(1, 0.72f, 0.4f, 1), "!  Not a clean 1.2.0 copy: %s", g_romfs_dirty.c_str());
                     if (ImGui::IsItemHovered())

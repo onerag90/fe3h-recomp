@@ -86,7 +86,8 @@ keeps its own game code cache. Developers can set `LARECOMP_FORCE_X86_64_V2=1` t
 1. Download `FE3H-Recomp-<version>-windows.zip` from [Releases](https://git.onerag90.de/recomps/fe3h-recomp/releases) (what changed in each: [CHANGELOG.md](CHANGELOG.md)) and unzip it anywhere you can write
    to (not Program Files). Everything it makes - saves, settings, caches, the game files - stays in that folder.
 2. Run `fe3hrecomp.exe`. On the start screen, open **Settings > Game Files**, choose the folder holding your own
-   extracted copy of the game (version 1.2.0, `exefs` and `romfs`), and click **Set up game files**.
+   extracted copy of the game (version 1.2.0, `exefs` and `romfs`), and click **Set up game files**. Extract both
+   with the 1.2.0 update applied: setup refuses an `exefs` from another version.
 3. Wait. The setup copies the game files, then recompiles the game's code on your PC. That's a one-time job and takes
    a while (about 6 minutes on a Ryzen 7 / 12 threads; longer with fewer cores). A dump made to a FAT32 microSD card
    (where the biggest file is split into a folder of parts `00`, `01`) is joined back together during the copy.
