@@ -62,7 +62,11 @@ void nvn_dead_slot_sampled(const NvnTexEntry *e, uint32_t slot);
 typedef struct NvnDescPool {
     uint64_t addr;
     int count;
+#ifdef __APPLE__
     bool untracked;  // past the 64 pools objects.c keeps track of: its entries take no part in pool_refs
+#else
+    struct NvnDescPool *next_texture_pool;  // texture pools with entries to clear on finalization
+#endif
     void *entries;  // NvnTexEntry[] or NvnSamplerDesc[]
 } NvnDescPool;
 
@@ -137,3 +141,15 @@ void backend_execute(uint64_t handle);            // run a recorded command list
 void backend_present(NvnTexture *tex);            // show a texture in the window
 void backend_texture_destroyed(NvnTexture *tex);
 void backend_pool_written(uint64_t addr, uint64_t size);
+// Protect the guest texture handle through its final backend use.
+#ifdef __APPLE__
+static inline void backend_texture_lock(void) {}
+static inline void backend_texture_unlock(void) {}
+#else
+void vk_backend_lock(void);
+void vk_backend_unlock(void);
+static inline void backend_texture_lock(void) { vk_backend_lock(); }
+static inline void backend_texture_unlock(void) { vk_backend_unlock(); }
+void nvn_texture_pool_begin(void);
+void nvn_texture_pool_end(void);
+#endif

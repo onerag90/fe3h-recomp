@@ -386,11 +386,55 @@ NVN(nvnTextureInitialize) {
     RET(1);
 }
 static void pool_entries_forget(NvnTexture *t);
-static pthread_mutex_t g_pool_refs_lock = PTHREAD_MUTEX_INITIALIZER;  // (pool_refs and the entries' tex)
+static pthread_mutex_t g_pool_refs_lock = PTHREAD_MUTEX_INITIALIZER;
+#ifndef __APPLE__
+// The backend owns slot reads and texture destruction. Publish registrations that
+// overlap execution in order at the list boundary, before releasing the backend.
+// Pool storage lasts until reset. Copy the guest view now, never retain its address.
+static struct {
+    NvnTexEntry *slot;
+    NvnTexEntry value;
+} pending_slots[4096];
+static unsigned pending_count;
+static unsigned execution_depth;
+
+static void publish_slot(NvnTexEntry *slot, const NvnTexEntry *value) {
+    if (slot->tex) slot->tex->pool_refs--;
+    *slot = *value;
+    if (slot->tex) slot->tex->pool_refs++;
+}
+
+void nvn_texture_pool_begin(void) {
+    pthread_mutex_lock(&g_pool_refs_lock);
+    execution_depth++;
+    pthread_mutex_unlock(&g_pool_refs_lock);
+}
+
+static void flush_slots(void) {
+    for (unsigned i = 0; i < pending_count; i++)
+        publish_slot(pending_slots[i].slot, &pending_slots[i].value);
+    pending_count = 0;
+}
+
+void nvn_texture_pool_end(void) {
+    pthread_mutex_lock(&g_pool_refs_lock);
+    if (!--execution_depth) flush_slots();
+    pthread_mutex_unlock(&g_pool_refs_lock);
+}
+#else
+static void flush_slots(void) {}
+#endif
+
 NVN(nvnTextureFinalize) {
+    backend_texture_lock();
+    pthread_mutex_lock(&g_pool_refs_lock);
     NvnTexture *t = HOST(NvnTexture, A(0));
-    if (t) { pool_entries_forget(t); backend_texture_destroyed(t); free(t); }
     SET_HOST(A(0), 0);
+    flush_slots();  // normally empty, except on recursive backend entry
+    if (t) pool_entries_forget(t);
+    pthread_mutex_unlock(&g_pool_refs_lock);
+    if (t) { backend_texture_destroyed(t); free(t); }
+    backend_texture_unlock();
 }
 NVN(nvnTextureSetDebugLabel) {
     NvnTexture *t = HOST(NvnTexture, A(0));
@@ -519,8 +563,22 @@ NVN(nvnSamplerCompare) { RET(memcmp(HOST(NvnSamplerDesc, A(0)), HOST(NvnSamplerD
 NVN(nvnSamplerGetDebugID) { RET(A(0)); }
 
 // ================================================================== descriptor pools
+#ifdef __APPLE__
 NvnDescPool *g_texture_pools[64], *g_sampler_pools[64];
 RT_ON_RESET(desc_pools_reset) { memset(g_texture_pools, 0, sizeof g_texture_pools); memset(g_sampler_pools, 0, sizeof g_sampler_pools); }
+#else
+static NvnDescPool *texture_pools;
+static NvnDescPool **texture_pool_tail = &texture_pools;
+NvnDescPool *g_sampler_pools[64];
+RT_ON_RESET(desc_pools_reset) {
+    // The reset hooks run after all guest threads have stopped and the backend has dropped bound state.
+    pending_count = 0;
+    execution_depth = 0;
+    texture_pools = NULL;
+    texture_pool_tail = &texture_pools;
+    memset(g_sampler_pools, 0, sizeof g_sampler_pools);
+}
+#endif
 
 static NvnDescPool *desc_pool_init(uint64_t guest, uint64_t pool, uint64_t off, int count, size_t entry, NvnDescPool **reg) {
     NvnDescPool *d = calloc(1, sizeof *d);
@@ -531,15 +589,33 @@ static NvnDescPool *desc_pool_init(uint64_t guest, uint64_t pool, uint64_t off, 
     G(uint64_t, guest, 8) = pool;
     G(uint64_t, guest, 16) = off;
     G(uint32_t, guest, 24) = (uint32_t)count;
+#ifdef __APPLE__
     int i = 0;
     while (i < 64 && reg[i]) i++;
     if (i < 64) reg[i] = d;
     else d->untracked = true, LOG("[nvn] more than 64 texture / sampler pools: pool %#llx not tracked\n", (unsigned long long)guest);
+#else
+    if (reg) {
+        int i = 0;
+        while (i < 64 && reg[i]) i++;
+        if (i < 64) reg[i] = d;
+        else LOG("[nvn] more than 64 sampler pools: pool %#llx not tracked\n", (unsigned long long)guest);
+    }
+#endif
     return d;
 }
 
 NVN(nvnTexturePoolInitialize) {
+#ifdef __APPLE__
     desc_pool_init(A(0), A(1), A(2), (int)A(3), sizeof(NvnTexEntry), g_texture_pools);
+#else
+    backend_texture_lock();
+    NvnDescPool *d = desc_pool_init(A(0), A(1), A(2), (int)A(3), sizeof(NvnTexEntry), NULL);
+    // Search in creation order so finalization can stop early for textures in the first pools.
+    *texture_pool_tail = d;
+    texture_pool_tail = &d->next_texture_pool;
+    backend_texture_unlock();
+#endif
     RET(1);
 }
 NVN(nvnTexturePoolFinalize) { (void)c; }
@@ -552,6 +628,7 @@ static void register_texture(Cpu *c) {
     int id = (int)A(1);
     if (id < 0 || id >= d->count) return;
     NvnTexEntry *e = &((NvnTexEntry *)d->entries)[id];
+#ifdef __APPLE__
     pthread_mutex_lock(&g_pool_refs_lock);  // (guest threads register and finalize textures concurrently)
     if (!d->untracked && e->tex && e->tex->pool_refs) e->tex->pool_refs--;  // (untracked: e->tex may be freed)
     e->tex = HOST(NvnTexture, A(2));
@@ -560,19 +637,42 @@ static void register_texture(Cpu *c) {
     pthread_mutex_unlock(&g_pool_refs_lock);
     e->has_view = A(3) != 0;
     if (e->has_view) memcpy(&e->view, AP(3), sizeof e->view);
+#else
+    pthread_mutex_lock(&g_pool_refs_lock);
+    bool full = pending_count == sizeof pending_slots / sizeof pending_slots[0];
+    if (full) {
+        // Never wait for the backend with the pool locked.
+        pthread_mutex_unlock(&g_pool_refs_lock);
+        backend_texture_lock();
+        pthread_mutex_lock(&g_pool_refs_lock);
+        flush_slots();
+    }
+    NvnTexEntry value = {.tex = HOST(NvnTexture, A(2)), .has_view = A(3) != 0};
+    if (value.has_view) memcpy(&value.view, AP(3), sizeof value.view);
+    if (execution_depth) {
+        pending_slots[pending_count].slot = e;
+        pending_slots[pending_count++].value = value;
+    } else {
+        publish_slot(e, &value);
+    }
+    pthread_mutex_unlock(&g_pool_refs_lock);
+    if (full) backend_texture_unlock();
+#endif
 }
 
 // A finalized texture can stay registered: a game may free textures and leave their pool slots as they are until
 // it registers something else there. The entry kept the freed NvnTexture pointer, so the next texture allocated at
 // that address (maybe another format) got the old entry's view. Those entries are emptied (sampled as nothing, like
 // an unregistered slot). From upstream LAS Recomp 1d50e96.
-static void pool_entries_forget(NvnTexture *t) {
-    pthread_mutex_lock(&g_pool_refs_lock);
-    if (!t->pool_refs) { pthread_mutex_unlock(&g_pool_refs_lock); return; }
+static void pool_entries_forget(NvnTexture *t) {  // caller holds g_pool_refs_lock
     int n = 0;
+#ifdef __APPLE__
     for (int p = 0; p < 64 && t->pool_refs; p++) {
         NvnDescPool *d = g_texture_pools[p];
         if (!d) continue;
+#else
+    for (NvnDescPool *d = texture_pools; d && t->pool_refs; d = d->next_texture_pool) {
+#endif
         NvnTexEntry *ents = (NvnTexEntry *)d->entries;
         for (int i = 0; i < d->count && t->pool_refs; i++)
             if (ents[i].tex == t) {
@@ -583,7 +683,6 @@ static void pool_entries_forget(NvnTexture *t) {
                 n++;
             }
     }
-    pthread_mutex_unlock(&g_pool_refs_lock);
     static int nlog;
     if (n && nlog++ < 8)
         LOG("[nvn] texture %ux%u fmt %#x finalized while in %d texture pool slot(s): emptied%s\n", t->width, t->height,
@@ -758,7 +857,12 @@ NVN(nvnQueuePresentTexture) {
     NvnWindow *w = HOST(NvnWindow, A(1));
     int i = (int)A(2);
     present_interval_wait(w->interval);
-    if (i >= 0 && i < w->num) backend_present(HOST(NvnTexture, w->textures[i]));
+    if (i >= 0 && i < w->num) {
+        backend_texture_lock();
+        NvnTexture *t = HOST(NvnTexture, w->textures[i]);
+        if (t) backend_present(t);
+        backend_texture_unlock();
+    }
 }
 
 // ================================================================== small state objects

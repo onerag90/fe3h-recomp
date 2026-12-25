@@ -138,6 +138,8 @@ void vk_defer_image(VkImage img, VmaAllocation mem);
 void vk_defer_view(VkImageView v);
 void vk_defer_pipeline(VkPipeline p);
 void vk_views_forget(TexBackend *b);  // drop (deferred) the cached views of an image being replaced
+void vk_texture_bindings_forget(NvnTexture *t);  // bound render targets and feedback (exec.c)
+void vk_present_texture_forget(NvnTexture *t);   // drawless re-present (device.c)
 uint64_t vk_frame_counter(void);
 
 // ---- shaders / pipelines (shaders.c)

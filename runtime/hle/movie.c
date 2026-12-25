@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include "../hle.h"
+#include "../nvn/nvn.h"
 #include "../settings.h"
 
 #define MOVIE_EOS 4u
@@ -737,7 +738,6 @@ static void dec_signal(Cpu *c, Decoder *d, int i) {
     pthread_mutex_unlock(&d->lock);
 }
 
-typedef struct NvnTexture NvnTexture;
 void renderer_upload_rgba(NvnTexture *t, const void *rgba, uint32_t w, uint32_t h, uint32_t stride);
 
 static void dec_configure(Cpu *c) {
@@ -1003,7 +1003,6 @@ static void dec_get_output_buffer(Cpu *c) {
     }
     if (d->video && b->base && b->capacity == 8) {
         // texture output mode: the buffer points at the game's NVNtexture; write RGBA into it
-        NvnTexture *t = *(NvnTexture **)(uintptr_t)b->base;
         int w = d->width, h = d->height;
         if (!d->sws)
             d->sws = sws_getContext(w, h, AV_PIX_FMT_NV12, w, h, AV_PIX_FMT_RGBA, SWS_BILINEAR, NULL, NULL, NULL);
@@ -1013,7 +1012,10 @@ static void dec_get_output_buffer(Cpu *c) {
         uint8_t *dst[1] = {d->rgba};
         int dst_stride[1] = {w * 4};
         sws_scale(d->sws, src, src_stride, 0, h, dst, dst_stride);
-        renderer_upload_rgba(t, d->rgba, (uint32_t)w, (uint32_t)h, (uint32_t)w * 4);
+        backend_texture_lock();
+        NvnTexture *t = *(NvnTexture **)(uintptr_t)b->base;
+        if (t) renderer_upload_rgba(t, d->rgba, (uint32_t)w, (uint32_t)h, (uint32_t)w * 4);
+        backend_texture_unlock();
         c->x[0] = 0;
         return;
     }

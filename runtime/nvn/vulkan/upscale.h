@@ -48,6 +48,7 @@ void ups_ui_touch(void);  // new guest rendering invalidates a cached re-present
 void ups_ui_color_replaced(VkImage image);  // a full base-color overwrite discards a synchronized scene result
 // Copies / storage accesses use the legacy path; ordinary sampling and feedback snapshots support output images.
 void ups_ui_access(NvnTexture *t, const char *reason);
+void ups_texture_destroyed(NvnTexture *t);  // backend lock held, before releasing the guest backing
 // Scene extent ow/oh uses the normal viewport. Pure 2D uses ui_ow/ui_oh, the full image extent
 // implied by the actual fitted viewport and crop, with its sampling policy for the color seed.
 // Native menus and prefiltered FSR1 skip later post effects.

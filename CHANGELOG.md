@@ -31,6 +31,10 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 ### Fixes
 - **Vulkan:** fixed an internal graphics memory setup error. (#79, by MilqueAndToast)
 
+### Fixes
+- **Vulkan:** fixed a timing issue that could cause the renderer to use an outdated or already freed texture while
+  loading or changing scenes. (by MilqueAndToast)
+
 ## 0.2.14 (2026-12-22)
 
 ### Performance

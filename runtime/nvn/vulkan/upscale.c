@@ -580,6 +580,28 @@ void ups_ui_access(NvnTexture *t, const char *reason) {
         if (t == ui.depth[i]) { ui_fallback(reason); return; }
 }
 
+void ups_texture_destroyed(NvnTexture *t) {
+    if (ui.active) {
+        bool used = ui.color == t;
+        for (unsigned i = 0; i < ui.nd; i++) used |= ui.depth[i] == t;
+        if (used) ups_ui_access(t, "promoted texture finalized");
+    }
+    const TexBackend *b = t->backend;
+    if (b) {
+        if (ui.base_image == b->image) ui.retained = false;
+        ups_ui_color_replaced(b->image);
+    }
+    if (ui.color == t) ui.color = NULL;
+    if (g.scene == t || g.depth == t) {
+        g.scene = g.depth = NULL;
+        g.armed = g.cut = g.up_ok = false;
+    }
+    if (g.gdepth == t) {
+        g.gdepth = NULL;
+        g.gw = g.gh = 0;
+    }
+}
+
 void ups_ui_prepare(NvnTexture *color, int ncolor, NvnTexture *depth, bool plain_views, bool draw) {
     if (draw) ui.dirty = true;
     if (!ups_ui_enabled()) { if (ui.active) ui_fallback("output UI unavailable"); return; }
