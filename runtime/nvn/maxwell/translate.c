@@ -49,6 +49,7 @@ bool maxwell_tex_lod0;  // (shader.h)
 int maxwell_fp16_snap = 2;  // (shader.h)
 bool maxwell_glsl_denorm_preserve;
 bool maxwell_glsl_warp64;
+bool maxwell_glsl_hw_h2f;
 bool maxwell_scf;
 uint64_t maxwell_scf_only[16];
 int maxwell_scf_nonly;
@@ -2250,18 +2251,27 @@ static const char glsl_prelude[] =
     // texel from the edge, and the repeat blended in the texture's far side (a dark line in dialogue boxes).
     // Coordinates outside 0..1 (real tiling / scrolling) and 3D draws are left alone. By ImJacksLackOfBeetus.
     "vec2 ecl(vec2 c, float on, vec2 sz, float w) { if (on == 0.0f || w != 1.0f) return c; vec2 h = 0.5f / sz; "
-    "return mix(c, clamp(c, h, 1.0f - h), bvec2(c.x >= 0.0f && c.x <= 1.0f, c.y >= 0.0f && c.y <= 1.0f)); }\n"
-    // half -> float by bits, not unpackHalf2x16: NVIDIA's driver recognises unpacked halves and runs some of the
-    // fp32 math after them in native fp16, differently per shader, so a depth pre-pass and its colour pass (EQUAL
-    // test) placed wind-animated foliage apart: black slashes / flicker (tools: notes/PLAN.md 2026-10-08)
-    // Branchless (selects only): the branchy version cost FE3H's battle lighting shader more than half its time.
-    // Rebias the exponent as an integer; take half denormals as float(mantissa) * 2^-24, which involves no fp32
-    // denormal, so the result is exact with or without DenormPreserve. Same bits as the branchy one for all 65536.
+    "return mix(c, clamp(c, h, 1.0f - h), bvec2(c.x >= 0.0f && c.x <= 1.0f, c.y >= 0.0f && c.y <= 1.0f)); }\n";
+
+// half -> float by bits, not unpackHalf2x16: NVIDIA's driver recognises unpacked halves and runs some of the
+// fp32 math after them in native fp16, differently per shader, so a depth pre-pass and its colour pass (EQUAL
+// test) placed wind-animated foliage apart: black slashes / flicker (tools: notes/PLAN.md 2026-10-08)
+// Branchless (selects only): the branchy version cost FE3H's battle lighting shader more than half its time.
+// Rebias the exponent as an integer; take half denormals as float(mantissa) * 2^-24, which involves no fp32
+// denormal, so the result is exact with or without DenormPreserve. Same bits as the branchy one for all 65536.
+static const char glsl_h2f_soft[] =
     "float h2f(uint h) { uint m = (h & 0x7FFFu) << 13;"
     " uint n = m >= 0x0F800000u ? (m | 0x7F800000u) : (m + 0x38000000u);"
     " uint b = m < 0x00800000u ? floatBitsToUint(float(h & 0x3FFu) * 5.9604644775390625e-8) : n;"
     " return uintBitsToFloat(b | ((h & 0x8000u) << 16)); }\n"
-    "vec2 unpack_h2(uint v) { return vec2(h2f(v & 0xFFFFu), h2f(v >> 16)); }\n"
+    "vec2 unpack_h2(uint v) { return vec2(h2f(v & 0xFFFFu), h2f(v >> 16)); }\n";
+
+// Hardware half -> float (maxwell_glsl_hw_h2f, default on AMD's native Windows driver; LARECOMP_H2F=hw|soft).
+static const char glsl_h2f_hw[] =
+    "float h2f(uint h) { return unpackHalf2x16(h).x; }\n"
+    "vec2 unpack_h2(uint v) { return unpackHalf2x16(v); }\n";
+
+static const char glsl_prelude_tail[] =
     "vec2 hx(uint v, uint swz) { if (swz == 1u) return vec2(uintBitsToFloat(v)); vec2 h = unpack_h2(v); return swz == 2u ? h.xx : (swz == 3u ? h.yy : h); }\n"
     // fp32 -> fp16 results of the half instructions: finite values past the fp16 range become +-65504, not infinity.
     // packHalf2x16 rounds to nearest on NVIDIA (overflow: infinity) and toward zero on AMD (overflow: 65504). FE3H's
@@ -2405,6 +2415,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     bool lazy = info->uses_gmem && maxwell_gmem_lazy;
     if (lazy) sp(&s, "#version 460\n#extension GL_EXT_buffer_reference : require\n%s", glsl_prelude + sizeof "#version 460\n" - 1);
     else sp(&s, "%s", glsl_prelude);
+    sp(&s, "%s%s", maxwell_glsl_hw_h2f ? glsl_h2f_hw : glsl_h2f_soft, glsl_prelude_tail);
     if (maxwell_glsl_denorm_preserve)  // (the declaration only brings in the DenormPreserve capability)
         sp(&s, "spirv_execution_mode(4459, 32);\n"
                "spirv_instruction(extensions = [\"SPV_KHR_float_controls\"], capabilities = [4464], id = 0) void denorm_cap_();\n");

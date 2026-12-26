@@ -123,6 +123,9 @@ extern bool maxwell_glsl_denorm_preserve;
 // (GLSL) compute subgroups are 64 lanes (no 32-lane size control: GCN, e.g. an RX 580): each half of a subgroup
 // plays one 32-lane warp - lane ids, lane masks, votes and shuffles are per half (runtime/nvn/vulkan/device.c sets it)
 extern bool maxwell_glsl_warp64;
+// (GLSL) half -> float via hardware unpackHalf2x16 instead of software bit-twiddling (h2f / unpack_h2).
+// Set by runtime/nvn/vulkan/device.c by default only on AMD's native Windows driver; LARECOMP_H2F=hw|soft overrides.
+extern bool maxwell_glsl_hw_h2f;
 // (GLSL) structured control flow (scf.h) instead of the switch (pc) loop: LARECOMP_SCF=1 for every shader it handles,
 // LARECOMP_SCF_ONLY=<hash>[,...] only those (runtime/nvn/vulkan/device.c sets them)
 extern bool maxwell_scf;

@@ -374,6 +374,21 @@ static void create_device(void) {
         vkGetPhysicalDeviceProperties2(g_vk.phys, &pp2);
         g_vk.radv = dp.driverID == VK_DRIVER_ID_MESA_RADV || strstr(g_vk.props.deviceName, "RADV");
         LOG("[vk] driver: %s %s%s\n", dp.driverName, dp.driverInfo, g_vk.radv ? " (RADV)" : "");
+        {   // Use unpackHalf2x16 by default only on AMD's native Windows driver.
+            bool hw_default = false;
+#ifdef _WIN32
+            hw_default = dp.driverID == VK_DRIVER_ID_AMD_PROPRIETARY && !plat_wine_version();
+#endif
+            const char *h2f = getenv("LARECOMP_H2F");
+            if (h2f && !strcmp(h2f, "hw")) maxwell_glsl_hw_h2f = true;
+            else if (h2f && !strcmp(h2f, "soft")) maxwell_glsl_hw_h2f = false;
+            else {
+                maxwell_glsl_hw_h2f = hw_default;
+                if (h2f && *h2f) LOG("[vk] unknown LARECOMP_H2F=%s (expected hw or soft); using default\n", h2f);
+            }
+            LOG("[vk] half -> float: %s%s\n", maxwell_glsl_hw_h2f ? "hardware (unpackHalf2x16)" : "software (integer)",
+                h2f && (!strcmp(h2f, "hw") || !strcmp(h2f, "soft")) ? " (LARECOMP_H2F)" : "");
+        }
 #ifdef _WIN32
         g_vk.cs_tested = (dp.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY || dp.driverID == VK_DRIVER_ID_AMD_PROPRIETARY) &&
                          !plat_wine_version();

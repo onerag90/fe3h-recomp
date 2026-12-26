@@ -344,5 +344,32 @@ int main(int argc, char **argv) {
     for (int i = 0; i < n; i++) fprintf(o, "        check(\"%s (%s)\", c, case%d(c), want);\n", cs[i].name, mode, i);
     fprintf(o, "    }\n    printf(\"%s: %d cases x 4 values, %%d failures\\n\", fails);\n    return fails != 0;\n}\n", mode, n);
     fclose(o);
+    if (!strcmp(mode, "glsl")) {
+        static uint8_t b[0x80 + WORDS * 8 + 0x1000];
+        size_t cst = blob(&cs[0], b, sizeof b);
+        bool saved = maxwell_glsl_hw_h2f;
+        ShaderKey k = {.glsl = 1};
+        maxwell_glsl_hw_h2f = false;
+        ShaderInfo *soft = maxwell_translate(b, cst, STAGE_FRAGMENT, &k);
+        if (!soft->msl || !strstr(soft->msl, "float h2f(uint h) { uint m =") ||
+            !strstr(soft->msl, "vec2 unpack_h2(uint v) { return vec2(h2f(") ||
+            strstr(soft->msl, "unpackHalf2x16")) {
+            printf("FAIL h2f (glsl): soft mode GLSL mismatch\n");
+            bad++;
+        }
+        maxwell_free(soft);
+        maxwell_glsl_hw_h2f = true;
+        ShaderInfo *hw = maxwell_translate(b, cst, STAGE_FRAGMENT, &k);
+        if (!hw->msl || !strstr(hw->msl, "float h2f(uint h) { return unpackHalf2x16(h).x; }") ||
+            !strstr(hw->msl, "vec2 unpack_h2(uint v) { return unpackHalf2x16(v); }") ||
+            strstr(hw->msl, "0x38000000u")) {
+            printf("FAIL h2f (glsl): hw mode GLSL mismatch\n");
+            bad++;
+        } else if (!bad) {
+            printf("ok   h2f (glsl): soft and hw (unpackHalf2x16) modes verified\n");
+        }
+        maxwell_free(hw);
+        maxwell_glsl_hw_h2f = saved;
+    }
     return bad != 0;
 }

@@ -1873,7 +1873,8 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     }
     uint64_t stats = maxwell_stats_all ? 1 : 0;  // (LARECOMP_SHADER_STATS: all, and which shaders)
     for (int i = 0; i < maxwell_stats_nonly; i++) stats = (stats ^ maxwell_stats_only[i]) * 0x100000001B3ull;
-    uint64_t g[6] = {(uint64_t)stage | (uint64_t)maxwell_glsl_warp64 << 8, maxwell_glsl_denorm_preserve, maxwell_gmem_base,
+    uint64_t g[6] = {(uint64_t)stage | (uint64_t)maxwell_glsl_warp64 << 8 | (uint64_t)maxwell_glsl_hw_h2f << 9,
+                     maxwell_glsl_denorm_preserve, maxwell_gmem_base,
                      maxwell_gmem_size, scf, stats};
     for (size_t i = 0; i < sizeof g; i++) { h ^= ((const uint8_t *)g)[i]; h *= 0x100000001B3ull; }
     for (size_t i = 0; i < sizeof *key; i++) { h ^= ((const uint8_t *)key)[i]; h *= 0x100000001B3ull; }
@@ -6391,10 +6392,11 @@ static void draw_(CmdRec *r, bool indexed) {
     if (ss_need(SS_DW, ss.dw == dw)) { ss.dw = dw; vkCmdSetDepthWriteEnable(cb, dw); }
     VkCompareOp dop = dt ? compare_fn(st.ds[2]) : VK_COMPARE_OP_ALWAYS;
     // EQUAL against a depth pre-pass written by a different vertex shader (foliage, trees) needs both shaders to land
-    // on identical depths. They do since the translator stopped using unpackHalf2x16 (NVIDIA ran the half math after
-    // it in fp16, differently per shader: black slashes in foliage). LARECOMP_VK_EQUAL_TOL=1 brings back the old
-    // workaround: LESS_OR_EQUAL with a few ulps of bias towards the camera, which also let walls paint over the
-    // plants stuck flat on them (beach) - so it is off.
+    // on identical depths. Only AMD's native Windows driver defaults to unpackHalf2x16. On NVIDIA, half math
+    // after unpackHalf2x16 ran in fp16 differently per shader (black slashes in foliage), so keep integer h2f there.
+    // LARECOMP_VK_EQUAL_TOL=1 brings back the old workaround:
+    // LESS_OR_EQUAL with a few ulps of bias towards the camera, which also let walls paint over the plants stuck flat
+    // on them (beach) - so it is off.
     static int tol = -1;
     if (tol < 0) tol = getenv("LARECOMP_VK_EQUAL_TOL") != NULL;
     bool equal_tol = dop == VK_COMPARE_OP_EQUAL && tol;
