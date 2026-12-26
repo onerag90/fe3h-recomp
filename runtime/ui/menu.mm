@@ -782,10 +782,11 @@ static void output_resolution_row(const WindowOutput &output, ImVec2 output_size
     last_close_epoch = close_epoch;
 
     std::vector<std::string> labels{"Automatic"};
+    const OutputSize effective = output.applying.value_or(output.selected);
     int applied = 0, staged = pending && !pending->width ? 0 : -1;
     for (const OutputSize &size : output.sizes) {
         int index = (int)labels.size();
-        if (size.width == output.selected.width && size.height == output.selected.height) applied = index;
+        if (size.width == effective.width && size.height == effective.height) applied = index;
         if (pending && size.width == pending->width && size.height == pending->height) staged = index;
         labels.push_back(std::to_string(size.width) + " x " + std::to_string(size.height));
     }

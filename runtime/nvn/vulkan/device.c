@@ -1424,7 +1424,14 @@ int ui_run(void) {
     for (;;) {
         if (rt_reboot_requested()) return rt_reboot_requested();  // (runtime/main.c tears the game down)
         SDL_Event e;
+#ifdef _WIN32
+        // Apply queued window changes even when continuous input leaves no 16 ms gap between events.
+        const Uint64 deadline = SDL_GetTicks() + 16;
+        Uint64 now;
+        while ((now = SDL_GetTicks()) < deadline && SDL_WaitEventTimeout(&e, (Sint32)(deadline - now))) {
+#else
         while (SDL_WaitEventTimeout(&e, 16)) {
+#endif
             menu_window_event(&e);
             input_rumble_poll();
             input_pad_poll();  // (here too: a steady stream of events, e.g. mouse motion, never lets the wait time out)

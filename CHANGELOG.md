@@ -28,6 +28,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   but the picture may tear; where the graphics card doesn't offer it, On is used. (#73, by MilqueAndToast)
 
 ### Fixes
+- **Windows:** **Apply resolution** now works while you move the mouse or use a controller. The menu keeps
+  showing the size you chose while the change takes effect. (by MilqueAndToast)
 - **Setup** checks that your `exefs` folder is from version 1.2.0 and says so if it isn't. Before, one from the game
   without its update was accepted, and DLC, some mods and some settings then didn't work. If you're already set up with
   one, you can keep playing, and the start screen tells you.

@@ -13,6 +13,7 @@ OutputSize window_output_fullscreen_size(void);
 #ifdef __cplusplus
 }
 
+#include <optional>
 #include <vector>
 
 enum class OutputStatus { Ready, Unavailable, Rejected };
@@ -20,6 +21,7 @@ enum class OutputStatus { Ready, Unavailable, Rejected };
 struct WindowOutput {
     std::vector<OutputSize> sizes;
     OutputSize selected{};
+    std::optional<OutputSize> applying;  // Menu preview only. {0, 0} requests Automatic.
     OutputStatus status = OutputStatus::Ready;
     bool fullscreen = false;
 };

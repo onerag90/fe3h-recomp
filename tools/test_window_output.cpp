@@ -23,6 +23,7 @@ struct SDL_Window {
     float density = 1.0f;
     bool bounds_available = true, borders_available = true, density_available = true, fail_fullscreen = false;
     unsigned limit_resizes = 0;
+    bool request_auto_during_resize = false;
 };
 
 static SDL_DisplayMode desktop1{1, SDL_PIXELFORMAT_XRGB8888, 2560, 1440, 1, 120, 120, 1, nullptr};
@@ -103,6 +104,12 @@ bool SDL_GetWindowSizeInPixels(SDL_Window *w, int *width, int *height) {
 float SDL_GetWindowPixelDensity(SDL_Window *w) { return w->density_available ? w->density : 0; }
 bool SDL_SetWindowSize(SDL_Window *w, int width, int height) {
     ++window_size_changes;
+    if (w->request_auto_during_resize) {
+        w->request_auto_during_resize = false;
+        auto during = window_output_snapshot();
+        assert(during.applying && during.applying->width == width && !during.selected.width);
+        window_output_request_size({});
+    }
     w->size = {w->limit_resizes ? width - 32 : width, height};
     if (w->limit_resizes) --w->limit_resizes;
     return true;
@@ -165,6 +172,7 @@ int main() {
     choose(2560, 1440);
     assert(saved.width == 1920 && window_output_snapshot().status == OutputStatus::Unavailable);
     size(1920, 1080);
+    assert(!window_output_snapshot().applying);
     assert(window_size_changes == 1);
     logged("");
 
@@ -172,6 +180,7 @@ int main() {
     choose(1280, 720);
     assert(saved.width == 1920 && save_count == 1 && window_output_snapshot().status == OutputStatus::Rejected);
     size(1920, 1080);
+    assert(!window_output_snapshot().applying && window_output_snapshot().selected.width == 1920);
     logged("[display] Couldn't apply output resolution (request): test window operation failed\n"
            "[display] Output rolled back (request): windowed 1920x1080 px\n");
 
@@ -307,10 +316,19 @@ int main() {
     window_output_apply(&hidden);
     assert(hidden.size.width == 1280);
     logged("");
+    // Queue Automatic while SDL is still applying the fixed size.
+    hidden.request_auto_during_resize = true;
     window_output_request_size({1920, 1080});
+    auto queued = window_output_snapshot();
+    assert(queued.applying && queued.applying->width == 1920 && !queued.selected.width);
     window_output_apply(&hidden);
     assert(hidden.size.width == 1920 && hidden.flags == SDL_WINDOW_HIDDEN);
     logged("[display] Output applied (request): windowed 1920x1080 px\n");
+    auto next = window_output_snapshot();
+    assert(next.applying && !next.applying->width && next.selected.width == 1920);
+    window_output_apply(&hidden);
+    assert(!window_output_snapshot().applying && !window_output_snapshot().selected.width);
+    logged("[display] Output applied (request): windowed 1280x720 px\n");
     unsigned before_failed_fullscreen = fullscreen_changes;
     window_output_request_fullscreen(true);
     window_output_apply(&hidden);

@@ -61,6 +61,7 @@ OutputSize window_output_fullscreen_size(void) {
 void window_output_request_size(OutputSize size) {
     std::lock_guard lock(selection_mutex);
     requests.size = size;
+    snapshot.applying = size;
 }
 
 void window_output_request_fullscreen(bool fullscreen) {
@@ -287,6 +288,7 @@ void window_output_apply(SDL_Window *window) {
     next.selected = selected;
     next.status = status;
     std::lock_guard lock(selection_mutex);
+    next.applying = requests.size;  // A newer request may have arrived during the SDL calls.
     snapshot = std::move(next);
 }
 #endif
