@@ -123,9 +123,15 @@ extern bool maxwell_glsl_denorm_preserve;
 // (GLSL) compute subgroups are 64 lanes (no 32-lane size control: GCN, e.g. an RX 580): each half of a subgroup
 // plays one 32-lane warp - lane ids, lane masks, votes and shuffles are per half (runtime/nvn/vulkan/device.c sets it)
 extern bool maxwell_glsl_warp64;
-// (GLSL) half -> float via hardware unpackHalf2x16 instead of software bit-twiddling (h2f / unpack_h2).
-// Set by runtime/nvn/vulkan/device.c by default only on AMD's native Windows driver; LARECOMP_H2F=hw|soft overrides.
-extern bool maxwell_glsl_hw_h2f;
+// (GLSL) half -> float mode (h2f / unpack_h2): software integer bit-twiddling, hardware unpackHalf2x16 in all stages,
+// or hardware unpackHalf2x16 in fragment and compute shaders only (keeping vertex shaders on integer h2f).
+// Set by runtime/nvn/vulkan/device.c by default only on AMD's native Windows driver; LARECOMP_H2F=hw|fscs|soft overrides.
+enum { MAXWELL_H2F_SOFT = 0, MAXWELL_H2F_HW = 1, MAXWELL_H2F_FSCS = 2 };
+extern int maxwell_glsl_hw_h2f;
+static inline bool maxwell_glsl_use_hw_h2f(int stage) {
+    return maxwell_glsl_hw_h2f == MAXWELL_H2F_HW ||
+           (maxwell_glsl_hw_h2f == MAXWELL_H2F_FSCS && (stage == STAGE_FRAGMENT || stage == STAGE_COMPUTE));
+}
 // (GLSL) structured control flow (scf.h) instead of the switch (pc) loop: LARECOMP_SCF=1 for every shader it handles,
 // LARECOMP_SCF_ONLY=<hash>[,...] only those (runtime/nvn/vulkan/device.c sets them)
 extern bool maxwell_scf;

@@ -1873,7 +1873,7 @@ static uint64_t xlat_hash(const uint8_t *blob, size_t n, int stage, const Shader
     }
     uint64_t stats = maxwell_stats_all ? 1 : 0;  // (LARECOMP_SHADER_STATS: all, and which shaders)
     for (int i = 0; i < maxwell_stats_nonly; i++) stats = (stats ^ maxwell_stats_only[i]) * 0x100000001B3ull;
-    uint64_t g[6] = {(uint64_t)stage | (uint64_t)maxwell_glsl_warp64 << 8 | (uint64_t)maxwell_glsl_hw_h2f << 9,
+    uint64_t g[6] = {(uint64_t)stage | (uint64_t)maxwell_glsl_warp64 << 8 | (uint64_t)(maxwell_glsl_hw_h2f & 3) << 9,
                      maxwell_glsl_denorm_preserve, maxwell_gmem_base,
                      maxwell_gmem_size, scf, stats};
     for (size_t i = 0; i < sizeof g; i++) { h ^= ((const uint8_t *)g)[i]; h *= 0x100000001B3ull; }

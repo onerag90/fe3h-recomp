@@ -49,7 +49,7 @@ bool maxwell_tex_lod0;  // (shader.h)
 int maxwell_fp16_snap = 2;  // (shader.h)
 bool maxwell_glsl_denorm_preserve;
 bool maxwell_glsl_warp64;
-bool maxwell_glsl_hw_h2f;
+int maxwell_glsl_hw_h2f;
 bool maxwell_scf;
 uint64_t maxwell_scf_only[16];
 int maxwell_scf_nonly;
@@ -2266,7 +2266,7 @@ static const char glsl_h2f_soft[] =
     " return uintBitsToFloat(b | ((h & 0x8000u) << 16)); }\n"
     "vec2 unpack_h2(uint v) { return vec2(h2f(v & 0xFFFFu), h2f(v >> 16)); }\n";
 
-// Hardware half -> float (maxwell_glsl_hw_h2f, default on AMD's native Windows driver; LARECOMP_H2F=hw|soft).
+// Hardware half -> float (maxwell_glsl_hw_h2f, default on AMD's native Windows driver; LARECOMP_H2F=hw|fscs|soft).
 static const char glsl_h2f_hw[] =
     "float h2f(uint h) { return unpackHalf2x16(h).x; }\n"
     "vec2 unpack_h2(uint v) { return unpackHalf2x16(v); }\n";
@@ -2415,7 +2415,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     bool lazy = info->uses_gmem && maxwell_gmem_lazy;
     if (lazy) sp(&s, "#version 460\n#extension GL_EXT_buffer_reference : require\n%s", glsl_prelude + sizeof "#version 460\n" - 1);
     else sp(&s, "%s", glsl_prelude);
-    sp(&s, "%s%s", maxwell_glsl_hw_h2f ? glsl_h2f_hw : glsl_h2f_soft, glsl_prelude_tail);
+    sp(&s, "%s%s", maxwell_glsl_use_hw_h2f(stage) ? glsl_h2f_hw : glsl_h2f_soft, glsl_prelude_tail);
     if (maxwell_glsl_denorm_preserve)  // (the declaration only brings in the DenormPreserve capability)
         sp(&s, "spirv_execution_mode(4459, 32);\n"
                "spirv_instruction(extensions = [\"SPV_KHR_float_controls\"], capabilities = [4464], id = 0) void denorm_cap_();\n");
