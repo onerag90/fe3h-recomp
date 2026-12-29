@@ -33,6 +33,11 @@ __pycache__/
 # local debugging output (fn*.txt holds game code: never commit)
 /run.log*
 /run.lo
+/run*.log
+/deps.log
+# test switches made for one test, and F1 > Debug reports
+/*.bat
+/debug-reports/
 /*.patch
 /fn*.txt
 /*.txt
