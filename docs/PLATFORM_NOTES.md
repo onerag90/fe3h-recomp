@@ -110,7 +110,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 | AMD proprietary (Windows), 26.11.2 | A pipeline cache saved by a device with pipeline libraries on, loaded by one without: the start screen draws black, the game faults the GPU (RX 9070). | One cache file per device setup (0110b). |
 | AMD proprietary (Windows), 26.11.2, pipeline libraries on | A pipeline whose shaders pass varyings in a struct (ImGui's own), compiled fresh into a library: draws nothing (black start screen, no F1 menu). | **Fixed in 0.2.10 (0115):** ImGui's pipeline built by us with plain varyings when libraries are on. Accepted on the RX 9070, RX 6800 XT, RTX 3050 Ti. |
 | AMD proprietary (Windows), 26.11.2 | After sessions with pipeline libraries on, a plain start hangs black and unresponsive inside AMD's shader compiler (`vkCmdBeginRendering`), even with our cache emptied (RX 9070, RX 6800 XT). | Comes from AMD's own shader cache: resetting it (Adrenalin) fixes it. Only matters with the test switch; libraries stay off by default. |
-| AMD proprietary (Windows), 26.11.2, RX 6800 XT | "AMD proprietary shader compiler" (not LLPC) is very slow: single pipelines tens of seconds; Prepare Shaders ~23 min. | Nothing yet; the first run after a shader rebuild is long there (said in the 0.2.10 notes). |
+| AMD proprietary (Windows), 26.11.2, RX 6800 XT and an AMD integrated GPU (report 240956) | "AMD proprietary shader compiler" (not LLPC) is very slow: single pipelines tens of seconds (up to 83 s on the integrated GPU, 689 s of pipeline builds in 6 min of a first run, with objects missing meanwhile); Prepare Shaders ~23 min. | Nothing yet; the first run after a shader rebuild is long there (said in the 0.2.10 notes). |
 | AMD integrated (Windows) | Faults on one import of the whole heap (upstream finding). | Heap chunks there too. |
 | Proton (Wine) write watch | Page write tracking makes submissions very slow. | Tracking turns itself off when submissions are slow. |
 | Windows (winpthreads) | A thread's stack size is passed as its commit size: 256 MiB committed per game thread, 0xC000012D (commit limit) on a 16 GB PC after a while. | **Fixed in 0.2.1**: `_beginthreadex` with `STACK_SIZE_PARAM_IS_A_RESERVATION` (upstream 517a19f). Commit size halved on the RX 9070 PC. The reporter's remaining growth was the large compute shaders (row above, 0.2.2). |
@@ -171,6 +171,59 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Setting up from a .nsp / .xci** instead of extracted exefs/ + romfs/. Those are encrypted: it needs the player's
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
+
+## Session 20 (2026-12-29): #77, #82, #81, #83, #59 and #72 merged; ready for 0.3.0
+- **Start here next time:**
+  1. **0.3.0** if it isn't out yet: everything planned for it is on `fe3h` (0198, 0199). Players rebuild their game code
+     once (#59 and #72 change `tools/`) and their shaders once (#77 changes the translator).
+  2. **#67** (kajerwhom) can move again now that #59 is in: waiting for his rebase, then the RX 9070.
+  3. **Report 240956** (AMD integrated GPU, below): waiting for the player's second run.
+  4. Still open from before: 0195 and the shader list (session 18, part 4), report 195937, the RX 6800 XT needs the
+     desktop's `extracted` (its `exefs` isn't 1.2.0), #50 (CikaZ87, Steam Deck), #39 (kajerwhom), #34 (draft, upstream).
+- **Merged, in order:** #77 (4987218f), #82 (433dce6b), #81 (a32b885b, after its rebase; identical to the tested
+  commit), 74c1e7a4 (ours: `unistd.h` in exec.c for `rmdir()` with Clang on Linux, reported by MilqueAndToast), #83 (ab0d7eac),
+  4c08bc40 (CHANGELOG PR numbers: Forgejo's squash merge can't edit files, so they're fixed in a commit after), #59 (a60b2555 to
+  22f2cb86, kajerwhom's 7 commits rebased by us, fast-forward, authorship kept) with 8bd5d9af on top, #72 (a16f7ac3).
+- **#77 / #82 / #81 test branch (RX 9070; RTX 3050 Ti with a `make dist` zip):**
+  - RX 9070: `[vk] half -> float: hardware (unpackHalf2x16)` by default, `software (integer) (LARECOMP_H2F)` with `=soft`. The
+    translator cache was set aside once. #82: 1280x720 applied while moving and kept over a restart. 59.8 fps.
+  - RTX 3050 Ti: software conversion by default (as intended), the cache set aside once, #82's apply fine. With
+    `LARECOMP_H2F=fscs`: "hardware in fragment/compute, software in vertex", GPU wait about 400-410 ms per 2 s against
+    530-545 ms (roughly 25 % lower, one run each), no flicker or other visual problems seen.
+  - #81's merge (on a cache already made by the test branch) printed only the hardware line: its TRANSLATOR_ID
+    (17b59478ac62e762) was the test branch's, so there was nothing to set aside.
+- **#83 (texture uploads):** reviewed (uploads only from `vk_tex_flush_deferred`; every pass, dispatch and copy path goes
+  through `vk_full_barrier`, which resets the batch). RX 9070: clean, 59.8 fps, peak commit 5,974 MB; two runs with sync
+  validation: 0 SYNC-HAZARD lines, the same validation messages as before (FSR 4 shaders, the 3.2 GB allocation, partiallyBound).
+  Whether sync validation was really on isn't confirmed. Laptop ran fine (no log kept). **Not tested: the Abyss** (no save there).
+- **#59 (90 / 120 fps), rebased by us** after no answer from kajerwhom: conflicts in `settings.h` / `settings.c` (kept
+  `vsync`, took #59's `settings_frame_rate()` / `settings_set_frame_rate()`) and CHANGELOG. **8bd5d9af (ours):** #74's
+  dynamic resolution read the selected rate; it now reads `rt_fe3h_presented_frame_rate()` (framepace.c), so the title and
+  loading screens count as 30 with 90 / 120 selected. `tools/test_window_output.cpp` has its own `test_frame_rate`.
+  - RX 9070, 60: `frame rate: 60 fps`, 59.8 fps, battle and the start screen and back fine.
+  - RX 9070, 120: title / loading at `native title/loading interval (30 fps)`, `[frame-rate] verified timing active at
+    120 FPS`, 119.5 fps in the Monastery and in battle. Dynamic resolution lowered at 9.1 ms frames (8.7 ms target) and
+    raised on the start screen at 33.4 ms frames, so 8bd5d9af works. onerag90: camera, cursor and animation speed right.
+  - RTX 3050 Ti at 60 (with #72, `make dist`): 59.7-59.9 fps, the start screen and back fine.
+  - **Cosmetic, open:** during 120 fps play the log still prints `[nvn] frame rate: 60 fps` (kajerwhom's label for "no
+    present interval applied"). Worth rewording.
+- **#72 (libdeflate):** no rebase needed after #59. RX 9070 at 120 and 60: about 5 min, four returns to the start screen,
+  no errors; `LARECOMP_LIBDEFLATE=0` prints `[loader] LARECOMP_LIBDEFLATE=0: using the game's resource decoder` and loads
+  normally. RTX 3050 Ti (with #59, game code rebuilt once): fine. The load-time gain isn't measured here (on, it logs
+  nothing); the author measured about 0.85 s into Battle Prep. The laptop's 12 `legacy fallback: 3D camera appeared after
+  menu draws` around a battle are the known ones.
+- **Report 240956 (RecompLauncher, 0.2.14, "has trouble rendering graphics"):** an AMD integrated GPU (`AMD Radeon(TM)
+  Graphics`, 26.11.2, "AMD proprietary shader compiler", 720p output, 1920x1080 shrunk). A first run: game code built in
+  1,038 s, pipeline cache 9 KB. In 6 minutes of play the driver took 689 s for 220 pipelines (one 83 s, many 8-15 s) and
+  175 s for compute; about 171,000 draws skipped for pipelines and 33,000 for programs, so objects were missing. No fault,
+  22-26 fps, cache saved (4.9 MB). Late in the run, with almost nothing left to build, about one draw per frame was still
+  skipped: not explained yet. Asked the player for a second run's log. Driver table row extended.
+- **AMD's own driver cache (from MilqueAndToast via Astra, AnyPS5 findings):** AMD's Windows VkCache doesn't key on the
+  pipeline-library (GPL) mode (AnyPS5 issue 4768; their faults at 0xbeefdeadb000 / 0xbeefdeadbeef look like our
+  0xbeefdeadc000). Their fixes: keep the GPL extensions enabled and only stop using them (PR 7828), or flip bit 15 of the
+  SPIR-V generator word per mode (PR 6436). Players aren't affected (libraries are a test switch). Lowest-risk option for
+  us: the bit flip, only with libraries on (ImGui builds its own pipeline at startup, so check that too); 7828's approach if
+  libraries ever become a default. No issue filed yet.
 
 ## Session 19 (2026-12-25): #73 to #76 and #78 to #80 merged, tested on AMD and NVIDIA
 - **Session numbers follow the chats:** what these notes called sessions 19 and 20 was still the session 18 chat, so they're now
