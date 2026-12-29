@@ -129,6 +129,10 @@ Requirements: Windows 10+ x86-64, an x86-64-v2 or newer CPU and a GPU with Vulka
    make gen          # once: recompile the game code from extracted/exefs into generated/
    make -j$(nproc)   # every core: after make gen, hundreds of files compile
    ```
+   Resource loading uses the bundled libdeflate decoder for complete zlib blocks. Unsupported blocks and
+   errors fall back to the game's decoder. Set `LARECOMP_LIBDEFLATE=0` before launch to use the game's decoder
+   for all blocks. Run `make test-inflate-block` to check both paths.
+
    To build v2 game code from source, pass `GENARCH=-march=x86-64-v2` to the second command. On a v3 CPU,
    set `LARECOMP_FORCE_X86_64_V2=1` when running that build to use the v2 library.
 5. **Run:** `./build/fe3hrecomp.exe extracted --play > run.log 2>&1`
@@ -287,6 +291,8 @@ Nothing owned by Nintendo is ever committed: no game files, no extracted or gene
 
 - **[LAS Recomp](https://github.com/peiikai/LASRecomp)** by Peiikai and its contributors: the recompiler, runtime,
   renderer and almost everything else here (MIT). Its README lists its full credits and third-party components.
+- **[libdeflate 1.26](https://github.com/ebiggers/libdeflate/tree/92e6a0db9fa848d742f9eb286c92afc60f2c3dda)** (MIT):
+  zlib decompression for resource loading (`third_party/libdeflate/COPYING`).
 - **[Ryujinx](https://ryujinx.app)** (MIT): the audio renderer's reverb, I3DL2 reverb and auxiliary send / return
   are ports of its implementation (`third_party/ryujinx/LICENSE.txt`).
 - **[EB Garamond](https://github.com/georgd/EB-Garamond)** by Georg Duffner: the start screen's title (SIL Open Font License

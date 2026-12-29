@@ -5,6 +5,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 ## Unreleased
 
 ### Performance
+- Faster resource loading and shorter hitches during some battle transitions. Updating requires a one-time game
+  code rebuild. `LARECOMP_LIBDEFLATE=0` restores the game's decoder. (#72, by MilqueAndToast)
 - **Windows, NVIDIA and AMD:** the shaders for battle effects are built in the background as soon as the game starts, so
   they're ready for the first battle. Before, the largest could take over a minute on AMD, with effects missing until
   then. `LARECOMP_CS_PREBUILD=0` turns the background build off; `LARECOMP_SCF_BAR=0 LARECOMP_SCF_BRX=0` goes back to

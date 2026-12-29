@@ -208,6 +208,7 @@ int main(int argc, char **argv) {
         (void)wine;
 #endif
     }
+    { extern void inflate_block_init(const char *); inflate_block_init(getenv("LARECOMP_LIBDEFLATE")); }
 #ifndef __APPLE__
     // --prepare-shaders (test, with LARECOMP_VK_GPL=1): build the game's shaders from the game files, then exit
     // (runtime/nvn/vulkan/exec.c vk_prepare_shaders). The window stays hidden; progress goes to the log.

@@ -219,6 +219,16 @@ endif
 
 all: $(EXE) $(if $(GEN_SRC),$(GAMELIB)) $(UPS_COPIES)
 
+# libdeflate: only the zlib decoder, its checksum and CPU dispatch.
+DEFLATE := third_party/libdeflate
+DEFLATE_OBJ := $(addprefix $(B)/libdeflate/,adler32.o deflate_decompress.o zlib_decompress.o utils.o \
+               arm/cpu_features.o x86/cpu_features.o)
+RT_OBJ += $(DEFLATE_OBJ)
+$(B)/rt/hle/inflate_block.o: $(DEFLATE)/libdeflate.h
+$(B)/libdeflate/%.o: $(DEFLATE)/lib/%.c $(wildcard $(DEFLATE)/*.h $(DEFLATE)/lib/*.h $(DEFLATE)/lib/*/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(RTFLAGS) -c $< -o $@
+
 # Generator inputs invalidate the game objects and the runtime's target metadata. Other objects track their own ISA.
 .PHONY: force-build-config
 $(B)/.gamelib-id: force-build-config
@@ -539,6 +549,13 @@ build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime
 	clang -O1 -fobjc-arc -framework Metal -framework Foundation -o $@ tools/test_shaders.m runtime/nvn/maxwell/translate.c
 
 CC_HOST ?= gcc
+
+.PHONY: test-inflate-block
+test-inflate-block: $(DEFLATE_OBJ)
+	$(CC) $(RTFLAGS) tools/test_inflate_block.c $^ -o $(B)/test-inflate-block
+	$(or $(PY),python3) -c "import sys, zlib; sys.stdout.buffer.write(zlib.compress(bytes(i % 113 for i in range(65536))))" > $(B)/block.zlib
+	$(B)/test-inflate-block $(B)/block.zlib
+	$(or $(PY),python3) tools/test_block_site.py
 
 # Structured control flow for shaders (runtime/nvn/maxwell/scf.h): dominators, the simulator, and the structured programs
 # against their branch graphs on random graphs

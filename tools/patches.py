@@ -964,6 +964,8 @@ def fe3h_patches(module):
     patches = dict(PATCHES)
     if module.name != 'main' or module.nso.build_id != FE3H_MAIN_BUILD_ID:
         return patches
+    if all(module.in_text(a) and module.word(a) == word for a, word in BLOCK_READER.items()):
+        patches[0x70009e482c] = _inflate_block
     for words, kinds, replacement in FE3H_PATCH_GROUPS:
         if not all(module.in_text(address) and module.word(address) == word
                    and module.lift(address).kind in kinds for address, word in words.items()):
@@ -993,3 +995,23 @@ FE3H_PATCH_GROUPS.append((
     dict.fromkeys((0x70000788f8, 0x7000078948, 0x70000789c8), 0xbd413260),
     ('op',), _monastery_detail_load,
 ))
+
+
+# The resource reader initializes a fresh z_stream, calls inflate(Z_FINISH)
+# once and immediately calls inflateEnd. Only total_out survives success.
+BLOCK_READER = {
+    0x70009e481c: 0x97f879d5,  # inflateInit_
+    0x70009e4828: 0x321e03e1,  # Z_FINISH
+    0x70009e482c: 0x97f879d9,  # inflate
+    0x70009e4844: 0x97f88167,  # inflateEnd
+}
+
+
+def _inflate_block(gen, address):
+    return '''{
+        extern int rt_inflate_block(uint64_t);
+        extern void f_7000802f90(Cpu *);
+        c->x[30] = 0x70009e4830ull;
+        if (c->x[1] == 4 && rt_inflate_block(c->x[0])) c->x[0] = 1;
+        else f_7000802f90(c);
+    }'''
