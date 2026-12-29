@@ -16,13 +16,13 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   MilqueAndToast)
 - **Vulkan and audio:** lower CPU overhead while drawing frames and updating audio. (#78, by MilqueAndToast)
 - **Vulkan:** groups texture uploads to reduce waits during loading. (#80, by MilqueAndToast)
-- **Vulkan:** skips redundant texture uploads and barriers during loading, reducing CPU work and upload traffic. (by
-  MilqueAndToast)
+- **Vulkan:** skips redundant texture uploads and barriers during loading, reducing CPU work and upload traffic.
+  (#83, by MilqueAndToast)
 - **AMD's Windows driver (Vulkan):** faster rendering, especially at high resolutions. `LARECOMP_H2F=soft` restores the
   previous conversion method. Other drivers and Wine/Proton can opt in with `LARECOMP_H2F=hw`.
   (#77, by MilqueAndToast, based on [crast1's earlier MR !5](https://git.onerag90.de/recomps/fe3h-recomp/src/commit/66047d1de426102da43605acef335553416992c1/docs/PLATFORM_NOTES.md#L1628-L1630))
 - **NVIDIA (Vulkan, experimental):** `LARECOMP_H2F=fscs` turns on a faster rendering mode for testing. Use this instead
-  of `hw`, which can make foliage flicker on NVIDIA. Off by default. (by MilqueAndToast)
+  of `hw`, which can make foliage flicker on NVIDIA. Off by default. (#81, by MilqueAndToast)
 
 ### Settings
 - **Dynamic internal resolution** now follows the selected frame rate. Previously, choosing 30 fps could lower
@@ -33,7 +33,7 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ### Fixes
 - **Windows:** **Apply resolution** now works while you move the mouse or use a controller. The menu keeps
-  showing the size you chose while the change takes effect. (by MilqueAndToast)
+  showing the size you chose while the change takes effect. (#82, by MilqueAndToast)
 - **Setup** checks that your `exefs` folder is from version 1.2.0 and says so if it isn't. Before, one from the game
   without its update was accepted, and DLC, some mods and some settings then didn't work. If you're already set up with
   one, you can keep playing, and the start screen tells you.
