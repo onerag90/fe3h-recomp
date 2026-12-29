@@ -347,6 +347,53 @@ static void log_tail(const char *path, char *out, size_t n) {  // the last line 
     snprintf(out, n, "%s", nl ? nl + 1 : buf);
 }
 
+// The first line of a log that contains "error:" (what the compiler or linker says went wrong; their last line is often
+// only "1 error generated." or the ">>> referenced by" line under the error), else its last line.
+static void log_first_error(const char *path, char *out, size_t n) {
+    out[0] = 0;
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        char line[1024];
+        bool cont = false;  // (the rest of a line longer than the buffer: never a line of its own)
+        while (fgets(line, sizeof line, f)) {
+            size_t k = strlen(line);
+            bool was_cont = cont;
+            cont = k && line[k - 1] != '\n';
+            if (was_cont || !strstr(line, "error:")) continue;
+            while (k && (line[k - 1] == '\n' || line[k - 1] == '\r')) line[--k] = 0;
+            snprintf(out, n, "%s", line);
+            break;
+        }
+        fclose(f);
+    }
+    if (!out[0]) log_tail(path, out, n);
+}
+
+// The linker's own messages into the log, at most `max` lines: its "error:" / "warning:" lines and the ">>>" lines
+// under them (which object file and function use a missing symbol). They name symbols and files only, never code.
+static void log_link_messages(const char *path, int max) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    char line[512];
+    bool cont = false;
+    int shown = 0, more = 0;
+    while (fgets(line, sizeof line, f)) {
+        size_t k = strlen(line);
+        bool was_cont = cont;
+        cont = k && line[k - 1] != '\n';
+        while (k && (line[k - 1] == '\n' || line[k - 1] == '\r')) line[--k] = 0;
+        if (was_cont || !(strstr(line, "error:") || strstr(line, "warning:") || strncmp(line, ">>>", 3) == 0)) continue;
+        if (shown < max) {
+            LOG("[gamebuild] linker: %s%s\n", line, cont ? "..." : "");
+            shown++;
+        } else {
+            more++;
+        }
+    }
+    fclose(f);
+    if (more) LOG("[gamebuild] linker: (%d more lines)\n", more);
+}
+
 // ------------------------------------------------------------------ compiling
 typedef enum { UNIT_PERSISTENT, UNIT_GENERATED } UnitSource;
 
@@ -574,9 +621,11 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
             if (r < 0) continue;
             Unit *u = &units.u[run[k].unit];
             if (r != 0) {
-                char last[300];
+                char first[300], last[300];
+                log_first_error(u->log, first, sizeof first);
                 log_tail(u->log, last, sizeof last);
-                LOG("[gamebuild] compiling %s failed: %s\n", u->src, last);
+                LOG("[gamebuild] compiling %s failed: %s\n", u->src, first);
+                note_failure(first);
                 note_failure(last);
                 snprintf(why, why_size, "the game code didn't compile");
                 ok = false;
@@ -657,9 +706,12 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         args_free(&a);
         int r = p ? wait_for(p) : 255;
         if (r != 0) {
-            char last[300];
+            char first[300], last[300];
+            log_first_error(log, first, sizeof first);
             log_tail(log, last, sizeof last);
-            LOG("[gamebuild] linking failed: %s\n", last);
+            LOG("[gamebuild] linking failed: %s\n", first);
+            log_link_messages(log, 12);
+            note_failure(first);
             note_failure(last);
             snprintf(why, why_size, "the game code didn't link");
             ok = false;
