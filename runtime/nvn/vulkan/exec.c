@@ -82,6 +82,8 @@ void vk_collect_dead(void);
 typedef struct {
     VkCommandBuffer main, upload;
     bool main_begun, upload_begun, ts;  // ts: GPU timestamps written (profiling)
+    bool cbt_batch;                     // active batch of disjoint copy_buffer_to_texture copies on main
+    uint64_t cbt_bloom;                 // 64-bit bloom filter of subresources written in the current batch
     uint64_t seq;
     unsigned debug_gpu_epoch;
     VkDescriptorPool pools[16];
@@ -261,6 +263,8 @@ static Sub *sub(void) {
         s->cur_pool = 0;
         pthread_mutex_lock(&seq_lock);  // (renderer_fence_seq reads seq and the flags together)
         s->main_begun = s->upload_begun = false;
+        s->cbt_batch = false;
+        s->cbt_bloom = 0;
         s->seq = submit_seq + 1;
         pthread_mutex_unlock(&seq_lock);
     }
@@ -332,6 +336,10 @@ VkCommandBuffer vk_upload_cmd(void) {
 }
 
 void vk_full_barrier(VkCommandBuffer cb) {
+    if (cb == subs[cur_sub].main) {
+        subs[cur_sub].cbt_batch = false;
+        subs[cur_sub].cbt_bloom = 0;
+    }
     VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                            .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                            .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
@@ -5140,6 +5148,7 @@ void vk_exec_reset(void) {
     vc_epoch++;
     dbg_depth = NULL;
     dbg_ncolor = 0;
+    for (int i = 0; i < SUBS; i++) { subs[i].cbt_batch = false; subs[i].cbt_bloom = 0; }
     q_sync_reset();
     st_defaults();
 }
@@ -6949,6 +6958,56 @@ static void copy_region_dims(NvnTexture *t, const TexRefRec *ref, const FormatIn
     *img = st.copy_image_stride ? st.copy_image_stride : *row * hb;
 }
 
+// Track whole-subresource copy_buffer_to_texture() writes before any initial CPU upload_texture().
+// Returns true if CPU upload can stay deferred (setting *completed=true once every subresource is covered);
+// returns false if the caller must flush uncovered CPU subresources first.
+static bool cbt_try_defer(bool uploaded, uint32_t levels, uint32_t eff_layers, int level, uint32_t base_ly,
+                          uint32_t ly_cnt, bool whole, bool *deferred, uint64_t *written_mask, bool *completed) {
+    *completed = false;
+    uint64_t nsub = (uint64_t)levels * eff_layers;
+    if (uploaded || !whole || !levels || !eff_layers || nsub > 64 || level < 0 || (uint32_t)level >= levels ||
+        base_ly > eff_layers || ly_cnt == 0 || ly_cnt > eff_layers - base_ly)
+        return false;
+    for (uint32_t ly = base_ly; ly < base_ly + ly_cnt; ly++)
+        *written_mask |= 1ull << (ly * levels + (uint32_t)level);
+    uint64_t all_mask = nsub == 64 ? ~0ull : ((1ull << nsub) - 1ull);
+    if (*written_mask == all_mask) {
+        *deferred = false;
+        *written_mask = 0;
+        *completed = true;
+    } else {
+        *deferred = true;
+    }
+    return true;
+}
+
+// Track disjoint copy_buffer_to_texture() subresources in the current main command buffer with a 2-bit-per-layer
+// bloom filter. Returns true when a full barrier must be emitted before recording the copy (first copy in a batch,
+// >32 layers, or any potential repeat write to a previously touched (image, level, layer)).
+static bool cbt_bloom_needs_barrier(bool *batch, uint64_t *bloom, uint64_t image_id, uint32_t level, uint32_t base_ly,
+                                    uint32_t ly_cnt) {
+    if (!ly_cnt || ly_cnt > 32) {
+        *batch = false;
+        *bloom = 0;
+        return true;
+    }
+    uint64_t all_sig = 0;
+    bool clash = !*batch;
+    for (uint32_t ly = base_ly; ly < base_ly + ly_cnt; ly++) {
+        uint64_t bh = (image_id * 0x9E3779B97F4A7C15ull) ^ (((uint64_t)level << 16 | ly) * 0xC2B2AE3D27D4EB4Full);
+        uint64_t sig = (1ull << (bh & 63)) | (1ull << ((bh >> 32) & 63));
+        if ((*bloom & sig) == sig) clash = true;
+        all_sig |= sig;
+    }
+    if (clash) {
+        *batch = true;
+        *bloom = all_sig;
+    } else {
+        *bloom |= all_sig;
+    }
+    return clash;
+}
+
 static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
     snap_reason = "buf2tex"; snapshots_invalidate(NULL);
     NvnTexture *t = (NvnTexture *)(uintptr_t)dst->tex;
@@ -6977,10 +7036,14 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
     uint64_t row, img;
     copy_region_dims(t, dst, &fi, rg, &level, &row, &img);
     if (!fi || !fi->bpb) return;
-    TexBackend *b = vk_tex(t, false);  // prior CPU contents uploaded first
-    renderer_mark_gpu_owned(t);
-    if (b->aspect == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) return;
+    TexBackend *b = vk_tex_prepare(t);
+    if (b->aspect == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) {
+        renderer_mark_gpu_owned(t);
+        return;
+    }
     if (b->astc_bw) {  // (blocks would need the CPU decode: not seen in the game yet)
+        vk_tex_flush_deferred(t, b);
+        renderer_mark_gpu_owned(t);
         static int nlog;
         if (nlog++ < 5) LOG("[vk] buffer -> ASTC texture copy skipped (%ux%u)\n", t->width, t->height);
         return;
@@ -6989,20 +7052,59 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
     uint32_t hb = ((uint32_t)rg[4] + fi->bh - 1) / fi->bh, wb = ((uint32_t)rg[3] + fi->bw - 1) / fi->bw;
     uint32_t out_bpb = fi->bpb == 3 ? 4 : fi->bpb;
     uint32_t nz = (uint32_t)rg[5];
+    uint32_t base_ly = array ? (uint32_t)rg[2] : 0;
+    uint32_t ly_cnt = array ? nz : 1;
+    // Skip redundant initial CPU upload_texture() when copy_buffer_to_texture() overwrites whole subresources;
+    // if the texture is sampled or partially updated before every subresource is covered, only missing subresources
+    // are uploaded from CPU memory (vk_tex_flush_deferred).
+    if (!b->gpu_owned) {
+        uint32_t lw = level_extent(b->width, (uint32_t)level);
+        bool is_1d = b->base_type == VK_IMAGE_VIEW_TYPE_1D || b->base_type == VK_IMAGE_VIEW_TYPE_1D_ARRAY;
+        uint32_t lh = is_1d ? 1 : level_extent(b->height, (uint32_t)level);
+        uint32_t ld = b->depth > 1 ? level_extent(b->depth, (uint32_t)level) : 1;
+        uint32_t eff_layers = array ? b->layers : 1;
+        bool whole = rg[0] == 0 && rg[1] == 0 && rg[3] > 0 && rg[4] > 0 && rg[5] > 0 &&
+                     (uint32_t)rg[3] >= lw && (uint32_t)rg[4] >= lh &&
+                     (array ? (rg[2] >= 0 && base_ly <= eff_layers && ly_cnt <= eff_layers - base_ly)
+                            : (rg[2] == 0 && nz >= ld));
+        bool completed = false;
+        if (cbt_try_defer(b->uploaded, b->levels, eff_layers, level, base_ly, ly_cnt, whole,
+                          &b->cbt_deferred, &b->cbt_written_mask, &completed)) {
+            if (completed) renderer_mark_gpu_owned(t);
+        } else {
+            vk_tex_flush_deferred(t, b);
+            renderer_mark_gpu_owned(t);
+        }
+    }
     VkCommandBuffer cb = vk_cmd();
-    vk_full_barrier(cb);
+    // Coalesce back-to-back barriers for disjoint copy_buffer_to_texture subresources in the same main command buffer.
+    {
+        Sub *s_cur = &subs[cur_sub];
+        bool prev_batch = s_cur->cbt_batch;
+        uint64_t prev_bloom = s_cur->cbt_bloom;
+        if (cbt_bloom_needs_barrier(&prev_batch, &prev_bloom, (uint64_t)(uintptr_t)b->image, (uint32_t)level,
+                                    base_ly, ly_cnt)) {
+            vk_full_barrier(cb);
+        }
+        s_cur->cbt_batch = prev_batch;
+        s_cur->cbt_bloom = prev_bloom;
+    }
     uint64_t out_row = (uint64_t)wb * out_bpb;
     VkSpan s = vk_transient(out_row * hb * nz, 16);
-    for (uint32_t z = 0; z < nz; z++)
-        for (uint32_t y = 0; y < hb; y++) {
-            const uint8_t *sr = (const uint8_t *)(uintptr_t)(src + (uint64_t)z * img + (uint64_t)y * row);
-            uint8_t *dr = (uint8_t *)s.ptr + ((uint64_t)z * hb + y) * out_row;
-            if (out_bpb == fi->bpb) memcpy(dr, sr, out_row);
-            else for (uint32_t x = 0; x < wb; x++) { memcpy(dr + x * 4, sr + x * 3, 3); dr[x * 4 + 3] = 255; }
-        }
+    if (out_bpb == fi->bpb && row == out_row && (nz == 1 || img == out_row * hb)) {
+        memcpy(s.ptr, (const void *)(uintptr_t)src, out_row * hb * nz);
+    } else {
+        for (uint32_t z = 0; z < nz; z++)
+            for (uint32_t y = 0; y < hb; y++) {
+                const uint8_t *sr = (const uint8_t *)(uintptr_t)(src + (uint64_t)z * img + (uint64_t)y * row);
+                uint8_t *dr = (uint8_t *)s.ptr + ((uint64_t)z * hb + y) * out_row;
+                if (out_bpb == fi->bpb) memcpy(dr, sr, out_row);
+                else for (uint32_t x = 0; x < wb; x++) { memcpy(dr + x * 4, sr + x * 3, 3); dr[x * 4 + 3] = 255; }
+            }
+    }
     VkBufferImageCopy c = {.bufferOffset = s.off, .bufferRowLength = wb * fi->bw, .bufferImageHeight = hb * fi->bh,
                            .imageSubresource = {b->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : b->aspect,
-                                                (uint32_t)level, array ? (uint32_t)rg[2] : 0, array ? nz : 1},
+                                                (uint32_t)level, base_ly, ly_cnt},
                            .imageOffset = {rg[0], rg[1], array ? 0 : rg[2]},
                            .imageExtent = {(uint32_t)rg[3], (uint32_t)rg[4], array ? 1 : nz}};
     vkCmdCopyBufferToImage(cb, s.buf, b->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);

@@ -114,6 +114,8 @@ typedef struct TexBackend {
     int reg;  // slot in textures.c's live list + 1 (a reboot destroys them all)
     VkFormat storage_fmt;  // NVN image textures (compute stores): the view format for that, else VK_FORMAT_UNDEFINED
     VkImageUsageFlags guest_usage;  // usage of the current guest image, including any allocation fallback
+    bool cbt_deferred;  // whole-subresource copy_buffer_to_texture uploads in progress before any CPU upload
+    uint64_t cbt_written_mask;  // bit (layer * levels + lv) set when subresource was fully overwritten
 } TexBackend;
 
 typedef struct UiDepthCopy UiDepthCopy;
@@ -122,6 +124,8 @@ bool vk_ui_depth_copy(const UiDepthCopy *plan, TexBackend *src, TexBackend *dst)
 void vk_ui_blit(TexBackend *src, TexBackend *dst, VkFilter color_filter);
 
 TexBackend *vk_tex(NvnTexture *t, bool for_render);  // backend image (uploads CPU contents unless for_render)
+TexBackend *vk_tex_prepare(NvnTexture *t);  // ensure backend image exists without uploading CPU contents
+void vk_tex_flush_deferred(NvnTexture *t, TexBackend *b);  // upload any CPU subresources not yet overwritten by copy_buffer_to_texture
 void vk_tex_unscale(NvnTexture *t);  // a render target compute shaders store to: unscaled (textures.c)
 VkFormat vk_format(uint32_t nvn_format);
 bool vk_format_alpha_one(uint32_t nvn_format);

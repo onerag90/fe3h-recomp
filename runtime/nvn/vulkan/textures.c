@@ -477,6 +477,8 @@ static TexBackend *tex_backend(NvnTexture *t) {
     if (b) {
         if (b->scalable && (b->req_sx != g_rs_x || b->req_sy != g_rs_y)) {  // output resolution changed: reallocate
             destroy_image(b);
+            b->cbt_deferred = false;
+            b->cbt_written_mask = 0;
             create_image(t, b);
         }
         return b;
@@ -568,68 +570,22 @@ static void upload_pending(TexBackend *b) {
                 vkCmdCopyBufferToImage(cb, s.buf, b->image, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
 }
 
-uint64_t prof_tex_checks, prof_tex_samples, prof_tex_full, prof_tex_full_bytes, prof_tex_dyn, prof_tex_watch_skips;
-static void upload_texture(NvnTexture *t, TexBackend *b) {
-    if (!t->addr || t->target == 10) return;
-    uint64_t frame = vk_frame_counter();
-    if (b->uploaded && b->checked_frame == frame) return;
-    if (b->uploaded && !b->dynamic && ((frame + ((uintptr_t)b >> 6)) & 7)) return;
+static void upload_texture_subresources(NvnTexture *t, TexBackend *b, uint64_t skip_mask) {
     const FormatInfo *fi = t->layout.fmt;
     if (!fi || !fi->bpb) return;
     VkFmt mf = fmt_of(t->format);
-    uint64_t total = tegra_total_size(&t->layout);
-    b->checked_frame = frame;
-    prof_tex_checks++;
-    if (t->flags & 0x10) b->dynamic = true;
-    if (full_hash_budget_frame != frame) { full_hash_budget_frame = frame; full_hash_budget = 4 << 20; }
-    const uint8_t *mem = (const uint8_t *)(uintptr_t)t->addr;
-    static int always_full = -1;
-    if (always_full < 0) always_full = getenv("LARECOMP_TEX_FULLHASH") ? 1 : 0;
-    bool full = b->dynamic || !b->uploaded || always_full;
-    bool periodic = frame - b->full_frame >= 120 && full_hash_budget >= total;  // (safety net: a full hash now and then)
-    if (!full && periodic) { full = true; full_hash_budget -= total; }
-    if (!b->tp) b->tp = texpatch_identify(t) + 1;  // (button prompts / Hero Mode icon: re-uploaded when their look changes)
-    bool restyle = b->tp > 0 && b->uploaded && b->tp_gen != texpatch_generation();
-    // The OS's page write tracking (exec.c vk_pages_changed, shared with the vertex cache): texture memory the CPU
-    // hasn't written since the last check is not hashed at all (dynamic textures were fully hashed every frame,
-    // ~2.4 MB a frame in the overworld). The periodic full hash stays as a safety net. LARECOMP_VK_TEX_WATCH=0: off.
-    static int watch = -1;
-    if (watch < 0) { const char *e = getenv("LARECOMP_VK_TEX_WATCH"); watch = !e || atoi(e) != 0; }
-    if (watch && !always_full) {
-        extern int vk_pages_changed(uint64_t addr, uint64_t size, uint32_t since, uint32_t *now);
-        uint32_t now = 0;
-        int ch = vk_pages_changed(t->addr, total, b->wgen, &now);
-        if (ch >= 0) {
-            b->wgen = now;
-            if (!ch && b->uploaded && !restyle) {
-                if (!periodic) { prof_tex_watch_skips++; return; }
-                if (b->dynamic) full_hash_budget -= total;  // (the others took theirs above)
-            }
-        }
-    }
-    if (!full && !restyle) {
-        prof_tex_samples++;
-        uint64_t sh = fnv_sample(mem, total);
-        if (sh == b->sample_hash) return;
-    }
-    prof_tex_full++; prof_tex_full_bytes += total; if (b->dynamic) prof_tex_dyn++;
-    uint64_t h = hash_full(mem, total);
-    b->full_frame = frame;
-    b->sample_hash = fnv_sample(mem, total);
-    if (b->uploaded && h == b->data_hash && !restyle) return;
-    if (b->uploaded && h != b->data_hash) b->dynamic = true;
-    if (b->tp > 0) b->tp_gen = texpatch_generation();
-    b->data_hash = h;
-    b->uploaded = true;
     if (b->format != mf.vf && !b->astc_bw) return;  // unsupported format: nothing sensible to copy
-    VkCommandBuffer cb = vk_upload_cmd();
     uint32_t layers = t->layout.layers ? t->layout.layers : 1;
     if (layers > b->layers && b->depth == 1) layers = b->layers;
     uint64_t layer_size = tegra_layer_size(&t->layout);
     bool linear = (t->flags & 0x10) != 0;
     uint32_t levels = t->layout.levels < b->levels ? t->layout.levels : b->levels;
+    VkCommandBuffer cb = VK_NULL_HANDLE;
     for (uint32_t layer = 0; layer < layers; layer++) {
         for (uint32_t lv = 0; lv < levels; lv++) {
+            uint32_t bit = layer * b->levels + lv;
+            if (skip_mask && bit < 64 && ((skip_mask >> bit) & 1ull)) continue;
+            if (!cb) cb = vk_upload_cmd();
             LevelLayout l = tegra_level(&t->layout, lv);
             if (b->astc_bw) {  // blocks -> linear block rows -> RGBA8 texels
                 const uint8_t *src = (const uint8_t *)(uintptr_t)t->addr + layer * layer_size + l.offset;
@@ -680,9 +636,64 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
                                                     b->depth > 1 ? d : 1}};
             if (b->aspect == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) continue;  // packed D/S: no CPU layout
             vk_dl_note_upload((void *)b->image, rg.imageExtent.width, rg.imageExtent.height, rg.imageSubresource.mipLevel);
-                vkCmdCopyBufferToImage(cb, s.buf, b->image, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
+            vkCmdCopyBufferToImage(cb, s.buf, b->image, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
         }
     }
+}
+
+uint64_t prof_tex_checks, prof_tex_samples, prof_tex_full, prof_tex_full_bytes, prof_tex_dyn, prof_tex_watch_skips;
+static void upload_texture(NvnTexture *t, TexBackend *b) {
+    if (!t->addr || t->target == 10) return;
+    uint64_t frame = vk_frame_counter();
+    if (b->uploaded && b->checked_frame == frame) return;
+    if (b->uploaded && !b->dynamic && ((frame + ((uintptr_t)b >> 6)) & 7)) return;
+    const FormatInfo *fi = t->layout.fmt;
+    if (!fi || !fi->bpb) return;
+    uint64_t total = tegra_total_size(&t->layout);
+    b->checked_frame = frame;
+    prof_tex_checks++;
+    if (t->flags & 0x10) b->dynamic = true;
+    if (full_hash_budget_frame != frame) { full_hash_budget_frame = frame; full_hash_budget = 4 << 20; }
+    const uint8_t *mem = (const uint8_t *)(uintptr_t)t->addr;
+    static int always_full = -1;
+    if (always_full < 0) always_full = getenv("LARECOMP_TEX_FULLHASH") ? 1 : 0;
+    bool full = b->dynamic || !b->uploaded || always_full;
+    bool periodic = frame - b->full_frame >= 120 && full_hash_budget >= total;  // (safety net: a full hash now and then)
+    if (!full && periodic) { full = true; full_hash_budget -= total; }
+    if (!b->tp) b->tp = texpatch_identify(t) + 1;  // (button prompts / Hero Mode icon: re-uploaded when their look changes)
+    bool restyle = b->tp > 0 && b->uploaded && b->tp_gen != texpatch_generation();
+    // The OS's page write tracking (exec.c vk_pages_changed, shared with the vertex cache): texture memory the CPU
+    // hasn't written since the last check is not hashed at all (dynamic textures were fully hashed every frame,
+    // ~2.4 MB a frame in the overworld). The periodic full hash stays as a safety net. LARECOMP_VK_TEX_WATCH=0: off.
+    static int watch = -1;
+    if (watch < 0) { const char *e = getenv("LARECOMP_VK_TEX_WATCH"); watch = !e || atoi(e) != 0; }
+    if (watch && !always_full) {
+        extern int vk_pages_changed(uint64_t addr, uint64_t size, uint32_t since, uint32_t *now);
+        uint32_t now = 0;
+        int ch = vk_pages_changed(t->addr, total, b->wgen, &now);
+        if (ch >= 0) {
+            b->wgen = now;
+            if (!ch && b->uploaded && !restyle) {
+                if (!periodic) { prof_tex_watch_skips++; return; }
+                if (b->dynamic) full_hash_budget -= total;  // (the others took theirs above)
+            }
+        }
+    }
+    if (!full && !restyle) {
+        prof_tex_samples++;
+        uint64_t sh = fnv_sample(mem, total);
+        if (sh == b->sample_hash) return;
+    }
+    prof_tex_full++; prof_tex_full_bytes += total; if (b->dynamic) prof_tex_dyn++;
+    uint64_t h = hash_full(mem, total);
+    b->full_frame = frame;
+    b->sample_hash = fnv_sample(mem, total);
+    if (b->uploaded && h == b->data_hash && !restyle) return;
+    if (b->uploaded && h != b->data_hash) b->dynamic = true;
+    if (b->tp > 0) b->tp_gen = texpatch_generation();
+    b->data_hash = h;
+    b->uploaded = true;
+    upload_texture_subresources(t, b, 0);
 }
 
 // A scaled render target a compute shader stores to (SUST writes at the game's texel coordinates): back to the game's
@@ -698,21 +709,47 @@ void vk_tex_unscale(NvnTexture *t) {
     create_image(t, b);
 }
 
-TexBackend *vk_tex(NvnTexture *t, bool for_render) {
+TexBackend *vk_tex_prepare(NvnTexture *t) {
     TexBackend *b = tex_backend(t);
     if (b->pending_rgba) upload_pending(b);
-    if (for_render) b->gpu_owned = true;
-    else if (!b->gpu_owned) {
-        extern uint64_t prof_up_ns;
-        uint64_t t0 = prof_up_ns != ~0ull ? SDL_GetTicksNS() : 0;
+    return b;
+}
+
+void vk_tex_flush_deferred(NvnTexture *t, TexBackend *b) {
+    if (b->gpu_owned) return;
+    extern uint64_t prof_up_ns;
+    uint64_t t0 = prof_up_ns != ~0ull ? SDL_GetTicksNS() : 0;
+    if (b->cbt_deferred) {
+        uint64_t skip = b->cbt_written_mask;
+        b->cbt_deferred = false;
+        b->cbt_written_mask = 0;
+        if (t->addr && t->target != 10) {
+            upload_texture_subresources(t, b, skip);
+            b->uploaded = true;
+        }
+        b->gpu_owned = true;
+    } else {
         upload_texture(t, b);
-        if (prof_up_ns != ~0ull) prof_up_ns += SDL_GetTicksNS() - t0;
+    }
+    if (prof_up_ns != ~0ull) prof_up_ns += SDL_GetTicksNS() - t0;
+}
+
+TexBackend *vk_tex(NvnTexture *t, bool for_render) {
+    TexBackend *b = vk_tex_prepare(t);
+    if (for_render) {
+        b->cbt_deferred = false;
+        b->cbt_written_mask = 0;
+        b->gpu_owned = true;
+    } else if (!b->gpu_owned) {
+        vk_tex_flush_deferred(t, b);
     }
     return b;
 }
 
 void renderer_mark_gpu_owned(NvnTexture *t) {
     TexBackend *b = tex_backend(t);
+    b->cbt_deferred = false;
+    b->cbt_written_mask = 0;
     b->gpu_owned = true;
     if (fe3h_debug_epoch()) {
         static uint64_t writes;
