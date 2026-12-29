@@ -166,6 +166,17 @@ int rt_fe3h_active_high_rate(void) {
     return rate == fe3h_clock_rate() ? rate : -1;
 }
 
+// The frame rate presented on the current screen, for dynamic resolution's frame-time targets (nvn/output_scale.c):
+// 30 or 60 as selected. With 90 / 120 selected: that rate while its timing is active, 30 on the title and loading
+// screens (presented at the native interval), otherwise 60 (the game's normal speed).
+int rt_fe3h_presented_frame_rate(void) {
+    const int selected = settings_frame_rate();
+    if (!high_rate(selected)) return selected == 30 ? 30 : 60;
+    if (rt_fe3h_uses_native_screen_rate()) return 30;
+    const int active = rt_fe3h_active_high_rate();
+    return active > 0 ? active : 60;
+}
+
 static bool fe3h_field_clock_active(void) {
     const int rate = rt_fe3h_active_high_rate();
     return rate >= 0 && rate == step_rate && last_step_ns != 0;

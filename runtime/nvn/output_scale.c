@@ -48,7 +48,7 @@ static void dyn_update(double now, double gpu_ms) {
             return;
         }
     }
-    int fps = g_settings.frame_rate > 0 ? g_settings.frame_rate : 60;
+    int fps = rt_fe3h_presented_frame_rate();  // (30 on the title and loading screens with 90 / 120)
     if (fps != g_dyn_fps) {
         g_dyn_fps = fps;
         g_dyn_dt_sum = g_dyn_gpu_sum = 0;

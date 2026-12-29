@@ -11,6 +11,8 @@
 extern "C" {
 #include "nvn/output_scale.h"
 Settings g_settings;
+static int test_frame_rate = 60;
+int rt_fe3h_presented_frame_rate(void) { return test_frame_rate; }
 bool ups_xess_input_size(uint32_t, uint32_t, int, uint32_t *, uint32_t *) { return false; }
 }
 
@@ -392,7 +394,7 @@ int main() {
     // Dynamic resolution scales its frame-time and GPU-time thresholds to the 30 fps cap.
     g_settings.res_mode = RES_DYNAMIC;
     g_settings.upscaler = UPSCALE_FSR1;
-    g_settings.frame_rate = 30;
+    test_frame_rate = 30;
     auto step_dyn = [&](int frames, double dt_ms, double gpu_ms) {
         for (int i = 0; i < frames; ++i) {
             now += dt_ms / 1000.0;
@@ -416,7 +418,7 @@ int main() {
     assert(std::fabs(output_scale_dynamic_factor() - 0.90) < 1e-6);
 
     // Switching to 60 fps resets the accumulator and keeps the original 60 fps thresholds.
-    g_settings.frame_rate = 60;
+    test_frame_rate = 60;
     now += 2.0;
     step_dyn(1, 16.7, -1.0);
     step_dyn(30, 16.7, -1.0);
@@ -429,7 +431,7 @@ int main() {
     assert(std::fabs(output_scale_dynamic_factor() - 0.75) < 1e-6);
 
     // Higher targets (e.g. 120 fps) scale proportionally (8.7 ms / 11.0 ms, 60-frame window).
-    g_settings.frame_rate = 120;
+    test_frame_rate = 120;
     now += 2.0;
     step_dyn(1, 8.33, -1.0);
     step_dyn(60, 8.33, -1.0);  // steady 120 fps holds 0.75

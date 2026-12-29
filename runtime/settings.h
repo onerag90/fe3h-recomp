@@ -154,6 +154,7 @@ int settings_frame_rate(void);
 void settings_set_frame_rate(int rate);
 int settings_game_frame_rate(void);
 int rt_fe3h_active_high_rate(void);  // -1 until the selected timing mode is active
+int rt_fe3h_presented_frame_rate(void);  // the rate on the current screen (hle/framepace.c)
 // The language code to serve the game ("es", "en-US", ...): the setting, or the host locale for LANG_AUTO
 const char *settings_language(void);
 // That code's name for the menu ("Spanish")
