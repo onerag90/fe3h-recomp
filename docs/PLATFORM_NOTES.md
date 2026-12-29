@@ -173,13 +173,44 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
 ## Session 20 (2026-12-29): #77, #82, #81, #83, #59 and #72 merged; ready for 0.3.0
-- **Start here next time:**
-  1. **0.3.0** if it isn't out yet: everything planned for it is on `fe3h` (0198, 0199). Players rebuild their game code
-     once (#59 and #72 change `tools/`) and their shaders once (#77 changes the translator).
-  2. **#67** (kajerwhom) can move again now that #59 is in: waiting for his rebase, then the RX 9070.
-  3. **Report 240956** (AMD integrated GPU, below): waiting for the player's second run.
-  4. Still open from before: 0195 and the shader list (session 18, part 4), report 195937, the RX 6800 XT needs the
-     desktop's `extracted` (its `exefs` isn't 1.2.0), #50 (CikaZ87, Steam Deck), #39 (kajerwhom), #34 (draft, upstream).
+- **Open work, in order of priority (decided 2026-12-29, onerag90):**
+  1. **The game-code build on players' PCs.** Every release that changes `tools/` makes every player rebuild all of it
+     (15 to 20 minutes on some PCs), and one file, `sdk_063.c` (476 KB of C), takes most of that: 992 of 1,038 s in report
+     240956, 957 of 1,016 s on the RTX 3050 Ti laptop, 401 of 419 s on a Ryzen 7 9700X. Three directions, to look at in
+     this order:
+     - **Rebuild only what changed.** SMRPG Recomp (below) keeps the start screen's earlier build pieces when the headers,
+       flags and compiler are the same (its `GAMELIB_BASE_ID`) and compiles again only the files whose generated C changed.
+       Our FE3H patches are all in `main`, so an update like 0.3.0's would then leave the `sdk` files, `sdk_063.c` among them,
+       alone. First: check what our `runtime/gamebuild.c` does now.
+     - **Keep the id when the code didn't change.** SMRPG's `GAMELIB_SAME` maps a new GAMELIB_ID to the earlier one when the
+       generated code is byte for byte the same (only comments changed), so nothing is rebuilt at all.
+     - **`sdk_063.c` itself,** for first installs: find out what in it is slow (one huge function, a pass blowing up at
+       `-O1`), then split it or compile it (or the slow function) differently. Guess, not checked: the long-function
+       splitting doesn't reach whatever it is.
+  2. **0195, the shader list,** and its cold test on the RX 9070 (session 18, part 4, points 2 to 5). Compare with SMRPG's
+     approach (below): it keeps the code of every shader the game used on the player's PC and builds its whole list in the
+     background before the game draws. One possible gain for us (a guess): after a translator change (as #77's) the shaders
+     could be translated again from those copies at startup instead of during play.
+  3. **Report 240956** (AMD integrated GPU): the player's second run, when it comes. If it still looks bad, slow first runs
+     on "AMD proprietary shader compiler" need their own look (RX 6800 XT too); item 2 would help there most.
+  4. **#67** (kajerwhom): retest on the RX 9070 once he has rebased it onto 0.3.0.
+  5. **RX 6800 XT:** give it the desktop's `extracted` (its `exefs` isn't 1.2.0), so it can test 0.3.0's patches.
+  6. **The `[nvn] frame rate: 60 fps` log line during 90 / 120 fps play:** reword (small).
+  7. **AMD's own driver cache and pipeline libraries** (below): file an issue; fix only if libraries ever become a default.
+  8. **Not tested yet:** #83 in the Abyss (needs a save that gets there), Linux.
+  9. **The candle glow behind the altar** (Known open issues): minor; one lead not checked.
+  - **Waiting on others:** 195937 (save), #39 (kajerwhom), #34 (draft, upstream), #50 (CikaZ87, Steam Deck; MilqueAndToast).
+- **SMRPG Recomp** (Super Mario RPG, github.com/ElKiro1311/smrpg-recompiled, also on LAS Recomp; **MIT**, so code can be
+  borrowed with its notice and credit; read 2026-12-29 (README, STATUS.md, Makefile), no code taken yet):
+  - Game-code build: `GAMELIB_BASE_ID` (rebuild only changed pieces) and `GAMELIB_SAME` (keep the earlier id when the code is
+    the same), see item 1. Its installer builds in-process with MSYS2's clang 23 and lld as libraries (64 MB thread stacks:
+    with 2 MB, clang's `MemorySSAUpdater::recursePhi` overflowed on its generated code); a full build 11 min 42 s with 8 threads.
+  - Shaders (its 0.49.0): the code of every shader the game uses is saved locally (`cache/shader_code/<hash>.bin`,
+    `runtime/nvn/shader_seen.c`) and the background preparation at startup builds every pipeline in its list before the game
+    draws: on a second boot 0 skipped draws and 0 pipelines built on entering an area (9,686 skipped in 2 s before). Also a
+    shipped variant list with hashes and pipeline state only, no shader code (`runtime/nvn/shader_variants.txt`,
+    `shader_prep.c`), as HWDER does. Saved shader code stays on the player's PC; we would never ship it.
+  - Also there, not needed now: a CPU-level choice of game code (`lasgame.dll.cpu`; we have #11's x86-64-v2 build).
 - **Merged, in order:** #77 (4987218f), #82 (433dce6b), #81 (a32b885b, after its rebase; identical to the tested
   commit), 74c1e7a4 (ours: `unistd.h` in exec.c for `rmdir()` with Clang on Linux, reported by MilqueAndToast), #83 (ab0d7eac),
   4c08bc40 (CHANGELOG PR numbers: Forgejo's squash merge can't edit files, so they're fixed in a commit after), #59 (a60b2555 to
