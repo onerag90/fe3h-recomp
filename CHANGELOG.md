@@ -6,6 +6,9 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ### Fixes
 - Fixed a game code rebuild failure with cheats such as Better Sunday Motivation in `cheats.txt`. (#84, by MilqueAndToast)
+- **Game files check and crash dialog:** checking game files no longer skips the core archive checks when extra or
+  missing files are present in `romfs/`, and the crash dialog now points to unclean game files instead of saying they
+  aren't the problem when a crash happens on a modified or damaged copy. (#88, by MilqueAndToast)
 
 ## 0.3.0 (2026-12-29)
 

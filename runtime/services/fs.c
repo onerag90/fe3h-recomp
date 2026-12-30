@@ -124,10 +124,14 @@ static void base_open(void) {
         LOG("[fs] romfs: %d files served from %s\n", g_base.nfiles, g_romfs_dir);
         if (nstack > 1) mods_report();
         char dirty[200];  // (the game's own folder: mods live beside it)
-        if (!romfs_check_clean(g_romfs_dir, dirty, sizeof dirty))
+        if (!romfs_check_clean(g_romfs_dir, dirty, sizeof dirty)) {
+            rt_crash_note_dirty_romfs(dirty);
             LOG("[fs] WARNING: the game files aren't a clean 1.2.0 copy (%s). Mods or edited files there, or a bad "
                 "extraction, can crash or hang the game: set up a clean copy (extracted again from your dump) if it "
                 "does.\n", dirty);
+        } else {
+            rt_crash_note_dirty_romfs(NULL);
+        }
     } else {
         snprintf(path, sizeof path, "%s.bin", g_romfs_dir);  // (an older version's image)
         g_base_fd = open(path, O_RDONLY);

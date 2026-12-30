@@ -543,7 +543,7 @@ appimages:
 smoketest:
 	tools/linux/smoketest.sh
 
-.PHONY: dmg all gen gen-main gen-helper gen-objs runtime-objs deps deps-windows app dist rando-helper appimage appimages smoketest test-scf test-translate-flow test-mods test-native-drs
+.PHONY: dmg all gen gen-main gen-helper gen-objs runtime-objs deps deps-windows app dist rando-helper appimage appimages smoketest test-scf test-translate-flow test-mods test-romfs-crash test-native-drs
 
 build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h
 	clang -O1 -fobjc-arc -framework Metal -framework Foundation -o $@ tools/test_shaders.m runtime/nvn/maxwell/translate.c
@@ -581,6 +581,19 @@ test-mods:
 	$(CC_HOST) -std=gnu11 -O1 -Wall -Wextra -Wno-format-truncation -D_FILE_OFFSET_BITS=64 -Iruntime -o build/test_mods \
 		tools/test_mods.c runtime/mods.c runtime/romfs_build.c runtime/sha256.c
 	build/test_mods
+
+# RomFS clean check (runtime/romfs_build.c) and dirty-romfs crash explanations (runtime/crash_explain.c)
+test-romfs-crash:
+	@mkdir -p $(B)
+	$(CC) -std=gnu11 -O1 -Wall -Wextra -Iruntime $(OSFLAGS) -o $(B)/test_romfs_crash \
+		tools/test_romfs_crash.c runtime/romfs_build.c runtime/sha256.c runtime/crash_explain.c
+	rm -rf $(B)/test_romfs_crash_tmp
+	$(B)/test_romfs_crash --romfs $(B)/test_romfs_crash_tmp
+	rm -rf $(B)/test_romfs_crash_tmp
+	$(B)/test_romfs_crash --crash-clean
+	$(B)/test_romfs_crash --crash-dirty
+	$(B)/test_romfs_crash --terminate-dirty
+	$(B)/test_romfs_crash --gpu-dirty
 
 # Native dynamic resolution policy, INI persistence, and per-frame synthetic counter transitions.
 test-native-drs:

@@ -1,8 +1,8 @@
 // A fatal error, explained to the player: the crash dialog (plat_fatal_notice) says what went wrong in plain words
 // and what to do about it; the technical lines (FATAL / exception, backtrace, registers) stay in the log for bug
 // reports. Known causes are recognised from what the runtime knows when it stops: the fatal line and where the crash
-// was (the game code, FE3H Recomp itself, the graphics driver). (Upstream LAS Recomp 1061c62, without its RomFS file
-// count and font checks: FE3H's file count varies with DLC and mods, and FE3H ships no font of its own to import.)
+// was (the game code, FE3H Recomp itself, the graphics driver), plus whether romfs_check_clean() flagged the game
+// files at startup. (Upstream LAS Recomp 1061c62, without its font check: FE3H ships no font of its own to import.)
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -12,8 +12,13 @@
 #include "platform.h"
 #include "rt.h"
 
-static char g_line[512];  // the first fatal line (FATAL message / "access violation accessing 0x10")
-static uint64_t g_pc;     // a crash's host pc (0: a FATAL)
+static char g_line[512];        // the first fatal line (FATAL message / "access violation accessing 0x10")
+static uint64_t g_pc;           // a crash's host pc (0: a FATAL)
+static char g_dirty_romfs[200]; // non-empty when romfs_check_clean flagged the game files on this run
+
+void rt_crash_note_dirty_romfs(const char *why) {
+    snprintf(g_dirty_romfs, sizeof g_dirty_romfs, "%s", why ? why : "");
+}
 
 void rt_fatal_msg(const char *fmt, ...) {
     char b[512];
@@ -58,18 +63,29 @@ static bool in_gpu_driver(uint64_t pc) {
     return false;
 }
 
+static void explain_game_crash(char *what, size_t n, const char *report) {
+    if (g_dirty_romfs[0])
+        snprintf(what, n,
+                 "Your game files aren't a clean 1.2.0 copy (%s), which can cause crashes. "
+                 "Set up a clean 1.2.0 copy again (put mods in extracted/mods, not extracted/romfs; back up "
+                 "extracted/dlc first if you placed DLC there manually). If it still crashes on a clean copy, "
+                 "please report it on the project's issue page and attach the log file below. "
+                 "Your progress up to your last save or autosave is safe.", g_dirty_romfs);
+    else
+        snprintf(what, n, "This is a bug in " RT_APP_NAME ", not a problem with your game files or PC. %s", report);
+}
+
 void rt_crash_explain(char *out, size_t n, const char *log_path) {
     static const char *const report = "Please report it on the project's issue page and attach the log file below. "
                                       "Your progress up to your last save or autosave is safe.";
-    char head[160], what[400];
+    char head[160], what[768];
     if (has("built for another version")) {
         snprintf(head, sizeof head, "The game code is from another version of " RT_APP_NAME);
         snprintf(what, sizeof what, "Start " RT_APP_NAME " again: the start screen rebuilds the game code for this "
                  "version by itself.");
     } else if (has("get_terminate")) {  // (an uncaught C++ exception in the game: recompiled code can't unwind)
         snprintf(head, sizeof head, "The game ran into an error it couldn't recover from");
-        snprintf(what, sizeof what, "This is a bug in " RT_APP_NAME ", not a problem with your game files or PC. %s",
-                 report);
+        explain_game_crash(what, sizeof what, report);
     } else if (in_gpu_driver(g_pc)) {
         snprintf(head, sizeof head, "Your graphics driver crashed");
         snprintf(what, sizeof what, "Update your graphics driver (NVIDIA, AMD or Intel) and try again. If it keeps "
@@ -84,8 +100,7 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
         snprintf(what, sizeof what, "Close other programs and try again.");
     } else if (g_pc && rt_host_fn_name(g_pc, NULL)) {
         snprintf(head, sizeof head, "The game crashed");
-        snprintf(what, sizeof what, "This is a bug in " RT_APP_NAME ", not a problem with your game files or PC. %s",
-                 report);
+        explain_game_crash(what, sizeof what, report);
     } else {
         snprintf(head, sizeof head, RT_APP_NAME " stopped because of an error");
         snprintf(what, sizeof what, "%s", report);

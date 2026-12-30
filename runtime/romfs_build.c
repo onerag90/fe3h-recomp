@@ -157,18 +157,28 @@ bool romfs_check_clean(const char *dir, char *why, size_t why_size) {
                      "files again", strlen(l.dirs[i]->path) > dl ? l.dirs[i]->path + dl + 1 : l.dirs[i]->name);
             clean = false;
         }
-    if (clean && l.nf != ROMFS_CLEAN_FILES) {
-        snprintf(why, why_size, "%d files in romfs, a clean 1.2.0 copy has %d", l.nf, ROMFS_CLEAN_FILES);
-        clean = false;
-    }
-    for (size_t k = 0; clean && k < sizeof known / sizeof *known; k++) {
-        const File *f = NULL;
-        for (int i = 0; i < l.nf && !f; i++)
-            if (strlen(l.files[i]->path) > dl && !strcmp(l.files[i]->path + dl + 1, known[k].rel)) f = l.files[i];
-        char hex[65];
-        if (!f || f->size != known[k].size ||
-            (known[k].sha256 && (!sha256_file_hex(f->path, hex) || strcmp(hex, known[k].sha256)))) {
-            snprintf(why, why_size, "romfs/%s %s", known[k].rel, f ? "differs from a clean 1.2.0 copy" : "is missing");
+    if (clean) {
+        char bad_file[128] = {0};
+        for (size_t k = 0; !bad_file[0] && k < sizeof known / sizeof *known; k++) {
+            const File *f = NULL;
+            for (int i = 0; i < l.nf && !f; i++)
+                if (strlen(l.files[i]->path) > dl && !strcmp(l.files[i]->path + dl + 1, known[k].rel)) f = l.files[i];
+            char hex[65];
+            if (!f || f->size != known[k].size ||
+                (known[k].sha256 && (!sha256_file_hex(f->path, hex) || strcmp(hex, known[k].sha256)))) {
+                snprintf(bad_file, sizeof bad_file, "romfs/%s %s", known[k].rel,
+                         f ? "differs from a clean 1.2.0 copy" : "is missing");
+            }
+        }
+        if (bad_file[0] && l.nf != ROMFS_CLEAN_FILES) {
+            snprintf(why, why_size, "%s; %d files in romfs, a clean 1.2.0 copy has %d", bad_file, l.nf,
+                     ROMFS_CLEAN_FILES);
+            clean = false;
+        } else if (bad_file[0]) {
+            snprintf(why, why_size, "%s", bad_file);
+            clean = false;
+        } else if (l.nf != ROMFS_CLEAN_FILES) {
+            snprintf(why, why_size, "%d files in romfs, a clean 1.2.0 copy has %d", l.nf, ROMFS_CLEAN_FILES);
             clean = false;
         }
     }
