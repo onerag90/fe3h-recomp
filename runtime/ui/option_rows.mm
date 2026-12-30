@@ -16,6 +16,7 @@ static float g_scale = 1;
 static float g_pane_height;
 static std::string g_desc_hover, g_desc_focus, g_desc_shown;  // this frame's hovered / selected row, and the last shown
 static std::string g_desc_first;  // the page's first row (shown until a row is selected or hovered)
+static std::string g_title_hover, g_title_focus, g_title_shown, g_title_first;  // the same rows' labels (the pane's title)
 
 static const ImU32 kGold = THEME_GOLD_U32;
 static bool g_next_disabled;
@@ -32,24 +33,26 @@ void opt_begin(const char *id, float scale, float reserve_below) {
     g_focus_req = false;
     if (g_take_first) ImGui::NavMoveRequestCancel();  // (this frame's Down goes to the first row instead)
     g_indent = 0;
-    g_desc_hover.clear(), g_desc_focus.clear();
+    g_desc_hover.clear(), g_desc_focus.clear(), g_title_hover.clear(), g_title_focus.clear();
     ImVec2 avail = ImGui::GetContentRegionAvail();
     g_pane_height = fmaxf(1, avail.y - reserve_below);
     ImGui::PushID(id);
-    ImGui::BeginChild("##rows", ImVec2(avail.x * 0.48f, g_pane_height), ImGuiChildFlags_None, ImGuiWindowFlags_NavFlattened);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 4 * scale));  // (rows close)
-    g_desc_first.clear();
+    ImGui::BeginChild("##rows", ImVec2(avail.x * 0.56f, g_pane_height), ImGuiChildFlags_None, ImGuiWindowFlags_NavFlattened);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0));  // (rows on hairlines)
+    g_desc_first.clear(), g_title_first.clear();
 }
 
 void opt_section(const char *title) {
     std::string t = title;
     for (char &c : t) c = (char)toupper((unsigned char)c);
-    if (ImGui::GetCursorPosY() > ImGui::GetStyle().WindowPadding.y + 1) ImGui::Dummy(ImVec2(0, 10 * g_scale));
+    if (ImGui::GetCursorPosY() > ImGui::GetStyle().WindowPadding.y + 1) ImGui::Dummy(ImVec2(0, 14 * g_scale));
     ImGui::TextColored(THEME_QUIET, "%s", t.c_str());
+    ImGui::Dummy(ImVec2(0, 4 * g_scale));
 }
 
 // One row: draws it, handles A / click and left / right while selected. Returns 2 (A / click), -1 / +1 (left / right) or 0.
-// arrows: ◀ value ▶ (a choice of several, or a stepper): left / right step it, and the arrows click too
+// arrows: ‹ value › (a choice of several, or a stepper): left / right step it, and the arrows click too; shown on
+// the selected row only. upper: kept for the callers; labels show as written since the redesign (sentence case).
 static int row(const char *label, const std::string &value, bool changed, const char *desc, bool upper = true,
                bool arrows = false, float choice_width = 0) {
     ImGui::PushID(label);
@@ -57,9 +60,8 @@ static int row(const char *label, const std::string &value, bool changed, const 
     ImVec2 p = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x, fs = ImGui::GetFontSize();
     float pad = 16 * g_scale, aw = fs * 0.42f, gap = fs * 0.55f;
+    (void)upper;
     std::string t = label;
-    if (upper)
-        for (char &c : t) c = (char)toupper((unsigned char)c);
     bool stacked = choice_width > 0 &&
                    2 * pad + ImGui::CalcTextSize(t.c_str()).x + gap + 2 * (aw + gap) + choice_width > w;
     float h = fs * (stacked ? 3.1f : 1.9f);
@@ -91,27 +93,38 @@ static int row(const char *label, const std::string &value, bool changed, const 
         for (ImGuiKey k : {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_LeftArrow, ImGuiKey_RightArrow})
             ImGui::SetKeyOwner(k, ImGui::GetItemID());
     }
-    if (foc) g_desc_focus = desc ? desc : "";
-    if (hov) g_desc_hover = desc ? desc : "";
-    if (g_desc_first.empty() && desc) g_desc_first = desc;
+    if (foc) g_desc_focus = desc ? desc : "", g_title_focus = label;
+    if (hov) g_desc_hover = desc ? desc : "", g_title_hover = label;
+    if (g_desc_first.empty() && desc) g_desc_first = desc, g_title_first = label;
 
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    float r = 9 * g_scale;
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov || foc ? IM_COL32(255, 255, 255, 22) : IM_COL32(0, 0, 0, 40), r);
-    dl->AddRect(p, ImVec2(p.x + w, p.y + h), hov || foc ? (off ? THEME_GOLD_SOFT_U32 : kGold)
-                                                        : IM_COL32(255, 255, 255, off ? 18 : 38), r, 0,
-                hov || foc ? 2.0f : 1.0f);
+    bool sel = hov || foc;
+    ImVec2 q(p.x + w, p.y + h);
+    if (sel) {  // violet, a gold edge and a soft gold glow
+        for (int i = 4; i >= 1; i--) {
+            float g = i * 3 * g_scale;
+            dl->AddRectFilled(ImVec2(p.x - g, p.y - g), ImVec2(q.x + g, q.y + g),
+                              IM_COL32(240, 213, 142, off ? 4 : (int)(9 * (5 - i))), g);
+        }
+        dl->AddRectFilled(p, q, THEME_ROW_SEL_U32, 2 * g_scale);
+        dl->AddRect(p, q, off ? THEME_GOLD_SOFT_U32 : THEME_SEL_EDGE_U32, 2 * g_scale, 0, g_scale > 1 ? g_scale : 1);
+    } else {
+        dl->AddLine(ImVec2(p.x, q.y - 0.5f), ImVec2(q.x, q.y - 0.5f), THEME_ROW_LINE_U32, 1.0f);  // (the hairline)
+    }
     float ty = p.y + fs * 0.45f;
-    ImU32 label_col = off ? IM_COL32(110, 110, 102, 255) : THEME_TEXT_U32;  // (greyed out: clearly dim)
+    ImU32 label_col = off ? IM_COL32(118, 112, 128, 255) : sel ? THEME_TEXT_SEL_U32 : THEME_TEXT_U32;  // (greyed: dim)
     dl->AddText(ImVec2(p.x + pad, ty), label_col, t.c_str());
     if (stacked) ty += fs * 1.2f;
     float right = p.x + w - pad;  // (the value's right edge)
-    if (arrows && !value.empty()) {  // ◀ value ▶, drawn (the fonts have no arrow glyphs); a click on one steps
+    if (arrows && !value.empty() && sel) {  // ‹ value ›, drawn (the fonts have no arrow glyphs); a click on one steps
         float cy = ty + fs * 0.52f;
         float rx = right - aw, lx = rx - gap - ImGui::CalcTextSize(value.c_str()).x - gap - aw;
-        ImU32 ac = off ? IM_COL32(110, 110, 100, 255) : hov || foc ? kGold : IM_COL32(170, 170, 160, 255);
-        dl->AddTriangleFilled(ImVec2(lx, cy), ImVec2(lx + aw, cy - aw * 0.75f), ImVec2(lx + aw, cy + aw * 0.75f), ac);
-        dl->AddTriangleFilled(ImVec2(rx + aw, cy), ImVec2(rx, cy - aw * 0.75f), ImVec2(rx, cy + aw * 0.75f), ac);
+        ImU32 ac = off ? IM_COL32(118, 112, 128, 255) : THEME_SEL_EDGE_U32;
+        float th = fs > 24 ? 2.0f * fs / 24 : 2.0f;  // (chevrons, as the mockup's ‹ ›)
+        dl->AddLine(ImVec2(lx + aw * 0.8f, cy - aw * 0.75f), ImVec2(lx + aw * 0.1f, cy), ac, th);
+        dl->AddLine(ImVec2(lx + aw * 0.1f, cy), ImVec2(lx + aw * 0.8f, cy + aw * 0.75f), ac, th);
+        dl->AddLine(ImVec2(rx + aw * 0.2f, cy - aw * 0.75f), ImVec2(rx + aw * 0.9f, cy), ac, th);
+        dl->AddLine(ImVec2(rx + aw * 0.9f, cy), ImVec2(rx + aw * 0.2f, cy + aw * 0.75f), ac, th);
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         if (clicked && !off && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
             (!stacked || (mouse.y >= ty && mouse.y <= ty + fs))) {
@@ -123,8 +136,9 @@ static int row(const char *label, const std::string &value, bool changed, const 
     }
     if (!value.empty()) {
         float vw = ImGui::CalcTextSize(value.c_str()).x, vx = right - vw;
-        dl->AddText(ImVec2(vx, ty), off ? IM_COL32(110, 110, 102, 255) : changed ? IM_COL32(255, 255, 255, 255)
-                                                                                 : IM_COL32(205, 205, 195, 255), value.c_str());
+        dl->AddText(ImVec2(vx, ty), off ? IM_COL32(118, 112, 128, 255) : changed ? THEME_GOLD_BRIGHT_U32
+                                                                       : sel ? THEME_TEXT_SEL_U32 : THEME_TEXT_DIM_U32,
+                    value.c_str());
     }
     ImGui::PopID();
     return step;
@@ -186,7 +200,7 @@ bool opt_radio(const char *label, bool selected, const char *desc) {
     ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     float r = ImGui::GetFontSize() * 0.32f, cx = b.x - 16 * g_scale - r, cy = (a.y + b.y) * 0.5f;
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    ImU32 col = off ? IM_COL32(150, 150, 140, 255) : selected ? kGold : IM_COL32(205, 205, 195, 255);
+    ImU32 col = off ? IM_COL32(118, 112, 128, 255) : selected ? kGold : THEME_TEXT_DIM_U32;
     dl->AddCircle(ImVec2(cx, cy), r, col, 0, 2.0f);
     if (selected) dl->AddCircleFilled(ImVec2(cx, cy), r * 0.55f, col);
     return chosen && !selected;
@@ -211,7 +225,7 @@ bool opt_text(const char *label, char *buf, size_t cap, const char *hint, const 
     ImGui::SetNextItemWidth(-1);
     if (focus > 0) ImGui::SetKeyboardFocusHere(), focus--;
     bool done = ui_input_text("##text", buf, cap, ImGuiInputTextFlags_EnterReturnsTrue, hint, label);
-    if (ImGui::IsItemFocused()) g_desc_focus = desc ? desc : "";
+    if (ImGui::IsItemFocused()) g_desc_focus = desc ? desc : "", g_title_focus = label;
     if (done || ui_input_text_cancelled() || (focus == 0 && !ImGui::IsItemActive() && !osk_is_open())) editing = 0;
     ImGui::PopID();
     return done;
@@ -225,22 +239,45 @@ void opt_end(void) {
     ImGui::PopStyleVar();
     if (const char *t = getenv("LARECOMP_OPT_SCROLL")) ImGui::SetScrollY(ImGui::GetScrollMaxY() * (float)atof(t));  // (test)
     ImGui::EndChild();
-    // the description: the hovered row (mouse) wins, else the selected one (controller), else the last shown
-    if (!g_desc_hover.empty()) g_desc_shown = g_desc_hover;
-    else if (!g_desc_focus.empty()) g_desc_shown = g_desc_focus;
-    else if (g_desc_shown.empty()) g_desc_shown = g_desc_first;
+    // the description: the hovered row (mouse) wins, else the selected one (controller), else the last shown; its
+    // label as the pane's title, a gold rule fading out under it
+    if (!g_desc_hover.empty()) g_desc_shown = g_desc_hover, g_title_shown = g_title_hover;
+    else if (!g_desc_focus.empty()) g_desc_shown = g_desc_focus, g_title_shown = g_title_focus;
+    else if (g_desc_shown.empty()) g_desc_shown = g_desc_first, g_title_shown = g_title_first;
     ImGui::SameLine(0, 0);
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float gap = 24 * g_scale;
-    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + gap * 0.5f, p.y), ImVec2(p.x + gap * 0.5f, p.y + g_pane_height),
-                                        THEME_GOLD_SOFT_U32, 1.0f);
+    float gap = 28 * g_scale;
     ImGui::SetCursorScreenPos(ImVec2(p.x + gap, p.y));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * g_scale, 6 * g_scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * g_scale, 18 * g_scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, THEME_DESC_BG);
     ImGui::BeginChild("##desc", ImVec2(0, g_pane_height), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoNav);
-    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+    {
+        ImVec2 a = ImGui::GetWindowPos(), sz = ImGui::GetWindowSize();
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        dl->PushClipRect(a, ImVec2(a.x + sz.x, a.y + sz.y), false);
+        dl->AddRect(ImVec2(a.x + 0.5f, a.y + 0.5f), ImVec2(a.x + sz.x - 0.5f, a.y + sz.y - 0.5f), THEME_TRIM_U32, 0, 0, 1.0f);
+        dl->PopClipRect();
+    }
+    if (!g_title_shown.empty()) {
+        float tfs = ImGui::GetFontSize() * 1.3f;
+        ImVec2 tp = ImGui::GetCursorScreenPos();
+        float tw = ImGui::GetContentRegionAvail().x;
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        dl->AddText(ImGui::GetFont(), tfs, tp, THEME_HEADING_U32, g_title_shown.c_str(), NULL, tw);
+        ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(tfs, FLT_MAX, tw, g_title_shown.c_str());
+        float ry = tp.y + ts.y + 8 * g_scale;
+        dl->AddRectFilledMultiColor(ImVec2(tp.x, ry), ImVec2(tp.x + tw, ry + (g_scale > 1 ? g_scale : 1)), THEME_GOLD_U32,
+                                    IM_COL32(226, 197, 122, 0), IM_COL32(226, 197, 122, 0), THEME_GOLD_U32);
+        ImGui::Dummy(ImVec2(tw, ts.y + 20 * g_scale));
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, THEME_DESC_TEXT);
     ImGui::PushTextWrapPos(0);  // (at the body size: 1.3x until 0.2.2, larger than the rows it explains)
     ImGui::TextUnformatted(g_desc_shown.c_str());
     ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
     ImGui::EndChild();
     ImGui::PopID();
 }

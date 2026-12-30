@@ -411,10 +411,11 @@ int g_tab_request_ext = -1;
 static void style_init(void) {
     ImGuiStyle &s = ImGui::GetStyle();
     ImGui::StyleColorsDark();
-    s.WindowRounding = 14; s.FrameRounding = 8; s.GrabRounding = 8; s.TabRounding = 8; s.ChildRounding = 10;
+    s.WindowRounding = 3; s.FrameRounding = 4; s.GrabRounding = 4; s.TabRounding = 2; s.ChildRounding = 3;
+    s.TabBarBorderSize = 0;  // (tabs_body draws the tab bar's line in the frame's gold)
     s.WindowPadding = ImVec2(28, 24); s.FramePadding = ImVec2(14, 8); s.ItemSpacing = ImVec2(14, 12);
     s.WindowBorderSize = 0; s.ScrollbarSize = 18;
-    ImVec4 *c = s.Colors;  // (theme.h: slate and gold)
+    ImVec4 *c = s.Colors;  // (theme.h: violet and gold)
     c[ImGuiCol_WindowBg] = THEME_WINDOW;
     c[ImGuiCol_ChildBg] = THEME_CHILD;
     c[ImGuiCol_PopupBg] = THEME_POPUP;
@@ -429,10 +430,10 @@ static void style_init(void) {
     c[ImGuiCol_Header] = THEME_HOVER;
     c[ImGuiCol_HeaderHovered] = THEME_ACTIVE;
     c[ImGuiCol_HeaderActive] = THEME_ACTIVE;
-    c[ImGuiCol_Tab] = THEME_TAB;
-    c[ImGuiCol_TabHovered] = THEME_HOVER;
-    c[ImGuiCol_TabSelected] = THEME_TAB_SELECTED;
-    c[ImGuiCol_TabSelectedOverline] = THEME_GOLD;
+    // text-only tabs: the selected one has a gold underline (tabs_body), the others quiet text
+    c[ImGuiCol_Tab] = c[ImGuiCol_TabSelected] = c[ImGuiCol_TabDimmed] = c[ImGuiCol_TabDimmedSelected] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_TabHovered] = ImVec4(1, 1, 1, 0.06f);
+    c[ImGuiCol_TabSelectedOverline] = c[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(0, 0, 0, 0);
     c[ImGuiCol_CheckMark] = THEME_GOLD;
     c[ImGuiCol_SliderGrab] = THEME_GOLD_DIM;
     c[ImGuiCol_SliderGrabActive] = THEME_GOLD;
@@ -1390,9 +1391,11 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
     if (g_tab_request_ext >= 0) { g_tab_request = g_tab_request_ext; g_tab_request_ext = -1; }
     bool any_popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();
     static int focused_tab = -99;  // the tab the controller's cursor is on (from the frame before; -99: none)
+    static int chip_step;  // a click on the LB / RB chip at the tab bar's ends (from the frame before)
     if (!any_popup && !typing) {
         int step = ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1
                  : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ? -1 : 0;
+        if (chip_step) step = chip_step;
         if (step) {
             int i = cur;
             do i = (i + step + ntabs) % ntabs; while (!tabs[i].on);
@@ -1401,12 +1404,41 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
             if (focused_tab != -99) g_focus_tab = tabs[i].id, g_focus_frames = 0;
         }
     }
+    chip_step = 0;
+    // the controller's words for the buttons (keyboard: the keys) - the tab bar's chips and the hint row
+    bool has_pad = SDL_HasGamepad();
+    int fam = bind_label_family();
+    MenuFaceBindings fb = face_bindings();
+    const char *k_prev = has_pad ? bind_pad_label(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, fam) : "Q";
+    const char *k_next = has_pad ? bind_pad_label(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, fam) : "E";
     // Down with the cursor on the tab bar: the page's first row (option rows; other pages keep ImGui's own pick)
     bool down_from_tab = focused_tab != -99 && ImGui::GetCurrentContext()->NavCursorVisible && !any_popup &&
                          (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown) ||
                           ImGui::IsKeyPressed(ImGuiKey_DownArrow));
     opt_focus_first(down_from_tab);
     if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_NoTabListScrollingButtons)) {
+        {  // the tab bar's line, the frame's darker gold
+            ImRect bar = ImGui::GetCurrentTabBar()->BarRect;
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(bar.Min.x, bar.Max.y), ImVec2(bar.Max.x, bar.Max.y), THEME_TRIM_U32,
+                                                scale > 1 ? scale : 1);
+        }
+        for (int side = 0; side < 2; side++) {  // LB / RB (Q / E) at the ends: clickable, they switch tabs too
+            const char *name = side ? k_next : k_prev;
+            char lbl[48];
+            snprintf(lbl, sizeof lbl, "  %s  ##chip%d", name, side);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));  // (the chip draws the name)
+            ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
+            ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+            if (ImGui::TabItemButton(lbl, side ? ImGuiTabItemFlags_Trailing : ImGuiTabItemFlags_Leading)) chip_step = side ? 1 : -1;
+            ImGui::PopItemFlag();
+            ImGui::PopStyleColor(2);
+            ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+            float ch = (b.y - a.y) * 0.62f, fsz = ImGui::GetFontSize() * 0.62f;
+            ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(fsz, FLT_MAX, 0, name);
+            float cw = ts.x + ch * 0.55f < ch * 1.3f ? ch * 1.3f : ts.x + ch * 0.55f;
+            theme_key_chip(ImGui::GetWindowDrawList(), ImGui::GetFont(), fsz,
+                           ImVec2((a.x + b.x - cw) * 0.5f, (a.y + b.y - ch) * 0.5f), ch, name);
+        }
         for (int k = 0; k < ntabs; k++) {
             const Tab &t = tabs[k];
             ImGuiTabItemFlags f = g_tab_request == t.id && t.on ? ImGuiTabItemFlags_SetSelected : 0;
@@ -1424,8 +1456,15 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
             }
             if (g_focus_tab == -1 && !prelaunch) g_focus_tab = 8;  // (no Prelaunch in game: Controls, the first tab)
             bool focus_here = g_focus_tab == t.id || (g_focus_tab == -100 && t.id == g_tab);
+            bool shown = g_tab == t.id;  // (selected: light gold text and the underline; others quiet)
+            ImGui::PushStyleColor(ImGuiCol_Text, shown || lit ? THEME_GOLD_BRIGHT : THEME_QUIET);
             bool open = ImGui::BeginTabItem(lbl, NULL, f);
-            ImGui::PopStyleColor(lit ? 3 : 1);
+            ImGui::PopStyleColor(lit ? 4 : 2);
+            if (open) {
+                ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+                float h = 3 * scale > 2 ? 3 * scale : 2, in = (b.x - a.x) * 0.12f;
+                ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(a.x + in, b.y - h), ImVec2(b.x - in, b.y), THEME_GOLD_U32);
+            }
             if (focus_here) {  // the controller's cursor starts on this tab (SetKeyboardFocusHere skips tabs: no tab stop)
                 ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
                 ImGui::SetNavCursorVisible(true);
@@ -1449,7 +1488,9 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                 // padding (ImGui clips a child at half the parent's padding), with its own inner margin so rows, headings
                 // and tables don't touch its edges or the scrollbar. (User 2026-11, 1440p screenshots: rows flush on
                 // the left, the bindings table up to the scrollbar, a wide empty strip under the panel.)
-                float page_h = ImGui::GetContentRegionAvail().y + ImGui::GetCurrentWindow()->WindowPadding.y * 0.45f;
+                float hint_h = ImGui::GetFontSize() * 1.6f;  // (the hint row under the page, and the gap above it)
+                float page_h = ImGui::GetContentRegionAvail().y + ImGui::GetCurrentWindow()->WindowPadding.y * 0.45f - hint_h -
+                               ImGui::GetStyle().ItemSpacing.y;
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * scale, 12 * scale));
                 ImGui::BeginChild("##page", ImVec2(0, page_h), ImGuiChildFlags_AlwaysUseWindowPadding,
                                   ImGuiWindowFlags_NavFlattened);
@@ -1482,6 +1523,29 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                 static const char *scroll_test = getenv("LARECOMP_MENU_SCROLL");  // test hook: page scroll, 0..1
                 if (scroll_test) ImGui::SetScrollY(ImGui::GetScrollMaxY() * (float)atof(scroll_test));
                 ImGui::EndChild();
+                {  // the hint row (right): A Select, B Back - the controller's own words, or the keys
+                    const char *keys[2] = {has_pad ? bind_pad_label(fb.confirm, fam) : "Enter",
+                                           has_pad ? bind_pad_label(fb.back, fam) : "Esc"};
+                    const char *what[2] = {"Select", "Back"};
+                    ImDrawList *dl = ImGui::GetWindowDrawList();
+                    ImFont *font = ImGui::GetFont();
+                    float fsz = ImGui::GetFontSize() * 0.8f, ch = hint_h * 0.62f, sp = 8 * scale, gap = 22 * scale;
+                    float wsum = 0, cw[2], tw[2];
+                    for (int i = 0; i < 2; i++) {
+                        ImVec2 ts = font->CalcTextSizeA(fsz * 0.85f, FLT_MAX, 0, keys[i]);
+                        cw[i] = ts.x + ch * 0.55f < ch * 1.3f ? ch * 1.3f : ts.x + ch * 0.55f;
+                        tw[i] = font->CalcTextSizeA(fsz, FLT_MAX, 0, what[i]).x;
+                        wsum += cw[i] + sp + tw[i] + (i ? 0 : gap);
+                    }
+                    ImVec2 c = ImGui::GetCursorScreenPos();
+                    float x = c.x + ImGui::GetContentRegionAvail().x - wsum, cy = c.y + hint_h * 0.5f;
+                    for (int i = 0; i < 2; i++) {
+                        theme_key_chip(dl, font, fsz * 0.85f, ImVec2(x, cy - ch * 0.5f), ch, keys[i]);
+                        x += cw[i] + sp;
+                        dl->AddText(font, fsz, ImVec2(x, cy - fsz * 0.55f), THEME_TEXT_U32, what[i]);
+                        x += tw[i] + gap;
+                    }
+                }
                 ImGui::EndTabItem();
             }
         }
@@ -1692,7 +1756,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImVec2 x_min;                                  // the close X's screen rect (excluded from the band)
         float x_size = 0;
         ImGui::PushFont(g_font_big);
-        ImGui::TextColored(THEME_GOLD, "Settings");
+        ImGui::TextColored(THEME_HEADING, "Settings");
         band_h = ImGui::GetTextLineHeight();
         g_menu_band_h = (band_tl.y + band_h) - g_menu_pos.y;  // window top edge down through the title row — clamp's upper bound
         ImGui::PopFont();
