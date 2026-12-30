@@ -19,6 +19,8 @@
 #include "../hle.h"
 #include "cheatvm.h"
 #include "../gamebuild.h"
+#include "../gamelib_target.h"
+#include "../paths.h"
 
 #define MAX_CHEATS 128
 #define MAX_WORDS 1024
@@ -42,6 +44,9 @@ typedef struct {
 
 static Cheat g_cheats[MAX_CHEATS];
 static int g_ncheats = -1;  // -1: not loaded
+// read before the game was loaded (Settings > Game on the start screen): main's code unknown then, so the checks
+// against it (variants compiled in, cheats sharing an instruction) are missing - read again once main is there
+static bool g_provisional;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
 // code words written by cheats: address -> word, and the cheat that wrote it
@@ -110,13 +115,26 @@ static int op_len(uint32_t w) {  // words in the opcode starting with w (0: unkn
 }
 
 static void load(void) {
-    if (g_ncheats >= 0) return;
+    if (g_ncheats >= 0 && !(g_provisional && main_module())) return;
+    if (g_ncheats >= 0) {  // (the start screen's list: again, keeping what was switched on or off meanwhile)
+        g_npending = 0;
+        for (int i = 0; i < g_ncheats; i++) {
+            if (g_cheats[i].on && !g_cheats[i].master && g_npending < MAX_CHEATS)
+                snprintf(g_pending[g_npending++], sizeof g_pending[0], "%s", g_cheats[i].key);
+            free(g_cheats[i].w);
+        }
+        g_ncode = g_nvar = g_nhooks = 0;
+        LOG("[cheats] read again now that the game is loaded\n");
+    }
     g_ncheats = 0;
-    // the cheat patches the game code was built with: next to the library a start-screen build made (gamebuild.c),
-    // else the source checkout's generated/ (make gen-main)
+    g_provisional = main_module() == NULL;
+    // the cheat patches the game code was built with: next to the library a start-screen build made (gamebuild.c) -
+    // the one loaded, or (not loaded yet: the start screen) where the build puts it - else the source checkout's
+    // generated/ (make gen-main)
     extern const char *gamelib_path(void);
     char vf[1200] = "";
     if (gamelib_path()) snprintf(vf, sizeof vf, "%s.cheats", gamelib_path());
+    else snprintf(vf, sizeof vf, "%s/extracted/%s.cheats", rt_data_root(), gamelib_target()->name);
     FILE *f = vf[0] ? fopen(vf, "r") : NULL;
     if (!f) f = fopen(VARIANTS_FILE, "r");
     if (f) {
