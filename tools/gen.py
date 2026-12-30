@@ -48,6 +48,7 @@ class Module:
         self.words = struct.unpack(f'<{n.text[1] // 4}I', bytes(n.image[n.text[0]:n.text[0] + n.text[1]]))
         self.lifter = Lifter(base, simd)
         self.cache = {}
+        self.resolved_tables = {}
         self.stats = Counter()
         self.mu = None
         self.patches = fe3h_patches(self)
@@ -98,9 +99,15 @@ class Module:
 
     def jump_table(self, br_pc, entry, end):
         """Resolve `br xN` targets from a bounds-checked jump table, or None."""
+        # A later function split can separate the branch from its guard or
+        # cases. Keep targets proved in the original, larger interval.
+        if br_pc in self.resolved_tables:
+            return self.resolved_tables[br_pc]
         r = self._jump_table_fallthrough(br_pc, entry, end)
         if r is None:
             r = self._jump_table_taken(br_pc, entry, end)
+        if r:
+            self.resolved_tables[br_pc] = r
         return r
 
     def _index_regs(self, start, at, idx):
@@ -296,6 +303,14 @@ class Module:
             a -= 4
         return False
 
+    def lift_variant(self, w, a):
+        try:
+            return self.lifter.lift(w, a)
+        except Unsupported:
+            # The launcher shows the last line. Never silently apply part of a cheat.
+            raise SystemExit(f'Unsupported instruction {w:08x} at main+{a - self.base:#x}. '
+                             'Remove the affected cheat from cheats.txt and rebuild.') from None
+
     def scan(self, entry, end):
         """Collect labels and external entries referenced by a function."""
         labels, ext, tables = {entry}, set(), {}
@@ -315,7 +330,11 @@ class Module:
                 jt = self.jump_table(a, entry, end)
                 if jt:
                     tables[a] = jt
-                    labels.update(jt)
+                    for t in jt:
+                        if entry <= t < end:
+                            labels.add(t)
+                        else:
+                            ext.add(t)
                     self.stats['jumptables'] += 1
                 elif self.computed_target(a, entry):
                     # unresolved table jump: allow jumping to any instruction of the function
@@ -324,6 +343,14 @@ class Module:
                 else:
                     self.stats['br_dispatch'] += 1
             terminated = ins.kind in ('b', 'br', 'ret', 'trap')
+            # Discover patched branches while the partition can still change.
+            if VARIANTS and (site := VARIANTS.get(a - self.base)):
+                for w in site[1]:
+                    v = self.lift_variant(w, a)
+                    if v.kind in ('b', 'bcond') and entry <= v.target < end:
+                        labels.add(v.target)
+                    elif v.kind in ('b', 'bcond', 'bl') and self.in_text(v.target):
+                        ext.add(v.target)
         if not terminated and end < self.hi:
             ext.add(end)
         return labels, ext, tables
@@ -373,14 +400,6 @@ class Module:
         all_labels = bool(tables)
         if all_labels:
             labels = set(range(entry, end, 4))
-        rando_here = [a for a in range(entry, end, 4) if a - self.base in VARIANTS]
-        if rando_here:
-            labels = set(labels)
-            for a in rando_here:
-                for w in VARIANTS[a - self.base][1]:
-                    v = self.lifter.lift(w, a)
-                    if v.kind in ('b', 'bcond') and isinstance(v.target, int) and entry <= v.target < end:
-                        labels.add(v.target)
 
         def outside(t):
             if not self.in_text(t):
@@ -482,7 +501,7 @@ class Module:
                 out.append(f'    {{ extern uint32_t {fn}(uint64_t); uint32_t rw = {fn}({hx(a)});')
                 first = True
                 for w in words:
-                    v = self.lifter.lift(w, a)
+                    v = self.lift_variant(w, a)
                     out.append(f'    {"if" if first else "else if"} (rw == {hx(w)}) {{ ' + ' '.join(self.render_single(v, a, jump, refs)) + ' }')
                     first = False
                 out.append('    else { ' + ' '.join(self.render_single(ins, a, jump, refs)) + ' } }')

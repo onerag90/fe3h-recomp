@@ -2,6 +2,11 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Fixes
+- Fixed a game code rebuild failure with cheats such as Better Sunday Motivation in `cheats.txt`. (#84, by MilqueAndToast)
+
 ## 0.3.0 (2026-12-29)
 
 ### Performance

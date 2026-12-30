@@ -550,6 +550,10 @@ build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime
 
 CC_HOST ?= gcc
 
+.PHONY: test-gen-variants
+test-gen-variants:
+	$(or $(PY),python3) tools/test_gen_variants.py
+
 .PHONY: test-inflate-block
 test-inflate-block: $(DEFLATE_OBJ)
 	$(CC) $(RTFLAGS) tools/test_inflate_block.c $^ -o $(B)/test-inflate-block
