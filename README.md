@@ -153,7 +153,7 @@ shows how many packs it found ("v1.2.0 · 6 DLC packs", or "1 of 6 DLC packs" wh
 
 ### Cheats
 
-Cheats use the Atmosphere format: put them in `cheats.txt` in the project folder (a `[Name]` line, then its codes; a
+Cheats use the Atmosphere format: put them in `cheats.txt` in the project folder (the one holding `extracted/`, not `build/`; a `[Name]` line, then its codes; a
 `{Name}` block is a master code, always on; `#` lines under the name describe it), and they show up in the menu's **Game** tab to switch on and off. The
 file stays out of git.
 
