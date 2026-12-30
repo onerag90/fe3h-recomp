@@ -175,7 +175,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
-## Session 22, part 2 (2026-12-30): #87, #91 merged; game-code object cache; cheat list before Play
+## Session 22, part 2 (2026-12-30): #87, #91 merged; game-code object cache; cheat list before Play; setup layouts
 (Part 1, the menu redesign, is on the `redesign` branch: its own "Session 22" entry comes with it.)
 - **Start here next time:**
   1. **Laptop (RTX 3050 Ti) measurement of the object cache:** a full build (~1,000 s there before), then Rebuild game code
@@ -183,7 +183,10 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   2. **Before the next release:** rebase `redesign` on `fe3h` (CHANGELOG and this file will conflict: keep both sides),
      merge it, then 0.3.3: #87, #91, the cache, the cheat-list fix and the redesign. #91 changes the generator, so
      players do one full rebuild; the cache makes the following ones quick.
-  3. Then the session 20, part 3 list: #86 (waiting), setup layouts, RADV half-float conversion, the shader list (0195).
+  3. Then the session 20, part 3 list: #86 (waiting), RADV half-float conversion, the shader list (0195), `sdk_063.c` for
+     first installs (still ~150-220 s of a ~355 s full build on the RX 9070).
+  4. Laptop question: its start screen showed the plain dark-blue background, not the title movie's still. Did 0.3.2 show
+     the still there? (Not touched by the redesign; an older difference on that machine if it never did.)
 - **#87 (MilqueAndToast, pointer hidden with a controller):** MilqueAndToast had already rebased it onto `fe3h` (`c7a94d64`);
   tested on the RTX 3050 Ti laptop with a `make dist` zip (start screen, F1 Settings, name entry, switching back and forth):
   works. Squash-merged.
@@ -217,6 +220,28 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   the start screen; "read again now that the game is loaded" with Exp x2 still on; Exp x4 then switched Exp x2 off. Not
   covered: a rebuild on the start screen after returning there from a game (the list isn't provisional then; a restart
   picks the new one up).
+- **Object cache keyed by the compiler's content (0018):** the key had `zig.exe`'s size and date, and `make dist` copies
+  `zig.exe` again with a new date, so extracting a new zip over a folder threw the cache away ("made with other compile
+  settings or headers"): every update would have been a full build. Now `zig.exe`'s bytes are hashed into the key. RX 9070:
+  zip A (full build, 354 s), zip B from a second `make dist` extracted over it, Rebuild game code: 777 reused, 13 s.
+- **Setting up again keeps the cache (0017):** `rt_remove_game_files_for_setup` (paths.c) leaves the `<work>-cache` folders;
+  Delete game files (`rt_remove_game_files`) still removes them. Safe whatever files come: objects are reused only when
+  their C is the same.
+- **Setup accepts more layouts (0015, 0016, `launcher.mm`; decided 2026-12-30 instead of reading .nsp / .xci):**
+  - `find_game` collects every exefs (main + main.npdm) and romfs (nx/) up to four levels down (not inside one found, nor in
+    mods / dlc / DLC pack folders); `pick_game` chooses: exefs of 1.2.0 > another version > another game; romfs full + patch4
+    > full > few files, beside the chosen exefs first. All candidates and the choice in the log (`[launcher] setup: ...`).
+  - Only one half found: the chosen folder's parent too (one level) - the romfs or exefs folder itself chosen.
+  - The base game's romfs (no `patch4/INFO0.bin`) chosen while an update-only romfs is there: refused, FAIL_SPLIT_UPDATE
+    ("The base game and the update are separate"). New: FAIL_NO_EXEFS / FAIL_NO_ROMFS. `LARECOMP_LAUNCHER_SHOT=<f>:fail<1-17>`.
+  - DLC: a folder named by a pack id or with the id in its name ("... [010055D009F79003][v0]"), holding romfs/, anywhere up to
+    four levels down (beside the romfs / exefs and their folder, two levels, when one of those was chosen itself); copied
+    under its id; the log lists packs found and ids missing; "Game files ready, with N of 6 DLC packs (the others weren't in
+    the folder)." when done. Paths compared with separators evened out (the picked folder has backslashes).
+  - Tested: a harness here (the usual layout, base + update side by side, two dumps, the romfs folder itself, bracket-named
+    DLC, romfs alone); RX 9070 with NTFS junctions to `extracted/` (`C:\fe3h\layout-test`): romfs only -> no exefs; the
+    romfs folder itself chosen -> found, 2 of 6 DLC after 0016; bracket-named DLC -> 2 of 6, copied, built. Not tested with a
+    real base-game-plus-update dump (no 1.0.0 copy here); the patch4 check holds for the 1.2.0 copy (348 KB INFO0.bin).
 
 ## Session 20, part 3 (2026-12-30): #90 fixed, 0.3.2 released; menu redesign chosen
 - **Start here next time:**
