@@ -489,7 +489,7 @@ static PlatProc start_compile(const Tools *t, const Unit *u) {
 // name, size and hashes of its C. A file the generator writes exactly as last time (after a change to main's patches,
 // all of the sdk - sdk_063.c, most of a full build's time, among them) is linked from there instead of compiled again.
 // Only when the compile key matches as well: the compile command (flags, compiler, target; not the id), the compiler's
-// size and date, and every header under the include folder. The cache is replaced only after a successful link; a
+// content, and every header under the include folder. The cache is replaced only after a successful link; a
 // link that fails with cached objects is tried again once without them. LARECOMP_GAMEBUILD_CACHE=0: not used.
 #define CACHE_MAX 4096
 typedef struct {
@@ -573,11 +573,10 @@ static Hash2 compile_key(const Tools *t) {
     compile_args(&a, t, "unit.c", "unit.o", false);
     for (int i = 0; i < a.n; i++) hash_str(&h, a.v[i]);
     args_free(&a);
-    struct stat st;
-    if (stat(t->cc, &st) == 0) {
-        unsigned long long v[2] = {(unsigned long long)st.st_size, (unsigned long long)st.st_mtime};
-        hash_bytes(&h, v, sizeof v);
-    }
+    // the compiler by its content, not its date: an update's zip brings zig.exe again with a new date but the same
+    // bytes (keyed by date, every update made a full build - 2026-12-30). A different zig is different bytes.
+    unsigned long long cc_size = 0;
+    if (!hash_file(t->cc, &h, &cc_size)) hash_str(&h, t->cc);
     hash_headers(&h, t->inc, "", 0);
     return h;
 }
