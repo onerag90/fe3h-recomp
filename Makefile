@@ -605,6 +605,16 @@ test-romfs-crash:
 	$(B)/test_romfs_crash --terminate-dirty
 	$(B)/test_romfs_crash --gpu-dirty
 
+ifeq ($(PLATFORM),linux)
+.PHONY: test-controller-cursor
+test-controller-cursor:
+	@mkdir -p $(B)
+	$(CC) -std=gnu11 -O1 -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(DEPINC) \
+		-ffunction-sections -fdata-sections -Wl,--gc-sections,--wrap=SDL_GetWindowFlags,--wrap=SDL_GetMouseState \
+		tools/test_controller_cursor.c runtime/hle/input.c -lSDL3 -lm -o $(B)/test_controller_cursor
+	$(B)/test_controller_cursor
+endif
+
 # Native dynamic resolution policy, INI persistence, and per-frame synthetic counter transitions.
 test-native-drs:
 	@mkdir -p $(B)

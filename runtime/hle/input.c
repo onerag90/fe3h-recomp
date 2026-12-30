@@ -166,24 +166,55 @@ static _Atomic uint64_t mouse_buttons;            // A / B from the mouse button
 static _Atomic int32_t mouse_rx, mouse_ry;
 static bool mouse_rel, mouse_rmb;                  // (main thread) relative mode on; right button held
 
+// Controller play hides the pointer without grabbing it or turning on the mouse camera.
+// Count net motion so a slow move wakes the pointer but a jittering mouse doesn't.
+static bool pad_active, pointer_hidden;
+static float pointer_dx, pointer_dy;
+static Uint64 motion_start;
+static int8_t axis_direction[SDL_GAMEPAD_AXIS_COUNT];
+
+static void pad_activity(void) {
+    pad_active = true;
+    pointer_dx = pointer_dy = 0;
+    motion_start = 0;
+}
+
+// Only a fresh deflection can take the pointer back from the mouse. Leave a margin
+// for noise near the threshold and don't count a stick springing back to centre.
+static void cursor_axis(const SDL_GamepadAxisEvent *a, bool playing) {
+    if (host_test || a->axis >= SDL_GAMEPAD_AXIS_COUNT) return;
+    bool trigger = a->axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || a->axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    int dir = trigger ? (a->value > 16000) : (a->value >= 8000) - (a->value <= -8000);
+    if (!dir && abs(a->value) >= (trigger ? 12000 : 6000)) return;
+    if (playing && dir && dir != axis_direction[a->axis]) pad_activity();
+    axis_direction[a->axis] = dir;
+}
+
 static bool mouse_turning(void) {
     return g_settings.mouse_cam == MOUSE_CAM_ALWAYS || (g_settings.mouse_cam == MOUSE_CAM_HOLD && mouse_rmb);
 }
 
-// Main thread, every event and loop pass (runtime/nvn/vulkan/device.c ui_run): relative mode (cursor hidden, motion
+// Main thread, every event and loop pass (ui_run): relative mode (cursor hidden, motion
 // unbounded) exactly while the mouse turns the camera, the game has the input and the window has focus.
 void input_mouse_sync(SDL_Window *w) {
     if (!w) return;
     extern bool menu_input_captured(void);
     bool captured = menu_input_captured(), focus = (SDL_GetWindowFlags(w) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    menu_apply_cursor();
+    if (captured || !focus) pad_active = false;
+    // Hide before leaving relative mode, and never show in the middle of a camera drag.
+    if (pad_active && !pointer_hidden && SDL_HideCursor()) pointer_hidden = true;
+#ifndef __APPLE__
+    // Only Vulkan used relative mouse capture before controller hiding was added.
     if (mouse_rmb && !(SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_RMASK)) mouse_rmb = false;  // (released over a menu)
     bool want = mouse_turning() && !captured && focus;
-    if (want != mouse_rel) {
-        SDL_SetWindowRelativeMouseMode(w, want);
+    if (want != mouse_rel && SDL_SetWindowRelativeMouseMode(w, want)) {
         mouse_rel = want;
         mouse_acc_x = mouse_acc_y = 0;
     }
     if (captured || !focus || g_settings.mouse_cam == MOUSE_CAM_OFF) mouse_buttons = 0;
+#endif
+    if (!pad_active && !mouse_rel && pointer_hidden && SDL_ShowCursor()) pointer_hidden = false;
 }
 
 static uint64_t focus_gained_ms;  // (main thread)
@@ -203,10 +234,12 @@ static void wheel_push(uint8_t btn) {
 
 static void mouse_event(const SDL_Event *e) {
     switch (e->type) {
-    case SDL_EVENT_WINDOW_FOCUS_GAINED:
-        focus_gained_ms = SDL_GetTicks();
+    case SDL_EVENT_WINDOW_FOCUS_LOST: case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        pad_active = false;
+        if (e->type == SDL_EVENT_WINDOW_FOCUS_GAINED) focus_gained_ms = SDL_GetTicks();
         break;
     case SDL_EVENT_MOUSE_WHEEL: {
+        pad_active = false;
         if (g_settings.mouse_cam == MOUSE_CAM_OFF) break;
         static float ay, ax;  // (precise touchpads send fractions of a notch)
         float flip = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f, y = e->wheel.y * flip, x = e->wheel.x * flip;
@@ -219,12 +252,24 @@ static void mouse_event(const SDL_Event *e) {
         break;
     }
     case SDL_EVENT_MOUSE_MOTION:
+        if (pad_active) {
+            // Bound the whole gesture, even if the sensor sends a continuous trickle of noise.
+            Uint64 now = e->motion.timestamp ? e->motion.timestamp : SDL_GetTicksNS();
+            if (!motion_start || now - motion_start > SDL_MS_TO_NS(350)) {
+                motion_start = now;
+                pointer_dx = pointer_dy = 0;
+            }
+            pointer_dx += e->motion.xrel;
+            pointer_dy += e->motion.yrel;
+            if (pointer_dx * pointer_dx + pointer_dy * pointer_dy >= 9.0f) pad_active = false;  // 3 pixels
+        }
         if (!mouse_turning()) break;
         atomic_fetch_add(&mouse_acc_x, (int32_t)lroundf(e->motion.xrel * 16));
         atomic_fetch_add(&mouse_acc_y, (int32_t)lroundf(e->motion.yrel * 16));
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
         bool down = e->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        if (down) pad_active = false;
         if (e->button.button == SDL_BUTTON_RIGHT) mouse_rmb = down;
         bool left = e->button.button == SDL_BUTTON_LEFT;
         bool as_button = g_settings.mouse_cam != MOUSE_CAM_OFF && (left || (e->button.button == SDL_BUTTON_RIGHT &&
@@ -399,6 +444,7 @@ static void use_pad(SDL_JoystickID id, const char *why) {
         rumble_last_lo = rumble_last_hi = 0, rumble_warned = false;  // (the next poll starts it on the new one)
     }
     pad = g;
+    memset(axis_direction, 0, sizeof axis_direction);
     trig_on[0] = trig_on[1] = false;
     LOG("[input] gamepad: %s%s\n", SDL_GetGamepadName(pad), why);
     note_family();
@@ -409,7 +455,7 @@ static void open_pad(SDL_JoystickID id) {
     if (!pad) use_pad(id, "");
 }
 
-void input_handle_event(const SDL_Event *e) {
+static void gameplay_event(const SDL_Event *e) {
     static bool scanned;  // pads present at startup: their ADDED event may have gone to the start screen's loop
     if (!scanned) {
         scanned = true;
@@ -436,6 +482,8 @@ void input_handle_event(const SDL_Event *e) {
         if (g && g == pad) {
             SDL_RumbleGamepad(pad, 0, 0, 0);
             pad = NULL;
+            pad_active = false;
+            memset(axis_direction, 0, sizeof axis_direction);
             rumble_clear(); rumble_last_lo = rumble_last_hi = 0; rumble_warned = false;
             trig_on[0] = trig_on[1] = false;  // (a trigger held as the pad went: not stuck "on" for the next one)
         }
@@ -455,6 +503,7 @@ void input_handle_event(const SDL_Event *e) {
         if (e->gbutton.down && e->gbutton.which != TEST_DEVICE && !host_test) use_pad(e->gbutton.which, " (switched)");
         if (pad && e->gbutton.which != TEST_DEVICE && e->gbutton.which != SDL_GetGamepadID(pad)) break;  // (another pad)
         if (!host_test || e->gbutton.which == TEST_DEVICE) {  // (the press as the event has it, before reading the pad)
+            if (e->gbutton.down) pad_activity();
             uint64_t b = pad_bits(e->gbutton.button);
             note_press(e->gbutton.down ? b : 0, e->gbutton.down ? 0 : b);
         }
@@ -463,6 +512,7 @@ void input_handle_event(const SDL_Event *e) {
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
         if (!host_test && abs(e->gaxis.value) > 24000 && pad_at_rest()) use_pad(e->gaxis.which, " (switched)");
         if (pad && e->gaxis.which != TEST_DEVICE && e->gaxis.which != SDL_GetGamepadID(pad)) break;  // (another pad's)
+        cursor_axis(&e->gaxis, true);
         if ((e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) &&
             !host_test) {  // (the triggers as buttons: past half way, as recompute_pad)
             int t = e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
@@ -476,10 +526,19 @@ void input_handle_event(const SDL_Event *e) {
         recompute_pad();
         break;
     case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP:
-    case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_MOUSE_WHEEL:
+    case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_WINDOW_FOCUS_LOST: case SDL_EVENT_MOUSE_WHEEL:
         mouse_event(e);
         break;
     }
+}
+
+// Apply this event's cursor change before waiting for another event. A stick released
+// in Settings must be ready for a fresh deflection when play resumes.
+void input_handle_event(SDL_Window *w, const SDL_Event *e) {
+    if (!menu_handle_event(e)) gameplay_event(e);
+    else if (e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (!pad || e->gaxis.which == SDL_GetGamepadID(pad)))
+        cursor_axis(&e->gaxis, false);
+    input_mouse_sync(w);
 }
 
 // Scripted input for testing: LARECOMP_INPUT="frame:BUTTON:frames,..." (BUTTON = A,B,X,Y,L,R,ZL,ZR,PLUS,
@@ -623,7 +682,16 @@ static void host_test_frame(uint64_t frame) {
 
 static uint64_t g_pad_obj;
 volatile int g_inject_plus;  // frames to hold Plus for the game (movie.c: A/B skip the opening on rando seeds)
-RT_ON_RESET(input_reboot_reset) { g_pad_obj = 0; g_inject_plus = 0; }  // (reboot: the controller object was guest memory)
+RT_ON_RESET(input_reboot_reset) {
+    g_pad_obj = 0; g_inject_plus = 0;  // the controller object was guest memory
+    pad_active = mouse_rmb = false;
+    memset(axis_direction, 0, sizeof axis_direction);
+    if (mouse_rel) {
+        extern SDL_Window *ui_window(void);
+        if (SDL_SetWindowRelativeMouseMode(ui_window(), false)) mouse_rel = false;
+    }
+    if (pointer_hidden && SDL_ShowCursor()) pointer_hidden = false;  // back to the launcher
+}
 void input_frame(uint64_t frame) {
     atomic_store(&rumble_frame_ms, SDL_GetTicks());  // (rumble only while frames come: input_rumble_poll)
     if (g_pad_obj && getenv("LARECOMP_DUMP_PAD") && frame % 600 == 0) {

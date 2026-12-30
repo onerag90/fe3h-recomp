@@ -553,12 +553,11 @@ static void drain_events(ImGuiIO &io) {
     }
 }
 
-// This context has no SDL backend NewFrame to map io.MouseCursor onto the OS cursor (the start screen's does, via
-// ImGui_ImplSDL3_NewFrame): apply it here, as imgui_impl_sdl2's UpdateMouseCursor does. g_ctx must be current; only
-// the shape changes — visibility stays with input_mouse_sync (relative mode hides the cursor itself). Call it AFTER
-// every SetMouseCursor of the frame (menu_render: just before Render) — NewFrame resets io.MouseCursor to Arrow, so a
-// pre-layout call would always ship the stale value.
-static void apply_os_cursor() {
+// ImGui owns the requested shape on the render thread. Only the main thread
+// touches SDL cursors, including visibility changes in input_mouse_sync.
+static std::atomic<int> requested_cursor{ImGuiMouseCursor_Arrow};
+void menu_apply_cursor(void) {
+    ImGuiMouseCursor c = requested_cursor.load();
     static SDL_Cursor *cur[ImGuiMouseCursor_COUNT];
     if (!cur[0]) {  // (SDL3's names; the old ones are gone from this header)
         cur[ImGuiMouseCursor_Arrow] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
@@ -574,7 +573,6 @@ static void apply_os_cursor() {
         cur[ImGuiMouseCursor_NotAllowed] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NOT_ALLOWED);
     }
     static SDL_Cursor *last;
-    ImGuiMouseCursor c = ImGui::GetMouseCursor();
     SDL_Cursor *want = (c >= 0 && c < ImGuiMouseCursor_COUNT && cur[c]) ? cur[c] : cur[ImGuiMouseCursor_Arrow];
     if (last != want) { SDL_SetCursor(want); last = want; }
 }
@@ -1582,7 +1580,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             ImGui::SetCurrentContext(g_ctx);
             if (ImGui::GetMouseCursor() != ImGuiMouseCursor_Arrow) {  // closed while over a corner: restore the arrow now, not on the next overlay frame
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Arrow);
-                apply_os_cursor();
+                requested_cursor.store(ImGuiMouseCursor_Arrow);
             }
         }
         return;
@@ -1850,7 +1848,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     }
 
     if (kbd) keyboard_draw(io, scale);
-    apply_os_cursor();  // after every SetMouseCursor of this frame (corner block above): ship THIS frame's value to the OS
+    requested_cursor.store(ImGui::GetMouseCursor());  // after the last SetMouseCursor of this frame
     ImGui::Render();
     g_text_busy = open && ui_text_busy();
 #ifdef __APPLE__

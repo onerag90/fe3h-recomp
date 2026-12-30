@@ -216,6 +216,8 @@ Translation mods replace one English text: the US one (Settings > Game > Languag
   tilting the wheel, steps left / right). Hold the right mouse button to turn
   the camera with the mouse, or set **Controls > Mouse camera** to Always (cursor hidden, right click = B). Every key
   can be changed in the Controls tab.
+- **Controller:** Using a button, stick or trigger hides the mouse pointer during play. Move the mouse, click or
+  scroll to bring it back. Settings and name entry show the pointer. The mouse camera still hides it while active.
 - Saves are in `save/`, settings in `fe3hrecomp.ini` (an older `larecomp.ini` is renamed to it once).
 - `fe3hrecomp.log` in the program folder (or `run.log` when started from a shell) is the first place to look when
   something goes wrong; the three before it are kept as `fe3hrecomp.1.log` to `.3.log`. `LARECOMP_*` environment variables turn on extra

@@ -16,6 +16,7 @@ typedef union SDL_Event SDL_Event;
 // Main (UI) thread: returns true if the event was consumed by the menu (the game must not see it).
 bool menu_handle_event(const SDL_Event *e);
 bool menu_is_open(void);
+void menu_apply_cursor(void);  // apply the render thread's requested shape on the UI thread
 // Main thread: keep the Video tab's mode list current and apply window requests.
 void menu_window_event(const SDL_Event *e);
 void menu_apply_window_requests(void *sdl_window);

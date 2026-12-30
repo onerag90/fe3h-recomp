@@ -2,6 +2,12 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Controls
+- The mouse pointer hides when you use a controller. Move the mouse, click or scroll to bring it back.
+  Settings and name entry still show the pointer.
+
 ## 0.3.2 (2026-12-30)
 
 No game code rebuild needed.
