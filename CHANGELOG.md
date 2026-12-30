@@ -4,6 +4,28 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ## Unreleased
 
+Updating requires a one-time game code rebuild. Thanks to the new object cache (below), rebuilds after that are
+much quicker.
+
+### Start screen and menus
+- **A new look for the start screen:** Play, Settings and the other items are parchment bars, the selected one lavender
+  with a violet glow and a small twinkling star. The game files' state is one line in a ribbon along the bottom (a
+  warning takes its place, with the explanation when you point at it), and a newer version shows as a chip in the upper
+  right. The title and your own background picture (if you added one) stay.
+- **Settings and the in-game menu (F1)** in dark violet with a thin gold frame: text-only tabs with a gold underline and
+  your controller's LB / RB (or Q / E) at their ends, rows on fine lines with a violet, gold-edged selection, the
+  description in a framed panel under the row's name, and a hint row with your controller's own button names.
+- Pop-ups (updates, the first Play's questions, Delete game files, the AMD / NVIDIA / Intel licence window, name entry,
+  the on-screen keyboard) and the progress panels have the same look; the start screen's buttons are no longer ImGui's
+  blue.
+- **New fonts:** Source Sans 3 for text and EB Garamond for titles, tabs and settings rows, in place of Baloo 2. Source
+  Sans 3 has Cyrillic of its own. `LARECOMP_FONT_WEIGHT=<0.8..2.5>` draws the menu text lighter or darker (1.7 by
+  default).
+- Settings rows show their names as written ("Output resolution") instead of in capitals.
+- **Linux AppImage:** EB Garamond is now included (the title fell back to another font there).
+- The new look hasn't been tested on Linux, the Steam Deck or macOS yet. If something looks wrong there, please open
+  an issue with a screenshot.
+
 ### Performance
 - **Much faster game code rebuilds:** the parts of the game code that didn't change are kept from the last build and
   reused (about 200 MB next to the game files). On our test PCs a full build took 6 and 16 minutes; a rebuild after

@@ -95,6 +95,28 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   after the game has read such tables at startup. First user: a Polish translation (#47, 39 bytes in .rodata);
   main's build id `89048449BA238C8C...` (1.2.0).
 
+## Start screen and menu look (2026-12-30 redesign, session 22)
+- **Where:** `runtime/ui/launcher_skin.h` (the start screen's main page: bars, status ribbon, update chip, stars) and
+  `runtime/ui/theme.h` (everything else: colours, `theme_colors()` for both ImGui styles - the in-game menu's
+  `style_init` and the start screen's own -, `theme_trim()` double frame, `theme_heading()`, `theme_panel()`,
+  `theme_key_chip()`, the serif registry). Kept apart from `launcher.mm` / `menu.mm` so the look and the logic rebase
+  separately.
+- **Mockups:** claude.ai/artifact/Q4gTxwSPTzNQA1vY5j9f2X (Brent's): direction A's start screen, direction B's Settings.
+- **Fonts:** Source Sans 3 Regular (body; Adobe, OFL, `third_party/fonts/SourceSans3`) and EB Garamond 12 Regular
+  (titles, tabs, option rows, pane titles, pop-up headings, the bars and ribbon). Baloo 2 removed. Each ImGui context
+  registers its two serifs with `theme_set_serif()` where it loads fonts (`theme_serif()` / `theme_serif_big()`; NULL
+  falls back to the current font). Sizes against the body: rows 0.93x (`THEME_SERIF_ROW`), tabs 1.0x, window titles
+  1.53x, pane titles 1.4x, headings 1.3x.
+- `ui_body_px()` x 0.8: its sizes were chosen for Baloo 2 (small letters for its line height); Source Sans 3's capitals
+  match at 80 %.
+- **Weight:** `RasterizerMultiply` 1.7 on the redesign's fonts (`theme_font_weight()`, `LARECOMP_FONT_WEIGHT`), chosen
+  on the RX 9070 at 1440p; ImGui's rasterizer draws lighter than a browser. The big title isn't darkened.
+- **ImGui gotchas met:** a font's `FontSize` is 0 until the atlas is built (add fonts at a size you kept yourself:
+  `small_px`); a tab bar measures labels in the font current at the bar, so a tab drawn in another font needs
+  `SetNextItemWidth` (its width in that font) or ImGui cuts the name short; concave shapes (stars, notched ribbon ends)
+  are drawn as convex pieces.
+- Settings row labels show as written (`opt_*` labels in sentence case); section titles stay in capitals.
+
 ## Driver quirks met so far
 | Driver | Quirk | What we do |
 |---|---|---|
@@ -177,15 +199,21 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 
 ## Session 22, part 3 (2026-12-31): why `sdk_063.c` is slow; build log timeline (0020); laptop cache test
 - **Start here next time:**
-  1. **Before the next release:** rebase `redesign` on `fe3h` (CHANGELOG and this file will conflict: keep both sides),
-     merge it, then **0.4.0** (decided 2026-12-31, onerag90: the redesign and the object cache make it more than a
-     patch release): #87, #91, #92, #93, the cache, the cheat-list fix, setup layouts and the redesign. #91 changes the
-     generator, so players do one full rebuild; the cache makes the following ones quick.
+  1. **0.4.0** (decided 2026-12-31, onerag90: the redesign and the object cache make it more than a patch release):
+     `redesign` is rebased on `fe3h` and merged (below). Left: date the CHANGELOG, bump `FE3H_VERSION`, `make dist`,
+     release. #91 changes the generator, so players do one full rebuild; the cache makes the following ones quick. The
+     release notes say the new look isn't tested on Linux, the Steam Deck or macOS (no testers there; decided
+     2026-12-31, onerag90) and ask for issues with screenshots. Also fix the comment above the version label in
+     launcher.mm ("always the title movie's still": it's the player's own picture).
   2. Then the session 20, part 3 list: #86 (waiting), RADV half-float conversion, the shader list (0195). `sdk_063.c` is
      off the list (below).
   3. Maybe later, a guess not measured: start the biggest files first once the generators are done (all files exist by
      22 s here, 43 s on the laptop), to shorten the build's tail. The first-install build is the total work over the
      jobs on both test PCs now, not one file.
+- **Redesign merged:** `redesign` rebased on `fe3h` (conflicts only in the CHANGELOG and this file: both sides kept; the
+  CHANGELOG's "No game code rebuild needed." dropped, as #91 needs one; "the background from the game's title movie"
+  corrected to the player's own picture; a line that the new look is untested on Linux / Deck / macOS), then
+  fast-forwarded into `fe3h`. Its own entry ("Session 22", below) keeps the step-by-step history.
 - **#92 (MilqueAndToast, eShop / Online freezes) and #93 (MilqueAndToast, event handles):** reviewed, merged together on a
   test branch, RX 9070. #92: `HLE_FUNC` stand-ins for `nn::ec::ShowShopAddOnContentList` (returns) and
   `nn::nifm::HandleNetworkRequestErrorResult` (x0 = 0: no retry, the game sets Online back to Off); the follow-up texts are
@@ -290,11 +318,42 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
     romfs folder itself chosen -> found, 2 of 6 DLC after 0016; bracket-named DLC -> 2 of 6, copied, built. Not tested with a
     real base-game-plus-update dump (no 1.0.0 copy here); the patch4 check holds for the 1.2.0 copy (348 KB INFO0.bin).
 
+## Session 22 (2026-12-30): start screen and menu redesign, on the `redesign` branch
+- **Start here next time:** see part 3 above (merged into `fe3h` on 2026-12-31).
+- **Branch:** `redesign` off `fe3h` (0.3.2), runtime only, no game-code rebuild; PRs and hotfixes stay on `fe3h`. Patches
+  0001 to 0009 in this order (see "Start screen and menu look" above for where things live):
+  - **0001, step 1 (start screen, direction A):** parchment bars in EB Garamond (380 x 50, 10 apart, top-anchored at 316),
+    lavender selection with a violet ring and glow and a twinkling four-point star (Play's sparkle before); one status
+    ribbon at the bottom, a warning (not 1.2.0, not a clean copy, not set up) in amber in its place with its tooltip, the
+    Prepare Shaders state only with that test switch; the update notice as a violet chip upper right, the version small
+    under the ribbon. Brent's picks: Garamond on the bars now, one ribbon line with the warning winning, the star twinkles.
+    `menu_item()` / `sparkle()` removed.
+  - **0002 + 0003, step 2 (Settings, direction B, start screen and in-game F1 alike):** violet panel in a gold double
+    frame, square corners; text-only tabs, gold underline, LB / RB chips (clickable; Q / E without a controller); rows on
+    hairlines, violet gold-edged selection, chevrons only on the selected row, labels as written, changed values light
+    gold; description pane framed with the row's name as its title; hint row "A Select / B Back" in the controller's own
+    words (`face_bindings()`: with Brent's Switch-layout bindings it reads "B Select, A Back", which is right). 0003: the
+    bindings table's header and the scrollbars in violet.
+  - **0004, step 3:** colours moved into `theme_colors()` and given to the start screen's style too (its buttons were
+    ImGui's blue); pop-ups square in the double frame with `theme_heading()`; the licence window, name entry and on-screen
+    keyboard the same; the progress panels with `theme_panel()`. The first Play's menu note gained a heading.
+  - **0005, step 4 (fonts):** Source Sans 3 + EB Garamond, Baloo 2 removed, `ui_body_px` x 0.8; make dist / macOS bundle /
+    AppImage ship Source Sans 3 (the AppImage now ships EB Garamond too: it was missing). README "License" updated.
+  - **0006:** startup assertion (`SizePixels > 0`) - the Settings serifs were added at `g_font_small->FontSize`, still 0
+    before the atlas is built. Fixed with the size kept at the add.
+  - **0007:** tab names cut short ("Contro...") - fixed with `SetNextItemWidth` in the serif.
+  - **0008 + 0009:** `RasterizerMultiply` for the redesign's fonts; Brent chose 1.7 with `LARECOMP_FONT_WEIGHT`.
+- **Tested (RX 9070, 1440p and a small window, Brent):** start screen (ready and a not-clean warning: 3,697 files),
+  controller / arrow keys / mouse on the bars; Settings Video and Controls on the start screen and in game; pop-ups (step
+  3 "looking great"); fonts at 1.7. RTX 3050 Ti laptop at 1080p (start screen, Settings): accepted (part 2). Not tested:
+  the update chip, Linux, macOS, Russian text with the new fonts.
+- CHANGELOG: an "Unreleased" section for the redesign.
+
 ## Session 20, part 3 (2026-12-30): #90 fixed, 0.3.2 released; menu redesign chosen
 - **Start here next time:**
   1. **#87** (pointer hidden with a controller): still waiting for the RTX 3050 Ti laptop test (part 2, item 1).
   2. **#86**: still waiting for EmiGM24's `LARECOMP_LIBDEFLATE=0` run (part 2).
-  3. **Start screen and menu redesign** (chosen 2026-12-30): direction A's start screen with direction B's Settings, from
+  3. **Start screen and menu redesign** (chosen 2026-12-30; done in session 22, on `redesign`): direction A's start screen with direction B's Settings, from
      the mockups (claude.ai/artifact/Q4gTxwSPTzNQA1vY5j9f2X, Brent's). A: parchment menu bars, a lavender selection with a
      violet glow, a violet ribbon hint strip for the status line, small four-point stars, the update notice as a violet chip;
      the title-movie background and the "Three Houses" title stay. B: a dark violet panel with a thin gold double frame,
