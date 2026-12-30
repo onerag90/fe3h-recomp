@@ -385,10 +385,10 @@ static void set_job(const std::string &s, bool failed = false, const std::string
     pthread_mutex_unlock(&g_lock);
 }
 
-// Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-14>, screenshots)
+// Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-17>, screenshots)
 enum { FAIL_NOT_FOUND = 1, FAIL_UNUSABLE, FAIL_COPY, FAIL_VERSION, FAIL_MISSING, FAIL_BUILD, FAIL_UPDATE_ONLY, FAIL_CFG,
        FAIL_TOOLS, FAIL_FLAT, FAIL_OWN_COPY, FAIL_DISK_FULL, FAIL_COMPILER_CACHE,
-       FAIL_OTHER_VERSION, FAIL_COUNT };
+       FAIL_OTHER_VERSION, FAIL_NO_EXEFS, FAIL_NO_ROMFS, FAIL_SPLIT_UPDATE, FAIL_COUNT };
 static void set_failure(int k) {
     static const char *const head[] = {"", "No game files found in that folder", "Those files can't be used",
                                        "Setup didn't finish", "Not the right game", "Game files incomplete",
@@ -398,7 +398,10 @@ static void set_failure(int k) {
                                        "That's FE3H Recomp's own copy of the game files",
                                        "The game code didn't build: the disk is full",
                                        "The game code didn't build",
-                                       "Not version 1.2.0 of the game"};
+                                       "Not version 1.2.0 of the game",
+                                       "Found the game's romfs folder, but no exefs",
+                                       "Found the game's exefs folder, but no romfs",
+                                       "The base game and the update are separate"};
     static const char *const hint[] = {
         "",
         "Choose the folder that holds the game files.",
@@ -423,7 +426,14 @@ static void set_failure(int k) {
         "version runs through Wine or Proton (for example on a Steam Deck). Please report it on the project's issue "
         "page and attach fe3hrecomp.log from the program's folder.",
         "The exefs folder is from another version, usually the base game without its update. Extract exefs and romfs "
-        "again with the 1.2.0 update applied to both, and choose that folder."};
+        "again with the 1.2.0 update applied to both, and choose that folder.",
+        "The game needs both folders: exefs (with the files main and main.npdm) and romfs. Extract exefs too, put it "
+        "next to romfs, and choose the folder that holds both.",
+        "The game needs both folders: exefs and romfs (the game's data, with an nx folder inside). Extract romfs too, "
+        "with the 1.2.0 update applied, put it next to exefs, and choose the folder that holds both.",
+        "That folder holds the base game's files and the 1.2.0 update's, extracted separately. The game needs them as "
+        "one: extract the base game with the update applied (one exefs and one romfs holding both) and choose that "
+        "folder."};
     static_assert(sizeof head / sizeof *head == FAIL_COUNT && sizeof hint / sizeof *hint == FAIL_COUNT, "one each");
     if (k >= 1 && k < FAIL_COUNT) set_job(head[k], true, hint[k]);
 }
@@ -433,17 +443,21 @@ static bool is_dir(const std::string &p) {
     return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-// exefs: the folder with main and main.npdm; romfs: the folder with nx/ (the game's data root). Found
-// in the picked folder or a few levels below it (some folder layouts nest them).
-static void find_game(const std::string &dir, int depth, std::string &exefs, std::string &romfs, bool &unusable) {
-    if (depth > 4 || (!exefs.empty() && !romfs.empty())) return;
-    if (exefs.empty() && romfs.empty() && file_exists(dir + "/exefs/main") && file_exists(dir + "/exefs/main.npdm") &&
-        is_dir(dir + "/romfs/" ROMFS_MARKER)) {  // (the usual layout: both side by side here)
-        exefs = dir + "/exefs", romfs = dir + "/romfs";
-        return;
-    }
-    if (exefs.empty() && file_exists(dir + "/main") && file_exists(dir + "/main.npdm")) exefs = dir;
-    if (romfs.empty() && is_dir(dir + "/" ROMFS_MARKER)) romfs = dir;
+// exefs: a folder with main and main.npdm; romfs: a folder with nx/ (the game's data root). Every one in the picked
+// folder or up to four levels below it is a candidate (dumps and emulator exports nest them, and some folders hold the
+// base game and the update side by side, or two copies); pick_game chooses. Not inside a romfs or exefs found, nor in
+// mods / DLC folders (Fodlan Reborn's romfs/mods/nx is never the game's). unusable: game packages (.nsp / .xci ...) seen.
+static std::string dlc_id(const std::string &folder);  // (below: a DLC pack's folder, never the game's romfs)
+struct GameDirs {
+    std::vector<std::string> exefs, romfs;
+    bool unusable = false;
+};
+static void find_game(const std::string &dir, int depth, int max_depth, GameDirs &g) {
+    if (depth > max_depth) return;
+    bool ex = file_exists(dir + "/main") && file_exists(dir + "/main.npdm"), ro = is_dir(dir + "/" ROMFS_MARKER);
+    if (ex) g.exefs.push_back(dir);
+    if (ro) g.romfs.push_back(dir);
+    if (ex || ro) return;
     DIR *d = opendir(dir.c_str());
     if (!d) return;
     std::vector<std::string> sub;
@@ -452,15 +466,56 @@ static void find_game(const std::string &dir, int depth, std::string &exefs, std
         if (n[0] == '.') continue;
         std::string ext = n.size() > 4 ? n.substr(n.size() - 4) : "";
         for (auto &ch : ext) ch = (char)tolower((unsigned char)ch);
-        if (ext == ".xci" || ext == ".nsp" || ext == ".nca" || ext == ".nsz" || ext == ".xcz") unusable = true;
+        if (ext == ".xci" || ext == ".nsp" || ext == ".nca" || ext == ".nsz" || ext == ".xcz") g.unusable = true;
         std::string low = n;
         for (auto &ch : low) ch = (char)tolower((unsigned char)ch);
-        // (mods and DLC hold romfs folders of their own, e.g. Fodlan Reborn's romfs/mods/nx: never the game's)
-        if (n != ROMFS_MARKER && low != "mods" && low != "dlc" && is_dir(dir + "/" + n)) sub.push_back(dir + "/" + n);
+        if (low != "mods" && low != "dlc" && is_dir(dir + "/" + n) && dlc_id(dir + "/" + n).empty())
+            sub.push_back(dir + "/" + n);
     }
     closedir(d);
     std::sort(sub.begin(), sub.end());
-    for (auto &s : sub) find_game(s, depth + 1, exefs, romfs, unusable);
+    for (auto &s : sub) find_game(s, depth + 1, max_depth, g);
+}
+
+static std::string parent_of(const std::string &p) {
+    size_t k = p.find_last_of("/\\");
+    return k == std::string::npos || k == 0 ? "" : p.substr(0, k);
+}
+
+// The best pair of the candidates: an exefs of Three Houses 1.2.0 before another version's before another game's; a
+// full romfs (not the update's alone) with the update's patch4 index before one without, and a romfs beside the chosen
+// exefs before one elsewhere. All of them go to the log. Returns false for the base game and the update extracted
+// separately: the best romfs is the full game's without the update, and an update-only one (patch4, few files) is there.
+static bool pick_game(const GameDirs &g, std::string &exefs, std::string &romfs) {
+    int best = -1;
+    bool update_alone = false, chosen_patch4 = false;
+    for (auto &e : g.exefs) {
+        uint64_t id = npdm_program_id(e + "/main.npdm");
+        bool ours = id == FE3H_PROGRAM_ID, v120 = ours && main_is_120(e + "/main");
+        int sc = v120 ? 2 : ours ? 1 : 0;
+        fprintf(stderr, "[launcher] setup: exefs found: %s (%s)\n", e.c_str(),
+                v120 ? "1.2.0" : ours ? "another version" : "not Three Houses");
+        if (sc > best) best = sc, exefs = e;
+    }
+    best = -1;
+    for (auto &r : g.romfs) {
+        int files = count_files(r, ROMFS_MIN_FILES);
+        bool full = files >= ROMFS_MIN_FILES, patch4 = file_exists(r + "/patch4/INFO0.bin");
+        bool beside = !exefs.empty() && parent_of(r) == parent_of(exefs);
+        int sc = full * 4 + patch4 * 2 + beside;
+        fprintf(stderr, "[launcher] setup: romfs found: %s (%s%s)\n", r.c_str(),
+                full ? "the full game's" : "only a few files: the update's alone?", patch4 ? ", with the update" : "");
+        update_alone |= !full && patch4;
+        if (sc > best) best = sc, romfs = r, chosen_patch4 = patch4;
+    }
+    if (g.exefs.size() + g.romfs.size() > 2)
+        fprintf(stderr, "[launcher] setup: chose %s and %s\n", exefs.empty() ? "no exefs" : exefs.c_str(),
+                romfs.empty() ? "no romfs" : romfs.c_str());
+    if (!romfs.empty() && !chosen_patch4 && update_alone) {
+        fprintf(stderr, "[launcher] setup: the base game's romfs and the update's, separately: not usable as they are\n");
+        return false;
+    }
+    return true;
 }
 
 // DLC: a "dlc" folder in the picked folder or a few levels below it, holding one folder per pack named by its
@@ -489,31 +544,46 @@ static std::vector<std::string> own_dlc(void) {
 static std::string dlc_count(int n) {  // "6 DLC packs", "1 of 6 DLC packs"
     return std::to_string(n) + (n < DLC_PACKS ? " of " + std::to_string(DLC_PACKS) : "") + " DLC packs";
 }
-static void find_dlc(const std::string &dir, int depth, std::vector<std::string> &packs) {
-    if (depth > 3 || !packs.empty()) return;
+// DLC packs: a folder named by a pack's content id (010055D009F79001 ...), or with that id in its name as dump tools
+// write it ("Fire Emblem Three Houses [010055D009F79003][v0]"), holding the pack's extracted romfs/ - in a "dlc" folder
+// or anywhere in the picked folder, up to four levels down. One folder per id (the first found); not inside the game's
+// romfs or exefs. Returns each pack's folder; dlc_id gives its id.
+static std::string dlc_id(const std::string &folder) {
+    std::string n = folder.substr(folder.find_last_of("/\\") + 1);
+    if (is_pack_id(n)) return n;
+    std::string low = n;
+    for (auto &ch : low) ch = (char)tolower((unsigned char)ch);
+    size_t k = low.find("010055d009f79");
+    if (k != std::string::npos && k + 16 <= n.size() && is_pack_id(n.substr(k, 16))) return n.substr(k, 16);
+    return "";
+}
+static void find_dlc(const std::string &dir, int depth, int max_depth, std::vector<std::string> &packs) {
+    if (depth > max_depth) return;
     DIR *d = opendir(dir.c_str());
     if (!d) return;
     std::vector<std::string> sub;
     while (struct dirent *e = readdir(d)) {
         std::string n = e->d_name;
-        if (n[0] == '.' || !is_dir(dir + "/" + n)) continue;
-        std::string low = n;
+        if (n[0] == '.' || n == ROMFS_MARKER || !is_dir(dir + "/" + n)) continue;
+        std::string path = dir + "/" + n, low = n;
         for (auto &ch : low) ch = (char)tolower((unsigned char)ch);
-        if (low == "dlc") {
-            if (DIR *p = opendir((dir + "/" + n).c_str())) {
-                while (struct dirent *f = readdir(p)) {
-                    std::string id = f->d_name;
-                    if (is_pack_id(id) && is_dir(dir + "/" + n + "/" + id + "/romfs")) packs.push_back(dir + "/" + n + "/" + id);
-                }
-                closedir(p);
+        std::string id = dlc_id(path);
+        if (!id.empty() && is_dir(path + "/romfs")) {
+            bool have = false;
+            for (auto &pk : packs) {
+                std::string a = dlc_id(pk), b = id;
+                for (auto &ch : a) ch = (char)tolower((unsigned char)ch);
+                for (auto &ch : b) ch = (char)tolower((unsigned char)ch);
+                have |= a == b;
             }
-        } else if (n != ROMFS_MARKER && low != "romfs" && low != "exefs") {
-            sub.push_back(dir + "/" + n);
+            if (!have) packs.push_back(path);
+        } else if (low != "romfs" && low != "exefs" && low != "mods" && !is_dir(path + "/" ROMFS_MARKER)) {
+            sub.push_back(path);
         }
     }
     closedir(d);
     std::sort(sub.begin(), sub.end());
-    for (auto &s : sub) find_dlc(s, depth + 1, packs);
+    for (auto &s : sub) find_dlc(s, depth + 1, max_depth, packs);
 }
 
 // Whether a found folder is inside the program's own copy: the exefs / romfs / dlc folders setting up again deletes
@@ -591,16 +661,47 @@ static void *extract_thread(void *) {
     g_done = 0, g_total = 0, g_phase_base = 0, g_build_frac = -1, g_copy_skipped = false;
     std::string exefs, romfs;
     std::vector<std::string> packs;  // (DLC beside the game files)
-    bool unusable = false;  // (game packages rather than its files)
+    GameDirs found;
     if (src.empty() && check_copied_files(g_root).empty()) {  // copied already (an update needs new game code)
         g_copy_skipped = true;
         if (!build_game_code()) goto done;
         goto check;
     }
     set_job("Looking for the game files...");
-    find_game(src, 0, exefs, romfs, unusable);
-    if (exefs.empty() || romfs.empty()) { set_failure(unusable ? FAIL_UNUSABLE : FAIL_NOT_FOUND); goto done; }
-    find_dlc(src, 0, packs);  // (DLC beside the game files: copied too)
+    find_game(src, 0, 4, found);
+    if (found.exefs.empty() != found.romfs.empty() && !parent_of(src).empty()) {
+        // (one of the two found: the exefs or romfs folder itself may have been chosen - its neighbours too)
+        GameDirs up;
+        find_game(parent_of(src), 0, 1, up);
+        for (auto &e : up.exefs) if (std::find(found.exefs.begin(), found.exefs.end(), e) == found.exefs.end()) found.exefs.push_back(e);
+        for (auto &r : up.romfs) if (std::find(found.romfs.begin(), found.romfs.end(), r) == found.romfs.end()) found.romfs.push_back(r);
+    }
+    if (!pick_game(found, exefs, romfs)) { set_failure(FAIL_SPLIT_UPDATE); goto done; }
+    if (exefs.empty() || romfs.empty()) {
+        set_failure(!exefs.empty() ? FAIL_NO_ROMFS : !romfs.empty() ? FAIL_NO_EXEFS : found.unusable ? FAIL_UNUSABLE : FAIL_NOT_FOUND);
+        goto done;
+    }
+    find_dlc(src, 0, 4, packs);  // (DLC beside the game files: copied too)
+    if (packs.empty() && parent_of(exefs) == parent_of(src))  // (the exefs / romfs folder itself chosen: beside them)
+        find_dlc(parent_of(src), 0, 2, packs);
+    {  // which of the six were found
+        std::string have, missing;
+        for (int k = 1; k <= DLC_PACKS; k++) {
+            char id[20];
+            snprintf(id, sizeof id, "010055d009f7900%d", k);
+            bool got = false;
+            for (auto &pk : packs) {
+                std::string i = dlc_id(pk);
+                for (auto &ch : i) ch = (char)tolower((unsigned char)ch);
+                got |= i == id;
+            }
+            std::string &list = got ? have : missing;
+            list += list.empty() ? std::string(id) : std::string(", ") + id;
+        }
+        for (auto &pk : packs) fprintf(stderr, "[launcher] setup: DLC found: %s\n", pk.c_str());
+        fprintf(stderr, "[launcher] setup: %d of %d DLC packs%s%s\n", (int)packs.size(), DLC_PACKS,
+                missing.empty() ? "" : "; missing: ", missing.c_str());
+    }
     if (inside_own_copy(exefs) || inside_own_copy(romfs) ||
         std::any_of(packs.begin(), packs.end(), [](const std::string &pk) { return inside_own_copy(pk); })) {
         // (picked our own copy: use it as it is, as with no folder chosen)
@@ -634,7 +735,7 @@ static void *extract_thread(void *) {
             set_job("Copying the DLC...");
             mkdir((g_root + "/dlc").c_str(), 0755);
             for (auto &pk : packs) {
-                std::string id = pk.substr(pk.find_last_of("/\\") + 1);
+                std::string id = dlc_id(pk);  // (the folder's own name, or the id in it)
                 mkdir((g_root + "/dlc/" + id).c_str(), 0755);
                 if (!romfs_copy_tree((pk + "/romfs").c_str(), (g_root + "/dlc/" + id + "/romfs").c_str(), NULL)) {
                     set_failure(FAIL_COPY);
@@ -651,7 +752,12 @@ check:
         std::string why = check_game_files(g_root);
         if (why.empty() && g_copy_skipped && gamelib_tables())  // (rebuilt while one was in use: used from the next start)
             set_job("Game code rebuilt. Restart " RT_APP_NAME " to use it.");
-        else if (why.empty()) set_job("Game files ready.");
+        else if (why.empty() && !g_copy_skipped) {  // (how many DLC packs: players took "1 pack" for all of it)
+            int n = (int)own_dlc().size();
+            set_job(n >= DLC_PACKS ? std::string("Game files ready, with all 6 DLC packs.")
+                    : n ? "Game files ready, with " + dlc_count(n) + " (the others weren't in the folder)."
+                        : std::string("Game files ready (no DLC packs found)."));
+        } else if (why.empty()) set_job("Game files ready.");
         else set_failure(why.find("version") != std::string::npos ? FAIL_VERSION
                          : why.find("update") != std::string::npos ? FAIL_UPDATE_ONLY : FAIL_MISSING);
     }

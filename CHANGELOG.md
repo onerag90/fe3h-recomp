@@ -14,6 +14,15 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - The mouse pointer hides when you use a controller. Move the mouse, click or scroll to bring it back.
   Settings and name entry still show the pointer. (#87, by MilqueAndToast)
 
+### Setup
+- **Finds the game files in more folder layouts:** when the chosen folder holds several copies (two dumps, or the base
+  game next to the update), setup now picks the 1.2.0 one instead of the first it sees. Choosing the romfs or exefs
+  folder itself works too. DLC packs are found in folders named the way dump tools name them
+  ("... [010055D009F79003][v0]"), not only in a "dlc" folder.
+- **Says what's wrong:** "found romfs, but no exefs" (and the other way round), or that the base game and the update
+  were extracted separately. When it's done it says how many of the 6 DLC packs it found, and fe3hrecomp.log lists
+  every folder it considered and which packs are missing.
+
 ### Fixes
 - **Cheats on the start screen:** opening Settings > Game before Play could leave cheats unchecked for the whole
   session: cheats that can't be on together (Exp x2 and x4) could both be switched on, and a cheat that needed a
