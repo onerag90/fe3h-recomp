@@ -440,6 +440,14 @@ static void style_init(void) {
     c[ImGuiCol_NavCursor] = THEME_GOLD;
     c[ImGuiCol_Separator] = THEME_SEPARATOR;
     c[ImGuiCol_TableRowBgAlt] = ImVec4(1, 1, 1, 0.03f);
+    // tables (Controls' bindings) and scrollbars in the panel's violet, not ImGui's grey
+    c[ImGuiCol_TableHeaderBg] = ImVec4(0.165f, 0.129f, 0.314f, 1);  // (THEME_FRAME)
+    c[ImGuiCol_TableBorderStrong] = THEME_SEPARATOR;
+    c[ImGuiCol_TableBorderLight] = ImVec4(0.435f, 0.365f, 0.200f, 0.45f);
+    c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_ScrollbarGrab] = THEME_HOVER;
+    c[ImGuiCol_ScrollbarGrabHovered] = THEME_ACTIVE;
+    c[ImGuiCol_ScrollbarGrabActive] = THEME_GOLD_DIM;
     c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = c[ImGuiCol_WindowBg];
 }
 
