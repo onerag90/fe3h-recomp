@@ -2,7 +2,9 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.3.2 (2026-12-30)
+
+No game code rebuild needed.
 
 ### Fixes
 - Fixed a crash while walking around the monastery in Part II ("FE3H Recomp stopped because of an error"): the game

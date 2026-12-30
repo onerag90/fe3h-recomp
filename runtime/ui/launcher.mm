@@ -108,7 +108,7 @@ static const uint8_t FE3H_MAIN_BUILD_ID[32] = {0x89, 0x04, 0x84, 0x49, 0xba, 0x2
 // it): beta_<n> until 1.0, then v<major>.<minor>.<patch>.
 #define LARECOMP_VERSION "beta_4"
 // This fork's own release version (the Makefile's release file names, the start screen's corner)
-#define FE3H_VERSION "0.3.1"
+#define FE3H_VERSION "0.3.2"
 extern "C" const char *launcher_version(void) { return FE3H_VERSION; }  // (for the log: runtime/main.c)
 
 // ------------------------------------------------------------------ UI size
