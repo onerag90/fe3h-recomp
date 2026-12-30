@@ -415,40 +415,8 @@ static void style_init(void) {
     s.TabBarBorderSize = 0;  // (tabs_body draws the tab bar's line in the frame's gold)
     s.WindowPadding = ImVec2(28, 24); s.FramePadding = ImVec2(14, 8); s.ItemSpacing = ImVec2(14, 12);
     s.WindowBorderSize = 0; s.ScrollbarSize = 18;
-    ImVec4 *c = s.Colors;  // (theme.h: violet and gold)
-    c[ImGuiCol_WindowBg] = THEME_WINDOW;
-    c[ImGuiCol_ChildBg] = THEME_CHILD;
-    c[ImGuiCol_PopupBg] = THEME_POPUP;
-    c[ImGuiCol_Text] = THEME_TEXT;
-    c[ImGuiCol_TextDisabled] = THEME_QUIET;
-    c[ImGuiCol_FrameBg] = THEME_FRAME;
-    c[ImGuiCol_FrameBgHovered] = THEME_HOVER;
-    c[ImGuiCol_FrameBgActive] = THEME_ACTIVE;
-    c[ImGuiCol_Button] = THEME_FRAME;
-    c[ImGuiCol_ButtonHovered] = THEME_HOVER;
-    c[ImGuiCol_ButtonActive] = THEME_ACTIVE;
-    c[ImGuiCol_Header] = THEME_HOVER;
-    c[ImGuiCol_HeaderHovered] = THEME_ACTIVE;
-    c[ImGuiCol_HeaderActive] = THEME_ACTIVE;
-    // text-only tabs: the selected one has a gold underline (tabs_body), the others quiet text
-    c[ImGuiCol_Tab] = c[ImGuiCol_TabSelected] = c[ImGuiCol_TabDimmed] = c[ImGuiCol_TabDimmedSelected] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_TabHovered] = ImVec4(1, 1, 1, 0.06f);
-    c[ImGuiCol_TabSelectedOverline] = c[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_CheckMark] = THEME_GOLD;
-    c[ImGuiCol_SliderGrab] = THEME_GOLD_DIM;
-    c[ImGuiCol_SliderGrabActive] = THEME_GOLD;
-    c[ImGuiCol_NavCursor] = THEME_GOLD;
-    c[ImGuiCol_Separator] = THEME_SEPARATOR;
-    c[ImGuiCol_TableRowBgAlt] = ImVec4(1, 1, 1, 0.03f);
-    // tables (Controls' bindings) and scrollbars in the panel's violet, not ImGui's grey
-    c[ImGuiCol_TableHeaderBg] = ImVec4(0.165f, 0.129f, 0.314f, 1);  // (THEME_FRAME)
-    c[ImGuiCol_TableBorderStrong] = THEME_SEPARATOR;
-    c[ImGuiCol_TableBorderLight] = ImVec4(0.435f, 0.365f, 0.200f, 0.45f);
-    c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_ScrollbarGrab] = THEME_HOVER;
-    c[ImGuiCol_ScrollbarGrabHovered] = THEME_ACTIVE;
-    c[ImGuiCol_ScrollbarGrabActive] = THEME_GOLD_DIM;
-    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = c[ImGuiCol_WindowBg];
+    s.FrameBorderSize = 1;  // (buttons and fields: a darker gold edge)
+    theme_colors(s);  // (theme.h: violet and gold)
 }
 
 
@@ -661,10 +629,11 @@ static void addon_license_popup(AddonKind k, const AddonStatus &s, float scale) 
         ImGui::EndPopup();
         return;
     }
+    theme_trim(scale);
     bool fsr = k == ADDON_FSR;
     bool xess = k == ADDON_XESS;
-    ImGui::TextUnformatted(fsr ? "AMD's licence for AMD FSR 3 / 4" : xess ? "Intel's licence for Intel XeSS"
-                                                                         : "NVIDIA's licence for NVIDIA DLSS");
+    theme_heading("%s", fsr ? "AMD's licence for AMD FSR 3 / 4" : xess ? "Intel's licence for Intel XeSS"
+                                                                       : "NVIDIA's licence for NVIDIA DLSS");
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", fsr ? "AMD FSR 3 / 4 need a file from AMD's FidelityFX SDK, which can't be included with the game. If you "
                                     "accept AMD's licence below, the game downloads it (36 MB) from AMD's GitHub page and puts it "
@@ -1324,8 +1293,9 @@ static void keyboard_draw(ImGuiIO &io, float scale) {
     ImGui::SetNextWindowSize(ImVec2(w, 0), ImGuiCond_Always);
     ImGui::Begin("##kbd", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                                     ImGuiWindowFlags_AlwaysAutoResize);
+    theme_trim(scale);
     ImGui::PushFont(g_font_big);
-    ImGui::TextColored(THEME_GOLD, "Enter your name");
+    theme_heading("Enter your name");
     ImGui::PopFont();
     static bool was_open, was_pad;
     bool pad = g_last_pad.load(), appearing = !was_open || pad != was_pad;  // (switching device: focus the new one)

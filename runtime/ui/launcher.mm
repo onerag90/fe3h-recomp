@@ -148,13 +148,12 @@ static bool popup_begin(const char *id, float w) {
     ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.6f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.9f, w * u), 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(32 * u, 24 * u));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14 * u);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.03f, 0.04f, 0.05f, 0.94f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
     bool open = ImGui::BeginPopupModal(id, NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
-    ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
     if (open) {
+        theme_trim(u);  // (the menus' violet panel and double frame: theme.h)
         ImGui::SetWindowFontScale(ui_font(ds.y) / ImGui::GetIO().FontGlobalScale);  // (the title page's scale differs)
         ImGui::PushTextWrapPos(0);
     }
@@ -193,7 +192,7 @@ static void update_window(bool ask) {  // ask: the one-time question too (the ma
         !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
         ImGui::OpenPopup("##updask");
     if (popup_begin("##updask", 820)) {  // the one-time question
-        ImGui::TextColored(THEME_GOLD, "Check for updates?");
+        theme_heading("Check for updates?");
         ImGui::Spacing();
         ImGui::TextUnformatted(RT_APP_NAME " can look for a new version each time it starts, and install it for you.");
         ImGui::TextDisabled("It asks git.onerag90.de which version is the newest. That request carries your IP address and "
@@ -214,7 +213,7 @@ static void update_window(bool ask) {  // ask: the one-time question too (the ma
         updater_status(&u);
         bool busy = u.state == UPD_DOWNLOADING || u.state == UPD_VERIFYING || u.state == UPD_INSTALLING || u.state == UPD_READY;
         if (u.state == UPD_AVAILABLE) {  // (the heading says what's new; 0.2.1 said it twice)
-            ImGui::TextColored(THEME_GOLD, "Version %s is available", u.version);
+            theme_heading("Version %s is available", u.version);
             ImGui::Spacing();
             if (updater_can_install())
                 ImGui::TextDisabled("You have %s. Update now downloads the new version and replaces the program files, then "
@@ -223,7 +222,7 @@ static void update_window(bool ask) {  // ask: the one-time question too (the ma
                 ImGui::TextDisabled("You have %s. This copy can't update itself (not a Windows release folder): download "
                                     "the new version from the release page.", FE3H_VERSION);
         } else {
-            ImGui::TextColored(THEME_GOLD, "Version %s", u.version);
+            theme_heading("Version %s", u.version);
             ImGui::Spacing();
             if (u.state == UPD_DOWNLOADING) {
                 ImGui::TextUnformatted("Downloading...");
@@ -952,7 +951,7 @@ static bool g_tip_test;  // (LARECOMP_LAUNCHER_SHOT=<frame>:tip)
 static bool aspect_prompt(void) {
     bool done = false;
     if (popup_begin("##aspect", 760)) {
-        ImGui::TextColored(THEME_GOLD, "How would you like to play?");
+        theme_heading("How would you like to play?");
         ImGui::Spacing();
         ImGui::TextDisabled("You can change this any time in Settings.");
         static const char *const b[] = {"Authentic 16:9", "Unlocked (fill the screen)"};
@@ -975,6 +974,7 @@ static bool menu_tip(void) {
         // the controller's home button first (what players reach for: the PS button on a DualSense), the combo second
         static const char *const home[] = {"Home button", "Xbox button", "PlayStation button"};  // (bind_label_family)
         static const char *const pad[] = {"Minus + Plus", "View + Menu", "Create + Options"};
+        theme_heading("Settings in game");
         ImGui::TextUnformatted(RT_APP_NAME " has its own menu for settings: video, audio, controls and more.");
         ImGui::Spacing();
         int fam = bind_label_family() % 3;
@@ -1079,10 +1079,10 @@ static SDL_Window *g_launcher_win;
 static bool g_files_deleted;  // set here: the start screen goes back to setting the game files up
 static const bool kSystemFonts = false;
 static void prelaunch_tab(float sc) {
-    const ImVec4 gold = THEME_GOLD;
+    const ImVec4 gold = THEME_GOLD;  // (progress and a newer version below)
     auto heading = [&](const char *t) {
         ImGui::PushFont(g_font_menu);
-        ImGui::TextColored(gold, "%s", t);
+        ImGui::TextColored(THEME_HEADING, "%s", t);
         ImGui::PopFont();
         ImGui::Separator();
         ImGui::Spacing();
@@ -1101,6 +1101,7 @@ static void prelaunch_tab(float sc) {
     static bool shot_del = getenv("LARECOMP_LAUNCHER_SHOT") && strstr(getenv("LARECOMP_LAUNCHER_SHOT"), ":askdelete");
     if (ImGui::Button("Delete game files") || shot_del) ImGui::OpenPopup("##delfiles"), shot_del = false;  // (test: :askdelete)
     if (ImGui::BeginPopupModal("##delfiles", NULL, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        theme_trim(sc);
         ImGui::PushFont(g_font_menu);
         ImGui::TextColored(ImVec4(1, 0.72f, 0.4f, 1), "Are you sure?");
         ImGui::PopFont();
@@ -1566,11 +1567,13 @@ extern "C" void launcher_run(const char *root) {
     // shrunk from the 160 px title's glyphs
     g_font_serif_ui = g_font_serif != g_font_title ? io.Fonts->AddFontFromFileTTF(serif, 64, NULL, ranges) : g_font_menu;
     ImGuiStyle &st = ImGui::GetStyle();
+    theme_colors(st);  // (pop-ups, the Game Files page: the menus' violet and gold)
+    st.FrameBorderSize = 1;
     st.Colors[ImGuiCol_Header] = ImVec4(0, 0, 0, 0);
     st.Colors[ImGuiCol_HeaderHovered] = ImVec4(1, 1, 1, 0.08f);
     st.Colors[ImGuiCol_HeaderActive] = ImVec4(1, 1, 1, 0.14f);
     st.Colors[ImGuiCol_NavCursor] = THEME_GOLD;
-    st.FrameRounding = st.WindowRounding = 10;
+    st.FrameRounding = 4, st.WindowRounding = 3;
 #ifdef __APPLE__
     ImGui_ImplSDL3_InitForMetal(win);
     ImGui_ImplMetal_Init(dev);
@@ -1910,12 +1913,12 @@ extern "C" void launcher_run(const char *root) {
                     pw = fminf(fmaxf(pw, ts.x + 96 * sc), ds.x - 32 * sc);
                     float ph_ = bar_y + 24 * sc + 26 * sc + line_h + 14 * sc + nnotes * line_h + 40 * sc;
                     ImVec2 a(o.x + (ds.x - pw) * 0.5f, o.y + (ds.y - ph_) * 0.5f), b(a.x + pw, a.y + ph_);
-                    fg->AddRectFilled(a, b, IM_COL32(13, 18, 31, 250), 14 * sc);
-                    fg->AddRect(a, b, THEME_GOLD_SOFT_U32, 14 * sc, 0, 1.5f * sc);
-                    fg->AddText(g_font_menu, tfs, ImVec2((a.x + b.x - ts.x) * 0.5f, a.y + 36 * sc), THEME_GOLD_U32, title);
+                    theme_panel(fg, a, b, sc);
+                    fg->AddText(g_font_menu, tfs, ImVec2((a.x + b.x - ts.x) * 0.5f, a.y + 36 * sc), THEME_HEADING_U32, title);
                     ImVec2 ba(a.x + 48 * sc, a.y + bar_y), bb(b.x - 48 * sc, a.y + bar_y + 24 * sc);
-                    fg->AddRectFilled(ba, bb, IM_COL32(255, 255, 255, 25), 12 * sc);
-                    if (f > 0) fg->AddRectFilled(ba, ImVec2(ba.x + (bb.x - ba.x) * f, bb.y), THEME_GOLD_U32, 12 * sc);
+                    fg->AddRectFilled(ba, bb, IM_COL32(255, 255, 255, 18), 2 * sc);
+                    fg->AddRect(ba, bb, THEME_TRIM_U32, 2 * sc, 0, sc);
+                    if (f > 0) fg->AddRectFilled(ba, ImVec2(ba.x + (bb.x - ba.x) * f, bb.y), THEME_GOLD_U32, 2 * sc);
                     ImVec2 ls = g_font_small->CalcTextSizeA(sfs, FLT_MAX, 0, line);
                     fg->AddText(g_font_small, sfs, ImVec2((a.x + b.x - ls.x) * 0.5f, bb.y + 26 * sc), IM_COL32(220, 216, 205, 255), line);
                     for (int i = 0; i < nnotes; i++) {
@@ -2136,12 +2139,12 @@ extern "C" void launcher_run(const char *root) {
                     pw = fminf(fmaxf(pw, ts.x + 96 * sc), ds.x - 32 * sc);
                     float ph = bar_y + 24 * sc + 26 * sc + line_h + (nnotes ? 14 * sc + nnotes * line_h : 0) + 40 * sc;
                     ImVec2 a(o.x + (ds.x - pw) * 0.5f, o.y + (ds.y - ph) * 0.5f), b(a.x + pw, a.y + ph);
-                    fg->AddRectFilled(a, b, IM_COL32(13, 18, 31, 250), 14 * sc);
-                    fg->AddRect(a, b, THEME_GOLD_SOFT_U32, 14 * sc, 0, 1.5f * sc);
-                    fg->AddText(g_font_menu, tfs, ImVec2((a.x + b.x - ts.x) * 0.5f, a.y + 36 * sc), THEME_GOLD_U32, title);
+                    theme_panel(fg, a, b, sc);
+                    fg->AddText(g_font_menu, tfs, ImVec2((a.x + b.x - ts.x) * 0.5f, a.y + 36 * sc), THEME_HEADING_U32, title);
                     ImVec2 ba(a.x + 48 * sc, a.y + bar_y), bb(b.x - 48 * sc, a.y + bar_y + 24 * sc);
-                    fg->AddRectFilled(ba, bb, IM_COL32(255, 255, 255, 25), 12 * sc);
-                    if (f > 0) fg->AddRectFilled(ba, ImVec2(ba.x + (bb.x - ba.x) * f, bb.y), THEME_GOLD_U32, 12 * sc);
+                    fg->AddRectFilled(ba, bb, IM_COL32(255, 255, 255, 18), 2 * sc);
+                    fg->AddRect(ba, bb, THEME_TRIM_U32, 2 * sc, 0, sc);
+                    if (f > 0) fg->AddRectFilled(ba, ImVec2(ba.x + (bb.x - ba.x) * f, bb.y), THEME_GOLD_U32, 2 * sc);
                     char line[200];
                     snprintf(line, sizeof line, "%s   %d%%", test_busy ? "Setting up the game files..." : job.c_str(),
                              (int)(f * 100));

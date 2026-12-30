@@ -4,6 +4,8 @@
 // screen's own page (bars, ribbon) is launcher_skin.h.
 #pragma once
 #include "imgui.h"
+#include <stdarg.h>
+#include <stdio.h>
 
 // gold: the selected tab's underline, selection borders, the focus bar; bright: a changed value; dim: the outer frame
 #define THEME_GOLD ImVec4(0.886f, 0.773f, 0.478f, 1)            // #e2c57a
@@ -55,4 +57,70 @@ static inline float theme_key_chip(ImDrawList *dl, ImFont *font, float size, ImV
     dl->AddRect(at, ImVec2(at.x + w, at.y + h), THEME_FRAME_OUTER_U32, h * 0.5f, 0, h > 20 ? 1.5f : 1.0f);
     dl->AddText(font, size, ImVec2(at.x + (w - ts.x) * 0.5f, at.y + (h - ts.y) * 0.5f), IM_COL32(236, 217, 162, 255), name);
     return w;
+}
+
+// A pop-up's or page's heading: cream text, a gold rule fading out under it, a little space
+static inline void theme_heading(const char *fmt, ...) {
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    ImGui::TextColored(THEME_HEADING, "%s", buf);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x, h = ImGui::GetFontSize() * 0.05f;
+    if (h < 1) h = 1;
+    ImGui::GetWindowDrawList()->AddRectFilledMultiColor(ImVec2(p.x, p.y + 2), ImVec2(p.x + w, p.y + 2 + h), THEME_GOLD_U32,
+                                                        IM_COL32(226, 197, 122, 0), IM_COL32(226, 197, 122, 0), THEME_GOLD_U32);
+    ImGui::Dummy(ImVec2(0, h + ImGui::GetFontSize() * 0.4f));
+}
+
+// A panel drawn straight into a draw list (the progress overlays): the window's violet in the double frame
+static inline void theme_panel(ImDrawList *dl, ImVec2 a, ImVec2 b, float scale) {
+    dl->AddRectFilled(a, b, IM_COL32(28, 21, 52, 250));
+    float o = 0.5f * scale, in = 6 * scale;
+    dl->AddRect(ImVec2(a.x + o, a.y + o), ImVec2(b.x - o, b.y - o), THEME_FRAME_OUTER_U32, 0, 0, scale);
+    dl->AddRect(ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in), THEME_TRIM_U32, 0, 0, scale);
+}
+
+// The menus' colours on an ImGui style (the in-game menu's style_init, and the start screen's own style for its
+// pop-ups and pages): violet frames and buttons with a darker gold edge, gold for focus and checks
+static inline void theme_colors(ImGuiStyle &s) {
+    ImVec4 *c = s.Colors;
+    c[ImGuiCol_WindowBg] = THEME_WINDOW;
+    c[ImGuiCol_ChildBg] = THEME_CHILD;
+    c[ImGuiCol_PopupBg] = THEME_POPUP;
+    c[ImGuiCol_Text] = THEME_TEXT;
+    c[ImGuiCol_TextDisabled] = THEME_QUIET;
+    c[ImGuiCol_Border] = THEME_SEPARATOR;
+    c[ImGuiCol_FrameBg] = THEME_FRAME;
+    c[ImGuiCol_FrameBgHovered] = THEME_HOVER;
+    c[ImGuiCol_FrameBgActive] = THEME_ACTIVE;
+    c[ImGuiCol_Button] = THEME_FRAME;
+    c[ImGuiCol_ButtonHovered] = THEME_HOVER;
+    c[ImGuiCol_ButtonActive] = THEME_ACTIVE;
+    c[ImGuiCol_Header] = THEME_HOVER;
+    c[ImGuiCol_HeaderHovered] = THEME_ACTIVE;
+    c[ImGuiCol_HeaderActive] = THEME_ACTIVE;
+    // text-only tabs: the selected one has a gold underline (menu.mm tabs_body), the others quiet text
+    c[ImGuiCol_Tab] = c[ImGuiCol_TabSelected] = c[ImGuiCol_TabDimmed] = c[ImGuiCol_TabDimmedSelected] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_TabHovered] = ImVec4(1, 1, 1, 0.06f);
+    c[ImGuiCol_TabSelectedOverline] = c[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_CheckMark] = THEME_GOLD;
+    c[ImGuiCol_SliderGrab] = THEME_GOLD_DIM;
+    c[ImGuiCol_SliderGrabActive] = THEME_GOLD;
+    c[ImGuiCol_NavCursor] = THEME_GOLD;
+    c[ImGuiCol_Separator] = THEME_SEPARATOR;
+    c[ImGuiCol_PlotHistogram] = THEME_GOLD;  // (progress bars)
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.02f, 0.01f, 0.05f, 0.55f);
+    c[ImGuiCol_TableRowBgAlt] = ImVec4(1, 1, 1, 0.03f);
+    // tables (Controls' bindings) and scrollbars in the panel's violet, not ImGui's grey
+    c[ImGuiCol_TableHeaderBg] = THEME_FRAME;
+    c[ImGuiCol_TableBorderStrong] = THEME_SEPARATOR;
+    c[ImGuiCol_TableBorderLight] = ImVec4(0.435f, 0.365f, 0.200f, 0.45f);
+    c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_ScrollbarGrab] = THEME_HOVER;
+    c[ImGuiCol_ScrollbarGrabHovered] = THEME_ACTIVE;
+    c[ImGuiCol_ScrollbarGrabActive] = THEME_GOLD_DIM;
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = c[ImGuiCol_WindowBg];
 }

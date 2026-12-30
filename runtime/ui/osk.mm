@@ -177,8 +177,9 @@ void osk_draw(ImFont *big, float scale) {
         finish(-1);
         return;
     }
+    theme_trim(scale);
     ImGui::PushFont(big);
-    ImGui::TextColored(THEME_GOLD, "%s", s.title);
+    theme_heading("%s", s.title);
     ImGui::PopFont();
     int max = (int)(s.size < sizeof s.text ? s.size : sizeof s.text) - 1;
     int r = cancel ? -1 : osk_keys(s.text, sizeof s.text, max, s.appearing, scale, big);
