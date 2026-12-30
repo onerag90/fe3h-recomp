@@ -297,10 +297,10 @@ Nothing owned by Nintendo is ever committed: no game files, no extracted or gene
   zlib decompression for resource loading (`third_party/libdeflate/COPYING`).
 - **[Ryujinx](https://ryujinx.app)** (MIT): the audio renderer's reverb, I3DL2 reverb and auxiliary send / return
   are ports of its implementation (`third_party/ryujinx/LICENSE.txt`).
-- **[EB Garamond](https://github.com/georgd/EB-Garamond)** by Georg Duffner: the start screen's title (SIL Open Font License
-  1.1, `third_party/fonts/EBGaramond/OFL.txt`).
-- **[Baloo 2](https://github.com/EkType/Baloo2)** by Ek Type: the start screen's and menus' text (SIL Open Font License
-  1.1, `third_party/fonts/Baloo2/OFL.txt`).
+- **[EB Garamond](https://github.com/georgd/EB-Garamond)** by Georg Duffner: the start screen's title and menu bars, and the
+  menus' titles, tabs and rows (SIL Open Font License 1.1, `third_party/fonts/EBGaramond/OFL.txt`).
+- **[Source Sans 3](https://github.com/adobe-fonts/source-sans)** by Adobe: the start screen's and menus' text (SIL Open
+  Font License 1.1, `third_party/fonts/SourceSans3/OFL.txt`).
 - **[AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR)** (MIT) and
   **[SMAA](https://github.com/iryoku/smaa)** (MIT), as used by LAS.
 - **Temporal upscalers** by Jack (ImJacksLackOfBeetus): AMD FSR 3 / FSR 4 and NVIDIA DLSS, the crash guard and the

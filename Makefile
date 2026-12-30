@@ -460,9 +460,9 @@ dist:
 	mkdir -p "$(DIST)/dlss-src" && cp runtime/dlss/fe3h_dlss.c runtime/dlss/fe3h_dlss.h runtime/dlss/msvc_shim.c \
 	    runtime/dlss/sys.h "$(DIST)/dlss-src/"  # (our bridge's source: Get NVIDIA DLSS builds it on the player's PC)
 	cp docs/icon/icon_1024.png "$(DIST)/icon.png"
-	cp third_party/fonts/Baloo2/Baloo2-SemiBold.ttf "$(DIST)/"  # (start screen font, OFL)
-	cp third_party/fonts/Baloo2/OFL.txt "$(DIST)/Baloo2-OFL.txt"
-	cp third_party/fonts/EBGaramond/EBGaramond12-Regular.ttf "$(DIST)/"  # (menu and start screen font, OFL)
+	cp third_party/fonts/SourceSans3/SourceSans3-Regular.ttf "$(DIST)/"  # (start screen and menu text, OFL)
+	cp third_party/fonts/SourceSans3/OFL.txt "$(DIST)/SourceSans3-OFL.txt"
+	cp third_party/fonts/EBGaramond/EBGaramond12-Regular.ttf "$(DIST)/"  # (titles, tabs and menu rows, OFL)
 	cp third_party/fonts/EBGaramond/OFL.txt "$(DIST)/EBGaramond-OFL.txt"
 	cp README.md CHANGELOG.md LICENSE "$(DIST)/"  # (licenses and source links of the bundled components: README "License")
 	tools/third_party_notices.sh "$(DIST)/THIRD-PARTY-NOTICES.txt"  # (MIT code built in: Ryujinx, FSR 1, SMAA, Dear ImGui, VMA, XeSS headers)

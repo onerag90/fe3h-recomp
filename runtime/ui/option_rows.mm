@@ -62,8 +62,12 @@ static int row(const char *label, const std::string &value, bool changed, const 
     float pad = 16 * g_scale, aw = fs * 0.42f, gap = fs * 0.55f;
     (void)upper;
     std::string t = label;
-    bool stacked = choice_width > 0 &&
-                   2 * pad + ImGui::CalcTextSize(t.c_str()).x + gap + 2 * (aw + gap) + choice_width > w;
+    // the label and value in the serif (theme.h), a little smaller than the body text; the row's height stays the
+    // body font's. lf / ls: their font and size; tw(): their width.
+    ImFont *lf = theme_serif() ? theme_serif() : ImGui::GetFont();
+    float ls = theme_serif() ? fs * THEME_SERIF_ROW : fs;
+    auto tw = [&](const char *x) { return lf->CalcTextSizeA(ls, FLT_MAX, 0, x).x; };
+    bool stacked = choice_width > 0 && 2 * pad + tw(t.c_str()) + gap + 2 * (aw + gap) + choice_width > w;
     float h = fs * (stacked ? 3.1f : 1.9f);
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));  // (the row's own border shows the selection)
     bool clicked = ImGui::InvisibleButton("##row", ImVec2(w, h), ImGuiButtonFlags_EnableNav);
@@ -111,14 +115,14 @@ static int row(const char *label, const std::string &value, bool changed, const 
     } else {
         dl->AddLine(ImVec2(p.x, q.y - 0.5f), ImVec2(q.x, q.y - 0.5f), THEME_ROW_LINE_U32, 1.0f);  // (the hairline)
     }
-    float ty = p.y + fs * 0.45f;
+    float ty = p.y + fs * 0.45f, tyl = ty + (fs - ls) * 0.5f;  // (tyl: the serif centred on the body text's line)
     ImU32 label_col = off ? IM_COL32(118, 112, 128, 255) : sel ? THEME_TEXT_SEL_U32 : THEME_TEXT_U32;  // (greyed: dim)
-    dl->AddText(ImVec2(p.x + pad, ty), label_col, t.c_str());
-    if (stacked) ty += fs * 1.2f;
+    dl->AddText(lf, ls, ImVec2(p.x + pad, tyl), label_col, t.c_str());
+    if (stacked) ty += fs * 1.2f, tyl += fs * 1.2f;
     float right = p.x + w - pad;  // (the value's right edge)
     if (arrows && !value.empty() && sel) {  // ‹ value ›, drawn (the fonts have no arrow glyphs); a click on one steps
         float cy = ty + fs * 0.52f;
-        float rx = right - aw, lx = rx - gap - ImGui::CalcTextSize(value.c_str()).x - gap - aw;
+        float rx = right - aw, lx = rx - gap - tw(value.c_str()) - gap - aw;
         ImU32 ac = off ? IM_COL32(118, 112, 128, 255) : THEME_SEL_EDGE_U32;
         float th = fs > 24 ? 2.0f * fs / 24 : 2.0f;  // (chevrons, as the mockup's ‹ ›)
         dl->AddLine(ImVec2(lx + aw * 0.8f, cy - aw * 0.75f), ImVec2(lx + aw * 0.1f, cy), ac, th);
@@ -135,8 +139,8 @@ static int row(const char *label, const std::string &value, bool changed, const 
         right = rx - gap;
     }
     if (!value.empty()) {
-        float vw = ImGui::CalcTextSize(value.c_str()).x, vx = right - vw;
-        dl->AddText(ImVec2(vx, ty), off ? IM_COL32(118, 112, 128, 255) : changed ? THEME_GOLD_BRIGHT_U32
+        float vw = tw(value.c_str()), vx = right - vw;
+        dl->AddText(lf, ls, ImVec2(vx, tyl), off ? IM_COL32(118, 112, 128, 255) : changed ? THEME_GOLD_BRIGHT_U32
                                                                        : sel ? THEME_TEXT_SEL_U32 : THEME_TEXT_DIM_U32,
                     value.c_str());
     }
@@ -155,7 +159,10 @@ bool opt_choice(const char *label, int *v, const char *const *names, int n, int 
     int cur = *v >= 0 && *v < n ? *v : 0;
     float choice_width = 0;
     if (fit)
-        for (int i = 0; i < n; ++i) choice_width = ImMax(choice_width, ImGui::CalcTextSize(names[i]).x);
+        for (int i = 0; i < n; ++i)  // (in the font row() draws the value in)
+            choice_width = ImMax(choice_width, theme_serif() ? theme_serif()->CalcTextSizeA(ImGui::GetFontSize() * THEME_SERIF_ROW,
+                                                                                            FLT_MAX, 0, names[i]).x
+                                                             : ImGui::CalcTextSize(names[i]).x);
     int step = row(label, names[cur], cur != def, desc, true, true, choice_width);
     if (!step) return false;
     int nv = cur + (step == 2 ? 1 : step);
@@ -261,13 +268,14 @@ void opt_end(void) {
         dl->AddRect(ImVec2(a.x + 0.5f, a.y + 0.5f), ImVec2(a.x + sz.x - 0.5f, a.y + sz.y - 0.5f), THEME_TRIM_U32, 0, 0, 1.0f);
         dl->PopClipRect();
     }
-    if (!g_title_shown.empty()) {
-        float tfs = ImGui::GetFontSize() * 1.3f;
+    if (!g_title_shown.empty()) {  // (in the serif, when there is one)
+        ImFont *tf = theme_serif() ? theme_serif() : ImGui::GetFont();
+        float tfs = ImGui::GetFontSize() * (theme_serif() ? 1.4f : 1.3f);
         ImVec2 tp = ImGui::GetCursorScreenPos();
         float tw = ImGui::GetContentRegionAvail().x;
         ImDrawList *dl = ImGui::GetWindowDrawList();
-        dl->AddText(ImGui::GetFont(), tfs, tp, THEME_HEADING_U32, g_title_shown.c_str(), NULL, tw);
-        ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(tfs, FLT_MAX, tw, g_title_shown.c_str());
+        dl->AddText(tf, tfs, tp, THEME_HEADING_U32, g_title_shown.c_str(), NULL, tw);
+        ImVec2 ts = tf->CalcTextSizeA(tfs, FLT_MAX, tw, g_title_shown.c_str());
         float ry = tp.y + ts.y + 8 * g_scale;
         dl->AddRectFilledMultiColor(ImVec2(tp.x, ry), ImVec2(tp.x + tw, ry + (g_scale > 1 ? g_scale : 1)), THEME_GOLD_U32,
                                     IM_COL32(226, 197, 122, 0), IM_COL32(226, 197, 122, 0), THEME_GOLD_U32);

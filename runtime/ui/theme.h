@@ -59,6 +59,33 @@ static inline float theme_key_chip(ImDrawList *dl, ImFont *font, float size, ImV
     return w;
 }
 
+// The serif (EB Garamond) for headings, tabs and row labels, beside the body font (Source Sans 3). Each ImGui context
+// (the start screen's, the in-game menu's) builds its own fonts, so each registers its two serifs where it loads them:
+// `body` at the body font's own size (pushed for tabs), `big` at twice it (window titles). Shared across files
+// (inline, not static: one copy), looked up by the current context; NULL when none is registered (callers fall back
+// to the current font).
+struct ThemeSerif { ImFont *body, *big; };
+inline ThemeSerif &theme_serif_slot(ImGuiContext *c, bool claim) {
+    static ImGuiContext *ctx[4];
+    static ThemeSerif fonts[4];
+    static int next;
+    for (int i = 0; i < 4; i++)
+        if (ctx[i] == c) return fonts[i];
+    static ThemeSerif none;
+    if (!claim) return none = ThemeSerif{NULL, NULL};
+    int i = next++ % 4;  // (contexts come and go - the start screen's is rebuilt each visit: the oldest slot is reused)
+    ctx[i] = c, fonts[i] = ThemeSerif{NULL, NULL};
+    return fonts[i];
+}
+inline void theme_set_serif(ImFont *body, ImFont *big) {
+    theme_serif_slot(ImGui::GetCurrentContext(), true) = ThemeSerif{body, big ? big : body};
+}
+inline ImFont *theme_serif(void) { return theme_serif_slot(ImGui::GetCurrentContext(), false).body; }
+inline ImFont *theme_serif_big(void) { return theme_serif_slot(ImGui::GetCurrentContext(), false).big; }
+// EB Garamond's size for text that should sit beside the body font (Source Sans 3) at the body size fs: the mockups'
+// 21 px Garamond rows over 17 px Source Sans text, in ImGui's line-height pixels
+#define THEME_SERIF_ROW 0.93f
+
 // A pop-up's or page's heading: cream text, a gold rule fading out under it, a little space
 static inline void theme_heading(const char *fmt, ...) {
     char buf[256];
@@ -66,7 +93,13 @@ static inline void theme_heading(const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    ImGui::TextColored(THEME_HEADING, "%s", buf);
+    if (ImFont *serif = theme_serif()) {  // (in the serif at 1.3x the body size, when the context has one)
+        float fs = ImGui::GetFontSize() * 1.3f, w = ImGui::GetContentRegionAvail().x;
+        ImVec2 at = ImGui::GetCursorScreenPos(), ts = serif->CalcTextSizeA(fs, FLT_MAX, w, buf);
+        ImGui::GetWindowDrawList()->AddText(serif, fs, at, THEME_HEADING_U32, buf, NULL, w);
+        ImGui::Dummy(ImVec2(ts.x, ts.y));
+    } else
+        ImGui::TextColored(THEME_HEADING, "%s", buf);
     ImVec2 p = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x, h = ImGui::GetFontSize() * 0.05f;
     if (h < 1) h = 1;
@@ -124,3 +157,4 @@ static inline void theme_colors(ImGuiStyle &s) {
     c[ImGuiCol_ScrollbarGrabActive] = THEME_GOLD_DIM;
     c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = c[ImGuiCol_WindowBg];
 }
+

@@ -136,7 +136,9 @@ extern "C" float ui_scale(float h) { return ui_base(h) * ui_user(); }
 // Body text in px: 27 x ui_scale where that is larger, else 0.2.2's size (39 px x h / 1080) up to 29 px. So the
 // Steam Deck (800 lines: 29 px) and small windows keep 0.2.2's text, which was checked on a Deck, until a Deck has seen
 // the new sizes (they'd be 20 px there); 1440p and up (seen at 1440p: 31 px) get the new ones; 1080p 29 px.
-extern "C" float ui_body_px(float h) { return ui_user() * fmaxf(27.0f * ui_base(h), fminf(39.0f * h / 1080.0f, 29.0f)); }
+// (x 0.8: the sizes were chosen for Baloo 2, whose letters are small for its line height; Source Sans 3's capitals
+// match them at 80 % - 2026-12 redesign)
+extern "C" float ui_body_px(float h) { return 0.8f * ui_user() * fmaxf(27.0f * ui_base(h), fminf(39.0f * h / 1080.0f, 29.0f)); }
 // io.FontGlobalScale that makes the small font that size
 static float ui_font(float h) { return ui_body_px(h) / (g_font_small ? g_font_small->FontSize : 13.0f); }
 
@@ -1081,7 +1083,7 @@ static const bool kSystemFonts = false;
 static void prelaunch_tab(float sc) {
     const ImVec4 gold = THEME_GOLD;  // (progress and a newer version below)
     auto heading = [&](const char *t) {
-        ImGui::PushFont(g_font_menu);
+        ImGui::PushFont(theme_serif_big() ? theme_serif_big() : g_font_menu);
         ImGui::TextColored(THEME_HEADING, "%s", t);
         ImGui::PopFont();
         ImGui::Separator();
@@ -1522,16 +1524,18 @@ extern "C" void launcher_run(const char *root) {
     // fonts belong to this context: back here via "Title screen" (in-place reboot) the previous run's are gone with
     // its context, so load them again (a stale pointer here aborted in PushFont - user, 0.1 RC)
     g_font_small = g_font_menu = g_font_title = g_font_serif = g_font_serif_ui = NULL;
-    // Baloo 2 SemiBold (OFL, shipped: third_party/fonts/Baloo2) - rounded, game-like; it runs small, hence the sizes
-    char baloo[1024];
-    std::string own = rt_resource("Baloo2-SemiBold.ttf", "third_party/fonts/Baloo2/Baloo2-SemiBold.ttf", baloo, sizeof baloo) ? baloo : "";
+    // Source Sans 3 (OFL, shipped: third_party/fonts/SourceSans3) - the body text since the 2026-12 redesign (Baloo 2
+    // before); it has Cyrillic of its own
+    char ss3[1024];
+    std::string own = rt_resource("SourceSans3-Regular.ttf", "third_party/fonts/SourceSans3/SourceSans3-Regular.ttf", ss3,
+                                  sizeof ss3) ? ss3 : "";
     const char *fonts[] = {getenv("LARECOMP_LAUNCHER_FONT") ? getenv("LARECOMP_LAUNCHER_FONT") : "",  // (test)
                            own.c_str(), "fonts/nintendo_udsgr_std_003.ttf", "/System/Library/Fonts/Avenir Next.ttc",
                            "/System/Library/Fonts/Helvetica.ttc", "C:/Windows/Fonts/segoeui.ttf"};
     static const ImWchar ranges[] = {0x20, 0xFF, 0x0400, 0x04FF, 0x2039, 0x203A, 0x2192, 0x2192, 0x2713, 0x2713, 0x25B8, 0x25B8, 0};  // + Cyrillic ‹ › → ✓ ▸
-    // Cyrillic (folder names, mod names - #25): Baloo 2 has none, so it comes from a system font, merged in at 77% of
-    // Baloo 2's size (Segoe UI at the start screen's plain system-font size came out ~1.35x too small next to Baloo 2's
-    // capitals at 1440p - 2026-11-25; baselines line up on their own)
+    // Cyrillic (folder names, mod names - #25) for a test font without it (LARECOMP_LAUNCHER_FONT): from a system font,
+    // merged in at 77% of the font's size (Segoe UI at the plain system-font size came out ~1.35x too small next to
+    // Baloo 2's capitals at 1440p - 2026-11-25; baselines line up on their own)
     static const ImWchar cyrillic[] = {0x0400, 0x04FF, 0};
     const char *cyr = NULL;
     for (const char *p : {"C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/tahoma.ttf", "/System/Library/Fonts/Helvetica.ttc",
@@ -1552,11 +1556,19 @@ extern "C" void launcher_run(const char *root) {
     };
     for (const char *p : fonts) {
         if (g_font_menu || !*p || !file_exists(p)) continue;
-        bool b2 = p == own.c_str() || getenv("LARECOMP_LAUNCHER_FONT");
-        g_font_small = add_font(p, 30, b2, 1.75f);
-        g_font_menu = add_font(p, 52, b2, 1.85f);
-        g_font_title = add_font(p, 92, b2, 2.3f);
-        if (b2) fprintf(stderr, "[launcher] Cyrillic: %s\n", cyr ? cyr : "no system font with it found");
+        bool mine = p == own.c_str(), test = getenv("LARECOMP_LAUNCHER_FONT") && p == fonts[0];
+        if (mine) {  // (built at about the sizes they're drawn at, 1440p; Cyrillic and the arrows are in the font)
+            static const ImWchar ss3_ranges[] = {0x20, 0xFF, 0x0400, 0x04FF, 0x2039, 0x203A, 0x2192, 0x2192, 0x2713, 0x2713,
+                                                 0x25B8, 0x25B8, 0};
+            g_font_small = io.Fonts->AddFontFromFileTTF(p, 44, NULL, ss3_ranges);
+            g_font_menu = io.Fonts->AddFontFromFileTTF(p, 80, NULL, ss3_ranges);
+            g_font_title = io.Fonts->AddFontFromFileTTF(p, 170, NULL, ss3_ranges);
+            continue;
+        }
+        g_font_small = add_font(p, 30, test, 1.75f);
+        g_font_menu = add_font(p, 52, test, 1.85f);
+        g_font_title = add_font(p, 92, test, 2.3f);
+        if (test) fprintf(stderr, "[launcher] Cyrillic: %s\n", cyr ? cyr : "no system font with it found");
     }
     if (!g_font_menu) g_font_small = g_font_menu = g_font_title = io.Fonts->AddFontDefault();
     // the title's serif: EB Garamond (OFL, shipped: third_party/fonts/EBGaramond), close to the game's own lettering
@@ -1566,6 +1578,12 @@ extern "C" void launcher_run(const char *root) {
     // and at the size of the start screen's bars and ribbon (24 / 20 units: 48 / 40 px at 1440p), so they aren't
     // shrunk from the 160 px title's glyphs
     g_font_serif_ui = g_font_serif != g_font_title ? io.Fonts->AddFontFromFileTTF(serif, 64, NULL, ranges) : g_font_menu;
+    // and for Settings / Game Files (theme.h): at the body font's size, and 1.53x it for the window titles
+    if (g_font_serif != g_font_title)
+        theme_set_serif(io.Fonts->AddFontFromFileTTF(serif, g_font_small->FontSize, NULL, ranges),
+                        io.Fonts->AddFontFromFileTTF(serif, g_font_small->FontSize * 1.53f, NULL, ranges));
+    else
+        theme_set_serif(NULL, NULL);
     ImGuiStyle &st = ImGui::GetStyle();
     theme_colors(st);  // (pop-ups, the Game Files page: the menus' violet and gold)
     st.FrameBorderSize = 1;
@@ -1944,7 +1962,7 @@ extern "C" void launcher_run(const char *root) {
                 ImGui::PopStyleVar(2);
                 ImGui::PopStyleColor();
                 ImGui::PushFont(g_font_small);
-                ImGui::PushFont(g_font_menu);
+                ImGui::PushFont(theme_serif_big() ? theme_serif_big() : g_font_menu);  // (the title in the serif)
                 ImGui::TextColored(THEME_HEADING, "Settings");
                 ImGui::PopFont();
                 bool back;
@@ -1994,7 +2012,7 @@ extern "C" void launcher_run(const char *root) {
                 ImGui::PopStyleVar(2);
                 ImGui::PopStyleColor();
                 ImGui::PushFont(g_font_small);
-                ImGui::PushFont(g_font_menu);
+                ImGui::PushFont(theme_serif_big() ? theme_serif_big() : g_font_menu);
                 ImGui::TextColored(THEME_HEADING, "Game Files");
                 ImGui::PopFont();
                 bool back = false;

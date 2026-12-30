@@ -372,7 +372,7 @@ void menu_apply_window_requests(void *win) {
 static bool g_inited;
 static ImGuiContext *g_ctx;  // ours: the start screen (back to it after a reboot) has its own context
 static ImFont *g_font, *g_font_big;
-static ImFont *g_menu_font, *g_menu_font_big;  // the menu window (Baloo 2); everything else keeps g_font
+static ImFont *g_menu_font, *g_menu_font_big;  // the menu window (Source Sans 3); everything else keeps g_font
 static int g_tab, g_tab_request = -2;  // (-2: no request; -1 is the Prelaunch tab)
 static int g_focus_tab = -99;  // put the nav cursor on this tab next frame (-100: the selected one; -99: none)
 static int g_focus_frames;
@@ -491,14 +491,22 @@ static void load_fonts(ImGuiIO &io) {
             if (g_font_big) merge_korean(io, 56);  // (the name entry's font)
         }
     }
-    // the menu window itself: Baloo 2 SemiBold, as on the start screen (shipped, OFL), at its Settings window's sizes; the
-    // FPS counter, overlays and on-screen keyboard keep the fonts above
-    char baloo[1024];
-    if (const char *f = getenv("LARECOMP_MENU_FONT")) strlcpy(baloo, f, sizeof baloo);  // (test) another weight / face
-    if (getenv("LARECOMP_MENU_FONT") || rt_resource("Baloo2-SemiBold.ttf", "third_party/fonts/Baloo2/Baloo2-SemiBold.ttf", baloo, sizeof baloo)) {
-        g_menu_font = io.Fonts->AddFontFromFileTTF(baloo, 39, &cfg);
-        g_menu_font_big = io.Fonts->AddFontFromFileTTF(baloo, 72, &cfg);
+    // the menu window itself: Source Sans 3 (shipped, OFL), as on the start screen, at its Settings window's sizes; the
+    // FPS counter, overlays and on-screen keyboard keep the fonts above. Headings, tabs and row labels: EB Garamond
+    // (theme_set_serif; its sizes against the body's: theme.h)
+    char body[1024];
+    if (const char *f = getenv("LARECOMP_MENU_FONT")) strlcpy(body, f, sizeof body);  // (test) another weight / face
+    if (getenv("LARECOMP_MENU_FONT") ||
+        rt_resource("SourceSans3-Regular.ttf", "third_party/fonts/SourceSans3/SourceSans3-Regular.ttf", body, sizeof body)) {
+        g_menu_font = io.Fonts->AddFontFromFileTTF(body, 39, &cfg, io.Fonts->GetGlyphRangesCyrillic());
+        g_menu_font_big = io.Fonts->AddFontFromFileTTF(body, 72, &cfg, io.Fonts->GetGlyphRangesCyrillic());
     }
+    char serif[1024];
+    if (rt_resource("EBGaramond12-Regular.ttf", "third_party/fonts/EBGaramond/EBGaramond12-Regular.ttf", serif, sizeof serif))
+        theme_set_serif(io.Fonts->AddFontFromFileTTF(serif, 39, &cfg, io.Fonts->GetGlyphRangesCyrillic()),
+                        io.Fonts->AddFontFromFileTTF(serif, 60, &cfg, io.Fonts->GetGlyphRangesCyrillic()));
+    else
+        theme_set_serif(NULL, NULL);
     if (!g_font) g_font = io.Fonts->AddFontDefault();
     if (!g_font_big) g_font_big = g_font;
     if (!g_menu_font || !g_menu_font_big) g_menu_font = g_font, g_menu_font_big = g_font_big;
@@ -1436,7 +1444,10 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
             bool focus_here = g_focus_tab == t.id || (g_focus_tab == -100 && t.id == g_tab);
             bool shown = g_tab == t.id;  // (selected: light gold text and the underline; others quiet)
             ImGui::PushStyleColor(ImGuiCol_Text, shown || lit ? THEME_GOLD_BRIGHT : THEME_QUIET);
+            ImFont *serif = theme_serif();  // (the tab's name in the serif; its page in the body font)
+            if (serif) ImGui::PushFont(serif);
             bool open = ImGui::BeginTabItem(lbl, NULL, f);
+            if (serif) ImGui::PopFont();
             ImGui::PopStyleColor(lit ? 4 : 2);
             if (open) {
                 ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
@@ -1733,7 +1744,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         float band_h = 0;                              // the title-row height, in screen px
         ImVec2 x_min;                                  // the close X's screen rect (excluded from the band)
         float x_size = 0;
-        ImGui::PushFont(g_font_big);
+        ImGui::PushFont(theme_serif_big() ? theme_serif_big() : g_font_big);  // (the title in the serif)
         ImGui::TextColored(THEME_HEADING, "Settings");
         band_h = ImGui::GetTextLineHeight();
         g_menu_band_h = (band_tl.y + band_h) - g_menu_pos.y;  // window top edge down through the title row — clamp's upper bound

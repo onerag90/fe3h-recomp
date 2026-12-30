@@ -44,8 +44,8 @@ cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gameli
 cp third_party/libdeflate/COPYING "$C/Resources/libdeflate-LICENSE.txt"
 cp docs/icon/icon.icns "$C/Resources/icon.icns"
 cp docs/icon/icon_1024.png "$C/Resources/icon.png"  # (window / Dock icon at run time)
-cp third_party/fonts/Baloo2/Baloo2-SemiBold.ttf "$C/Resources/Baloo2-SemiBold.ttf"  # (start screen; OFL, README "License")
-cp third_party/fonts/Baloo2/OFL.txt "$C/Resources/Baloo2-OFL.txt"
+cp third_party/fonts/SourceSans3/SourceSans3-Regular.ttf "$C/Resources/SourceSans3-Regular.ttf"  # (text; OFL, README "License")
+cp third_party/fonts/SourceSans3/OFL.txt "$C/Resources/SourceSans3-OFL.txt"
 cp third_party/fonts/EBGaramond/EBGaramond12-Regular.ttf "$C/Resources/EBGaramond12-Regular.ttf"  # (menus; OFL)
 cp third_party/fonts/EBGaramond/OFL.txt "$C/Resources/EBGaramond-OFL.txt"
 

@@ -47,8 +47,10 @@ rm -rf "$APPDIR" && mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib"
 cp "$B/fe3hrecomp" "$APPDIR/usr/bin/"
 llvm-strip --strip-debug "$APPDIR/usr/bin/fe3hrecomp"  # (symbols stay: crash backtraces name functions)
 cp docs/icon/icon_1024.png "$APPDIR/usr/bin/icon.png"
-cp third_party/fonts/Baloo2/Baloo2-SemiBold.ttf "$APPDIR/usr/bin/"  # (start screen font, OFL)
-cp third_party/fonts/Baloo2/OFL.txt "$APPDIR/usr/bin/Baloo2-OFL.txt"
+cp third_party/fonts/SourceSans3/SourceSans3-Regular.ttf "$APPDIR/usr/bin/"  # (start screen and menu text, OFL)
+cp third_party/fonts/SourceSans3/OFL.txt "$APPDIR/usr/bin/SourceSans3-OFL.txt"
+cp third_party/fonts/EBGaramond/EBGaramond12-Regular.ttf "$APPDIR/usr/bin/"  # (titles, tabs and menu rows, OFL)
+cp third_party/fonts/EBGaramond/OFL.txt "$APPDIR/usr/bin/EBGaramond-OFL.txt"
 cp README.md LICENSE "$APPDIR/usr/bin/"  # (licenses and source links of the bundled components: README "License")
 tools/third_party_notices.sh "$APPDIR/usr/bin/THIRD-PARTY-NOTICES.txt"  # (MIT code built in: Ryujinx, FSR 1, SMAA, Dear ImGui)
 [ -d "$L/helper/lasgen" ] || { echo "no game code generator helper: tools/linux/gen_helper.sh $ARCH first"; exit 1; }
