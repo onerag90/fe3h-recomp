@@ -30,6 +30,7 @@
 #include "osk.h"
 #include "pad_nav.h"
 #include "theme.h"
+#include "launcher_skin.h"
 #ifdef __APPLE__
 #include "imgui_impl_metal.h"
 #else
@@ -113,6 +114,7 @@ extern "C" const char *launcher_version(void) { return FE3H_VERSION; }  // (for 
 
 // ------------------------------------------------------------------ UI size
 static ImFont *g_font_title, *g_font_menu, *g_font_small, *g_font_serif;
+static ImFont *g_font_serif_ui;  // the start screen's bars, ribbon (EB Garamond at a size near theirs)
 // Windows, popups and the Settings / Game Files pages (the title page's art follows the window's height instead): 1 at
 // 1080 lines, then half the growth (1440p 1.17, 4K 1.5); below 1080 with the window. Until 0.2.2 they grew with the
 // height from 720 lines up and were about twice the size they needed at 1440p. LARECOMP_UI_SCALE=<0.5..3> multiplies it.
@@ -931,8 +933,6 @@ static std::vector<std::string> list_seeds() {
 enum Page { MAIN, SETTINGS, SETUP };  // SETTINGS: the in-game menu's tabs (runtime/ui/menu.mm)
 static int g_refocus = MAIN;  // back on the main page: select the item of the page we came from (controllers)
 
-// A big menu line: gold + a marker when focused / hovered (keyboard, gamepad or mouse), grey when disabled
-static bool g_menu_small;  // sub pages: buttons in the small font
 void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, void (*prelaunch)(float));  // menu.mm
 void menu_tabs_focus(bool first_tab);
 extern int g_tab_request_ext;
@@ -944,7 +944,6 @@ extern "C" void launcher_play_seed(const char *seed) {
     g_play_seed = seed ? seed : "";
     g_play_seed_req = true;
 }
-static float g_menu_gap = 0.35f;  // space under each item, in line heights
 
 // The first PLAY ever (settings.menu_tip_seen): a note on opening our menu in game (it isn't obvious),
 // OK starts the game. Returns true once OK is pressed.
@@ -1008,69 +1007,6 @@ static void text_fx(ImDrawList *dl, ImFont *font, float size, ImVec2 p, ImU32 to
         dl->VtxBuffer[i].col = ImGui::ColorConvertFloat4ToU32(ImVec4(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f,
                                                                      a.z + (b.z - a.z) * f, a.w + (b.w - a.w) * f));
     }
-}
-
-// A four-point sparkle (PLAY's twinkle): k = 0..1 grows and fades it
-static void sparkle(ImDrawList *dl, ImVec2 c, float r, float k, float spin) {
-    if (k <= 0) return;
-    ImVec2 pts[8];
-    for (int i = 0; i < 8; i++) {
-        float a = spin + i * 3.14159265f / 4, rr = (i & 1 ? r * 0.22f : r) * k;
-        pts[i] = ImVec2(c.x + cosf(a) * rr, c.y + sinf(a) * rr);
-    }
-    dl->AddCircleFilled(c, r * 0.55f * k, IM_COL32(255, 230, 150, (int)(60 * k)));  // soft glow
-    dl->AddConvexPolyFilled(pts, 8, IM_COL32(255, 248, 215, (int)(235 * k)));
-}
-
-// split .. split_end: that part of the label in its own colour (PLAY's choice: Vanilla in vanilla cream)
-static bool menu_item(const char *label, bool enabled, bool *hovered = NULL, const char *split = NULL, ImU32 col2 = 0,
-                      const char *split_end = NULL) {
-    ImGui::PushFont(g_menu_small ? g_font_small : g_font_menu);
-    ImGui::BeginDisabled(!enabled);
-    ImVec2 at = ImGui::GetCursorScreenPos();
-    // (the ID from the label's fixed part: PLAY's changes with the seed shown, and a new ID loses the selection)
-    ImGui::PushID(label, split ? split : label + strlen(label));
-    ImVec2 sz = ImGui::CalcTextSize(label);
-    // (EnableNav: otherwise an InvisibleButton can't be reached with the d-pad / arrow keys - ImGui 1.91)
-    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));  // (the hover band shows the selection, no box)
-    bool clicked = ImGui::InvisibleButton("##b", ImVec2(sz.x + 40, sz.y + 6), ImGuiButtonFlags_EnableNav);
-    ImGui::PopStyleColor();
-    bool hot = ImGui::IsItemFocused() || ImGui::IsItemHovered();
-    ImGui::PopID();
-    if (hovered) *hovered = hot;
-    ImU32 col = !enabled ? IM_COL32(170, 175, 200, 140) : hot ? IM_COL32(246, 224, 160, 255) : IM_COL32(246, 240, 226, 255);
-    ImDrawList *dl = ImGui::GetWindowDrawList();
-    if (hot && enabled) {  // a shadow band behind the item (like the version corner's), feathered, with a warm glow
-        float x0 = ImGui::GetWindowPos().x, x1 = at.x + sz.x * 0.75f, x2 = at.x + sz.x + sz.y * 3.5f;
-        float f = sz.y * 0.22f, y0 = at.y - f * 0.4f, y1 = y0 + f, y3 = at.y + sz.y + f * 0.2f, y2 = y3 - f;
-        ImU32 c = IM_COL32(6, 10, 34, 150), g = IM_COL32(217, 184, 115, 30), n = IM_COL32(6, 10, 34, 0), ng = IM_COL32(217, 184, 115, 0);
-        for (int pass = 0; pass < 2; pass++) {  // dark band, then the glow over it
-            ImU32 a = pass ? g : c, z = pass ? ng : n;
-            dl->AddRectFilledMultiColor(ImVec2(x0, y1), ImVec2(x1, y2), a, a, a, a);
-            dl->AddRectFilledMultiColor(ImVec2(x1, y1), ImVec2(x2, y2), a, z, z, a);
-            dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, y1), z, z, a, a);  // (feathered top / bottom)
-            dl->AddRectFilledMultiColor(ImVec2(x1, y0), ImVec2(x2, y1), z, z, z, a);
-            dl->AddRectFilledMultiColor(ImVec2(x0, y2), ImVec2(x1, y3), a, a, z, z);
-            dl->AddRectFilledMultiColor(ImVec2(x1, y2), ImVec2(x2, y3), a, z, z, z);
-        }
-    }
-    ImU32 col_b = hot && enabled ? IM_COL32(204, 160, 86, 255) : col;
-    if (split && enabled) {
-        std::string head(label, split - label);
-        text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), at, col, col_b, head.c_str(), sz.y * 0.05f);
-        std::string mid = split_end ? std::string(split, split_end - split) : std::string(split);
-        ImVec2 p2(at.x + ImGui::CalcTextSize(label, split).x, at.y);
-        text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), p2, col2, col2, mid.c_str(), sz.y * 0.05f);
-        if (split_end)
-            text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(at.x + ImGui::CalcTextSize(label, split_end).x, at.y),
-                    col, col, split_end, sz.y * 0.05f);
-    } else
-        text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), at, col, col_b, label, enabled ? sz.y * 0.05f : 0);
-    if (g_menu_gap >= 0) ImGui::Dummy(ImVec2(0, sz.y * g_menu_gap));  // line spacing
-    else ImGui::SetCursorPosY(ImGui::GetCursorPosY() + sz.y * g_menu_gap);  // (tighter than the font's line height)
-    ImGui::EndDisabled();
-    ImGui::PopFont();
-    return clicked;
 }
 
 static void launcher_pad_open_all(void) {
@@ -1584,7 +1520,7 @@ extern "C" void launcher_run(const char *root) {
     io.IniFilename = NULL;
     // fonts belong to this context: back here via "Title screen" (in-place reboot) the previous run's are gone with
     // its context, so load them again (a stale pointer here aborted in PushFont - user, 0.1 RC)
-    g_font_small = g_font_menu = g_font_title = g_font_serif = NULL;
+    g_font_small = g_font_menu = g_font_title = g_font_serif = g_font_serif_ui = NULL;
     // Baloo 2 SemiBold (OFL, shipped: third_party/fonts/Baloo2) - rounded, game-like; it runs small, hence the sizes
     char baloo[1024];
     std::string own = rt_resource("Baloo2-SemiBold.ttf", "third_party/fonts/Baloo2/Baloo2-SemiBold.ttf", baloo, sizeof baloo) ? baloo : "";
@@ -1626,6 +1562,9 @@ extern "C" void launcher_run(const char *root) {
     char serif[1024];
     g_font_serif = rt_resource("EBGaramond12-Regular.ttf", "third_party/fonts/EBGaramond/EBGaramond12-Regular.ttf", serif, sizeof serif)
                        ? io.Fonts->AddFontFromFileTTF(serif, 160) : g_font_title;
+    // and at the size of the start screen's bars and ribbon (24 / 20 units: 48 / 40 px at 1440p), so they aren't
+    // shrunk from the 160 px title's glyphs
+    g_font_serif_ui = g_font_serif != g_font_title ? io.Fonts->AddFontFromFileTTF(serif, 64, NULL, ranges) : g_font_menu;
     ImGuiStyle &st = ImGui::GetStyle();
     st.Colors[ImGuiCol_Header] = ImVec4(0, 0, 0, 0);
     st.Colors[ImGuiCol_HeaderHovered] = ImVec4(1, 1, 1, 0.08f);
@@ -1866,15 +1805,9 @@ extern "C" void launcher_run(const char *root) {
             bool typing = typed_before || ui_text_busy();
 
             if (page == MAIN) {
-                {  // the four items close together, the block anchored where QUIT always was (the gap to the status
-                   // line stays)
-                    ImGui::PushFont(g_font_menu);
-                    float h = ImGui::CalcTextSize("A").y, sp = ImGui::GetStyle().ItemSpacing.y;
-                    ImGui::PopFont();
-                    auto pitch = [&](float gap) { return h + 6 + gap * h + (gap >= 0 ? 2 : 1) * sp; };
-                    g_menu_gap = -0.18f;
-                    ImGui::SetCursorPosY(305 * s + 3 * pitch(0.35f) - 3 * pitch(g_menu_gap));
-                }
+                // the bars (launcher_skin.h): top-anchored, 10 apart, however many are shown
+                ImGui::SetCursorPosY(316 * s);
+                ImFont *bar_font = g_font_serif_ui;
                 bool hov = false;
                 // Prepare Shaders running (below): everything waits for it, or its Cancel
 #ifndef __APPLE__
@@ -1884,41 +1817,10 @@ extern "C" void launcher_run(const char *root) {
                 bool preparing = false;
 #endif
                 ImGui::BeginDisabled(preparing);
-                char label[192];
-                snprintf(label, sizeof label, "Play");
                 ImGui::SetCursorPosX(x0);
-                // a long seed name may run past the other items (to 80% of the window); beyond that the line shrinks
-                ImGui::PushFont(g_font_menu);
-                float fit = (ds.x * 0.8f - x0) / ImGui::CalcTextSize(label).x;
-                ImGui::PopFont();
-                if (fit < 1) ImGui::SetWindowFontScale(fit < 0.55f ? 0.55f : fit);
-                // the ‹ › arrows are clickable with the mouse: they cycle Vanilla / seeds instead of starting the game
-                int arrow = 0;
-                {
-                    ImGui::PushFont(g_font_menu);
-                    ImVec2 at = ImGui::GetCursorScreenPos();
-                    (void)at;  // (one choice: no arrows to click)
-                    ImGui::PopFont();
-                }
                 static bool focused_once;
                 if (!focused_once) { ImGui::SetKeyboardFocusHere(); focused_once = true; }
-                ImVec2 play_at = ImGui::GetCursorScreenPos();
-                bool pressed = menu_item(label, status.empty(), &hov);
-                if (status.empty()) {  // PLAY twinkles now and then while the game is ready
-                    ImGui::PushFont(g_font_menu);
-                    float w = ImGui::CalcTextSize("Play").x, h = ImGui::CalcTextSize("Play").y;
-                    ImGui::PopFont();
-                    float t = (float)ImGui::GetTime(), ph = fmodf(t, 3.6f), ph2 = fmodf(t + 0.45f, 3.6f);
-                    float k1 = ph < 0.9f ? sinf(ph / 0.9f * 3.14159265f) : 0, k2 = ph2 < 0.7f ? sinf(ph2 / 0.7f * 3.14159265f) : 0;
-                    ImDrawList *dl = ImGui::GetWindowDrawList();
-                    sparkle(dl, ImVec2(play_at.x + w + h * 0.05f, play_at.y + h * 0.22f), h * 0.2f, k1, t * 0.6f);
-                    sparkle(dl, ImVec2(play_at.x + w - h * 0.32f, play_at.y + h * 0.08f), h * 0.11f, k2 * 0.8f, -t * 0.8f);
-                }
-                ImGui::SetWindowFontScale(1.0f);
-                if (pressed && arrow && ImGui::IsMouseReleased(0)) {  // (a mouse click on an arrow: cycle)
-                    choice = (choice + arrow + (int)choices.size()) % (int)choices.size();
-                    pressed = false;
-                }
+                bool pressed = skin_bar(bar_font, "play", "Play", NULL, status.empty(), s, &hov);
                 // first PLAY ever: the aspect ratio question, then how to reach our menu, then the game
                 if (g_play_pending && status.empty()) pressed = true, g_play_pending = false;
                 if (pressed) {
@@ -1937,7 +1839,7 @@ extern "C" void launcher_run(const char *root) {
                 // game files built now, before playing - or play straight away and they're built as they come up
                 if (status.empty() && !busy && vk_prepare_available()) {
                     ImGui::SetCursorPosX(x0);
-                    if (menu_item("Prepare Shaders (experimental)", true)) vk_prepare_start(g_root.c_str());
+                    if (skin_bar(bar_font, "prep", "Prepare Shaders", "experimental", true, s)) vk_prepare_start(g_root.c_str());
                 }
 #endif
                 ImGui::EndDisabled();
@@ -1956,7 +1858,7 @@ extern "C" void launcher_run(const char *root) {
                 }
                 ImGui::SetCursorPosX(x0);
                 if (g_refocus == SETTINGS) ImGui::SetKeyboardFocusHere(), g_refocus = MAIN;  // (back from Settings: it
-                if (menu_item("Settings", true)) {                                             //  stays selected)
+                if (skin_bar(bar_font, "settings", "Settings", NULL, true, s)) {             //  stays selected)
                     static bool opened;
                     menu_tabs_focus(!opened);  // (first time this session: Prelaunch; later: the selected tab)
                     opened = true;
@@ -1965,12 +1867,11 @@ extern "C" void launcher_run(const char *root) {
                 if (!status.empty() || busy) {  // (once set up, the game files are kept up in Settings > Prelaunch)
                     ImGui::SetCursorPosX(x0);
                     if (g_refocus == SETUP) ImGui::SetKeyboardFocusHere(), g_refocus = MAIN;
-                    if (menu_item("Set Up Game Files", !busy)) page = SETUP;
+                    if (skin_bar(bar_font, "setup", "Set Up Game Files", NULL, !busy, s)) page = SETUP;
                 }
                 ImGui::SetCursorPosX(x0);
-                if (menu_item("Quit", true)) exit(0);
+                if (skin_bar(bar_font, "quit", "Quit", NULL, true, s)) exit(0);
                 ImGui::EndDisabled();
-                g_menu_gap = 0.35f;
 #ifndef __APPLE__
                 static bool prep_cancelling;
                 if (!preparing) prep_cancelling = false;
@@ -2254,102 +2155,76 @@ extern "C" void launcher_run(const char *root) {
                 }
             }
 
-            // status (lower left) and version (lower right) - not under the Settings / Game Files windows
+            // the status ribbon (bottom), the version (lower right) and the update chip (upper right) - not under the
+            // Settings / Game Files windows. One line in the ribbon: a warning takes the place of "ready" (its
+            // explanation as a tooltip on the ribbon)
             if (page == MAIN) {
             ImGui::PushFont(g_font_small);
-            ImGui::SetCursorPos(ImVec2(x0, ds.y - 118 * s));
-            if (status.empty()) {
-                {  // a drawn check mark (the Switch font has no ✓)
-                    ImVec2 p = ImGui::GetCursorScreenPos();
-                    float u = ImGui::GetTextLineHeight();
-                    ImU32 g = IM_COL32(140, 230, 140, 255);
-                    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + u * 0.1f, p.y + u * 0.55f), ImVec2(p.x + u * 0.35f, p.y + u * 0.8f), g, u * 0.12f);
-                    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + u * 0.35f, p.y + u * 0.8f), ImVec2(p.x + u * 0.85f, p.y + u * 0.2f), g, u * 0.12f);
-                    ImGui::SetCursorPosX(x0 + u * 1.3f);
-                }
-                ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 1), "Game files ready.");
-                ImGui::SetCursorPosX(x0);
-                static int ndlc = -1;  // (the packs in <game files>/dlc: runtime/services/aoc.c)
-                if (ndlc < 0) ndlc = (int)own_dlc().size();
-                const char *ver_s = g_exefs_other ? "not v1.2.0" : "v1.2.0";
-                if (ndlc) ImGui::TextColored(ImVec4(0.66f, 0.76f, 0.98f, 1), "Nintendo Switch  \xc2\xb7  %s  \xc2\xb7  %s", ver_s, dlc_count(ndlc).c_str());
-                else ImGui::TextColored(ImVec4(0.66f, 0.76f, 0.98f, 1), "Nintendo Switch  \xc2\xb7  %s", ver_s);
+            {
+                const char *dot = "  \xc2\xb7  ";
+                std::string line;
+                const char *tip = NULL;
+                bool warn = false;
+                if (status.empty()) {
+                    static int ndlc = -1;  // (the packs in <game files>/dlc: runtime/services/aoc.c)
+                    if (ndlc < 0) ndlc = (int)own_dlc().size();
+                    if (g_exefs_other) {  // (it plays, and a player may be in the middle of it: not a blocker)
+                        warn = true;
+                        line = "Your exefs folder isn't from version 1.2.0: set up again";
+                        tip = "It's usually the base game's, without the update. You can play, but DLC, some mods\n"
+                              "and some settings don't work with it.\n\n"
+                              "Back up the save folder first, and extracted/dlc if you put your DLC there yourself.\n"
+                              "Then extract exefs and romfs again with the 1.2.0 update applied to both, delete the\n"
+                              "game files under Settings > Game Files and set up again.";
+                    } else if (!g_romfs_dirty.empty()) {  // (mods or edited files in the game files: a crash risk)
+                        warn = true;
+                        line = "Not a clean 1.2.0 copy: " + g_romfs_dirty;
+                        tip = "Mods or edited files in the game files can crash the game.\n"
+                              "If it crashes, set up a clean copy of the base game with the 1.2.0 update.";
+                    } else {
+                        line = "Game files ready: version 1.2.0";
+                        if (ndlc) line += ", " + dlc_count(ndlc);
+                    }
 #ifndef __APPLE__
-                if (vk_prepare_available()) {  // (Prepare Shaders: done for this version and these settings, or not)
-                    static int seen_ph = -1;
-                    static bool prepared;
-                    int ph = vk_prepare_status(NULL, NULL, NULL);
-                    if (ph != seen_ph) prepared = vk_prepare_was_done(), seen_ph = ph;  // (the file read when it may change)
-                    ImGui::SetCursorPosX(x0);
-                    if (prepared) ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.55f, 1), "Shaders prepared.");
-                    else if (ph == 4) ImGui::TextDisabled("Preparing shaders cancelled: what was built is kept.");
-                    else ImGui::TextDisabled("Shaders not prepared: they're built as you play.");
-                }
+                    if (vk_prepare_available()) {  // (Prepare Shaders: done for this version and these settings, or not)
+                        static int seen_ph = -1;
+                        static bool prepared;
+                        int ph = vk_prepare_status(NULL, NULL, NULL);
+                        if (ph != seen_ph) prepared = vk_prepare_was_done(), seen_ph = ph;  // (read when it may change)
+                        line += dot;
+                        line += prepared ? "Shaders prepared" : ph == 4 ? "Preparing shaders cancelled: what was built is kept"
+                                                                        : "Shaders not prepared: built as you play";
+                    }
 #endif
-                if (g_exefs_other) {  // (it plays, and a player may be in the middle of it: not a blocker)
-                    ImGui::SetCursorPosX(x0);
-                    ImGui::TextColored(ImVec4(1, 0.72f, 0.4f, 1), "!  Your exefs folder isn't from version 1.2.0: set up again");
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("It's usually the base game's, without the update. You can play, but DLC, some mods\n"
-                                          "and some settings don't work with it.\n\n"
-                                          "Back up the save folder first, and extracted/dlc if you put your DLC there yourself.\n"
-                                          "Then extract exefs and romfs again with the 1.2.0 update applied to both, delete the\n"
-                                          "game files under Settings > Game Files and set up again.");
-                } else if (!g_romfs_dirty.empty()) {  // (mods or edited files in the game files: a crash risk, not a blocker)
-                    ImGui::SetCursorPosX(x0);
-                    ImGui::TextColored(ImVec4(1, 0.72f, 0.4f, 1), "!  Not a clean 1.2.0 copy: %s", g_romfs_dirty.c_str());
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Mods or edited files in the game files can crash the game.\n"
-                                          "If it crashes, set up a clean copy of the base game with the 1.2.0 update.");
+                } else {
+                    warn = true;
+                    line = busy ? "Setting up the game files..." : status + dot + "Set up the game files to play.";
                 }
-            } else {
-                ImGui::TextColored(ImVec4(1, 0.72f, 0.4f, 1), "!  %s", busy ? "Setting up the game files..." : status.c_str());
-                ImGui::SetCursorPosX(x0);
-                ImGui::TextDisabled("Set up the game files to play.");
+                ImDrawList *dl = ImGui::GetWindowDrawList();
+                if (skin_ribbon(dl, g_font_serif_ui, ImGui::GetWindowPos(), ds, s, line.c_str(), warn) && tip)
+                    ImGui::SetTooltip("%s", tip);
             }
             if (const char *f = getenv("LARECOMP_LAUNCHER_FONT")) {  // (test) which typeface this window shows
                 const char *b = strrchr(f, '/');
                 ImGui::GetWindowDrawList()->AddText(ImVec2(ImGui::GetWindowPos().x + 20 * s, ImGui::GetWindowPos().y + 16 * s),
                                                     IM_COL32(255, 255, 255, 255), b ? b + 1 : f);
             }
-            {  // version, and a newer release when the update check found one (lower right). The background is
-               // always the title movie's still: bright clouds here, under a shadow banner from the right
+            {  // the version, small, under the ribbon (lower right; the shadow banner from the right is behind it), and
+               // a newer release when the update check found one (the chip, upper right)
                 ImDrawList *dl = ImGui::GetWindowDrawList();
                 ImFont *font = ImGui::GetFont();
-                float fs = ImGui::GetFontSize(), right = ImGui::GetWindowPos().x + ds.x - 60 * s;
-                auto text = [&](ImVec2 p, float size, ImU32 col, const char *t, bool bold) {
-                    for (float d : {2.5f, 1.5f, 0.8f}) dl->AddText(font, size, ImVec2(p.x + d * s, p.y + d * s), IM_COL32(4, 8, 30, 150), t);
-                    dl->AddText(font, size, p, col, t);
-                    if (bold) dl->AddText(font, size, ImVec2(p.x + 0.7f * s, p.y), col, t);
-                };
                 std::string ver = RT_APP_NAME " " FE3H_VERSION;  // (LAS's tag stays in LARECOMP_VERSION)
-                float vs = fs * 1.4f, y = ImGui::GetWindowPos().y + ds.y - 134 * s;
+                float vs = 14 * s;
                 ImVec2 vsz = font->CalcTextSizeA(vs, FLT_MAX, 0, ver.c_str());
-                text(ImVec2(right - vsz.x, y), vs, IM_COL32(255, 255, 255, 255), ver.c_str(), false);
+                ImVec2 vp(ImGui::GetWindowPos().x + ds.x - 64 * s - vsz.x, ImGui::GetWindowPos().y + ds.y - 6 * s - vsz.y);
+                for (float d : {1.5f, 0.8f}) dl->AddText(font, vs, ImVec2(vp.x + d * s, vp.y + d * s), IM_COL32(4, 8, 30, 150), ver.c_str());
+                dl->AddText(font, vs, vp, SKIN_VERSION, ver.c_str());
                 UpdStatus upd;
                 updater_status(&upd);
-                if (upd.state >= UPD_AVAILABLE) {
-                    const char *arrow = font->FindGlyphNoFallback(0x2192) ? " \xe2\x86\x92" : " \xe2\x96\xb8";
-                    std::string pre = "Update available!  ", link = std::string(updater_can_install() ? "UPDATE TO " : "DOWNLOAD ") +
-                                                                      upd.version + arrow;
-                    float wp = font->CalcTextSizeA(fs, FLT_MAX, 0, pre.c_str()).x;
-                    ImVec2 lsz = font->CalcTextSizeA(fs, FLT_MAX, 0, link.c_str());
-                    ImVec2 lp(right - lsz.x, y + vsz.y + 2 * s);
-                    text(ImVec2(lp.x - wp, lp.y), fs, IM_COL32(200, 214, 250, 255), pre.c_str(), false);
-                    ImGui::SetCursorScreenPos(lp);
-                    bool click = ImGui::InvisibleButton("update", lsz);
-                    bool hover = ImGui::IsItemHovered();
-                    // the menu's hover colours (yellow to orange), lighter while the link itself is hovered
-                    ImU32 col = hover ? IM_COL32(255, 238, 150, 255) : IM_COL32(255, 214, 64, 255);
-                    ImU32 col_b = hover ? IM_COL32(255, 196, 110, 255) : IM_COL32(255, 160, 50, 255);
-                    text_fx(dl, font, fs, lp, col, col_b, link.c_str(), 1.5f * s);
-                    text_fx(dl, font, fs, ImVec2(lp.x + 0.7f * s, lp.y), col, col_b, link.c_str(), 0);  // (faux bold)
-                    if (hover) {
-                        dl->AddLine(ImVec2(lp.x, lp.y + lsz.y), ImVec2(lp.x + lsz.x, lp.y + lsz.y), col, 1.5f * s);
-                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                    }
-                    if (click) g_update_popup = true;  // (update_window)
-                }
+                if (upd.state >= UPD_AVAILABLE &&
+                    skin_update_chip(dl, font, ImGui::GetWindowPos(), ds, s, upd.version,
+                                     updater_can_install() ? "Update" : "Download"))
+                    g_update_popup = true;  // (update_window)
             }
             ImGui::PopFont();
             }
