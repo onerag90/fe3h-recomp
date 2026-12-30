@@ -477,6 +477,16 @@ static void find_game(const std::string &dir, int depth, int max_depth, GameDirs
     for (auto &s : sub) find_game(s, depth + 1, max_depth, g);
 }
 
+static bool same_path(std::string a, std::string b) {  // (the picked folder has backslashes, the search adds '/')
+    for (auto &c : a) if (c == '\\') c = '/';
+    for (auto &c : b) if (c == '\\') c = '/';
+    return a == b;
+}
+static bool has_path(const std::vector<std::string> &v, const std::string &p) {
+    for (auto &x : v) if (same_path(x, p)) return true;
+    return false;
+}
+
 static std::string parent_of(const std::string &p) {
     size_t k = p.find_last_of("/\\");
     return k == std::string::npos || k == 0 ? "" : p.substr(0, k);
@@ -673,8 +683,8 @@ static void *extract_thread(void *) {
         // (one of the two found: the exefs or romfs folder itself may have been chosen - its neighbours too)
         GameDirs up;
         find_game(parent_of(src), 0, 1, up);
-        for (auto &e : up.exefs) if (std::find(found.exefs.begin(), found.exefs.end(), e) == found.exefs.end()) found.exefs.push_back(e);
-        for (auto &r : up.romfs) if (std::find(found.romfs.begin(), found.romfs.end(), r) == found.romfs.end()) found.romfs.push_back(r);
+        for (auto &e : up.exefs) if (!has_path(found.exefs, e)) found.exefs.push_back(e);
+        for (auto &r : up.romfs) if (!has_path(found.romfs, r)) found.romfs.push_back(r);
     }
     if (!pick_game(found, exefs, romfs)) { set_failure(FAIL_SPLIT_UPDATE); goto done; }
     if (exefs.empty() || romfs.empty()) {
@@ -682,8 +692,10 @@ static void *extract_thread(void *) {
         goto done;
     }
     find_dlc(src, 0, 4, packs);  // (DLC beside the game files: copied too)
-    if (packs.empty() && parent_of(exefs) == parent_of(src))  // (the exefs / romfs folder itself chosen: beside them)
-        find_dlc(parent_of(src), 0, 2, packs);
+    if (packs.empty() && same_path(parent_of(exefs), parent_of(src))) {  // (the exefs / romfs folder itself chosen:
+        find_dlc(parent_of(src), 0, 2, packs);                            //  beside them, then beside their folder)
+        if (packs.empty() && !parent_of(parent_of(src)).empty()) find_dlc(parent_of(parent_of(src)), 0, 2, packs);
+    }
     {  // which of the six were found
         std::string have, missing;
         for (int k = 1; k <= DLC_PACKS; k++) {
