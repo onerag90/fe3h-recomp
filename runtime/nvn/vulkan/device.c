@@ -1443,6 +1443,10 @@ int ui_run(void) {
             if (e.type == SDL_EVENT_QUIT) {
                 input_rumble_stop();  // (the motors stop with the game)
                 LOG("window closed\n");
+#ifdef __linux__
+                // Stop rendering before exit() can tear down Vulkan layer state still in use by a draw.
+                quick_exit_handler();
+#endif
                 exit(0);
             }
             extern bool input_user_blocked(const SDL_Event *e);
