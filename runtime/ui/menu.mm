@@ -494,17 +494,19 @@ static void load_fonts(ImGuiIO &io) {
     // the menu window itself: Source Sans 3 (shipped, OFL), as on the start screen, at its Settings window's sizes; the
     // FPS counter, overlays and on-screen keyboard keep the fonts above. Headings, tabs and row labels: EB Garamond
     // (theme_set_serif; its sizes against the body's: theme.h)
+    ImFontConfig dark = cfg;  // (the menu's own fonts a little darker: theme_font_weight)
+    dark.RasterizerMultiply = theme_font_weight();
     char body[1024];
     if (const char *f = getenv("LARECOMP_MENU_FONT")) strlcpy(body, f, sizeof body);  // (test) another weight / face
     if (getenv("LARECOMP_MENU_FONT") ||
         rt_resource("SourceSans3-Regular.ttf", "third_party/fonts/SourceSans3/SourceSans3-Regular.ttf", body, sizeof body)) {
-        g_menu_font = io.Fonts->AddFontFromFileTTF(body, 39, &cfg, io.Fonts->GetGlyphRangesCyrillic());
-        g_menu_font_big = io.Fonts->AddFontFromFileTTF(body, 72, &cfg, io.Fonts->GetGlyphRangesCyrillic());
+        g_menu_font = io.Fonts->AddFontFromFileTTF(body, 39, &dark, io.Fonts->GetGlyphRangesCyrillic());
+        g_menu_font_big = io.Fonts->AddFontFromFileTTF(body, 72, &dark, io.Fonts->GetGlyphRangesCyrillic());
     }
     char serif[1024];
     if (rt_resource("EBGaramond12-Regular.ttf", "third_party/fonts/EBGaramond/EBGaramond12-Regular.ttf", serif, sizeof serif))
-        theme_set_serif(io.Fonts->AddFontFromFileTTF(serif, 39, &cfg, io.Fonts->GetGlyphRangesCyrillic()),
-                        io.Fonts->AddFontFromFileTTF(serif, 60, &cfg, io.Fonts->GetGlyphRangesCyrillic()));
+        theme_set_serif(io.Fonts->AddFontFromFileTTF(serif, 39, &dark, io.Fonts->GetGlyphRangesCyrillic()),
+                        io.Fonts->AddFontFromFileTTF(serif, 60, &dark, io.Fonts->GetGlyphRangesCyrillic()));
     else
         theme_set_serif(NULL, NULL);
     if (!g_font) g_font = io.Fonts->AddFontDefault();

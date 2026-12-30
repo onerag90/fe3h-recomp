@@ -1561,9 +1561,11 @@ extern "C" void launcher_run(const char *root) {
         if (mine) {  // (built at about the sizes they're drawn at, 1440p; Cyrillic and the arrows are in the font)
             static const ImWchar ss3_ranges[] = {0x20, 0xFF, 0x0400, 0x04FF, 0x2039, 0x203A, 0x2192, 0x2192, 0x2713, 0x2713,
                                                  0x25B8, 0x25B8, 0};
-            g_font_small = io.Fonts->AddFontFromFileTTF(p, small_px = 44, NULL, ss3_ranges);
-            g_font_menu = io.Fonts->AddFontFromFileTTF(p, 80, NULL, ss3_ranges);
-            g_font_title = io.Fonts->AddFontFromFileTTF(p, 170, NULL, ss3_ranges);
+            ImFontConfig w;  // (drawn a little darker: theme_font_weight)
+            w.RasterizerMultiply = theme_font_weight();
+            g_font_small = io.Fonts->AddFontFromFileTTF(p, small_px = 44, &w, ss3_ranges);
+            g_font_menu = io.Fonts->AddFontFromFileTTF(p, 80, &w, ss3_ranges);
+            g_font_title = io.Fonts->AddFontFromFileTTF(p, 170, &w, ss3_ranges);
             continue;
         }
         g_font_small = add_font(p, 30, test, 1.75f);
@@ -1579,12 +1581,14 @@ extern "C" void launcher_run(const char *root) {
                        ? io.Fonts->AddFontFromFileTTF(serif, 160) : g_font_title;
     // and at the size of the start screen's bars and ribbon (24 / 20 units: 48 / 40 px at 1440p), so they aren't
     // shrunk from the 160 px title's glyphs
-    g_font_serif_ui = g_font_serif != g_font_title ? io.Fonts->AddFontFromFileTTF(serif, 64, NULL, ranges) : g_font_menu;
+    ImFontConfig weight;  // (the bars, ribbon and Settings serifs a little darker: theme_font_weight; not the title)
+    weight.RasterizerMultiply = theme_font_weight();
+    g_font_serif_ui = g_font_serif != g_font_title ? io.Fonts->AddFontFromFileTTF(serif, 64, &weight, ranges) : g_font_menu;
     // and for Settings / Game Files (theme.h): at the body font's size, and 1.53x it for the window titles (small_px:
     // FontSize is still 0 here - ImGui's SizePixels > 0 assertion in 0.3.2's first step 4 build)
     if (g_font_serif != g_font_title)
-        theme_set_serif(io.Fonts->AddFontFromFileTTF(serif, small_px, NULL, ranges),
-                        io.Fonts->AddFontFromFileTTF(serif, small_px * 1.53f, NULL, ranges));
+        theme_set_serif(io.Fonts->AddFontFromFileTTF(serif, small_px, &weight, ranges),
+                        io.Fonts->AddFontFromFileTTF(serif, small_px * 1.53f, &weight, ranges));
     else
         theme_set_serif(NULL, NULL);
     ImGuiStyle &st = ImGui::GetStyle();

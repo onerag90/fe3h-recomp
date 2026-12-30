@@ -6,6 +6,7 @@
 #include "imgui.h"
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 // gold: the selected tab's underline, selection borders, the focus bar; bright: a changed value; dim: the outer frame
 #define THEME_GOLD ImVec4(0.886f, 0.773f, 0.478f, 1)            // #e2c57a
@@ -158,3 +159,15 @@ static inline void theme_colors(ImGuiStyle &s) {
     c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = c[ImGuiCol_WindowBg];
 }
 
+
+// How dark the menus' fonts are drawn (ImFontConfig::RasterizerMultiply): ImGui's rasterizer draws glyphs thinner
+// and lighter than a browser does (the mockups), 1.3 brings them close. LARECOMP_FONT_WEIGHT=<0.8..2.5> to try others.
+inline float theme_font_weight(void) {
+    static float w = 0;
+    if (w == 0) {
+        const char *e = getenv("LARECOMP_FONT_WEIGHT");
+        float v = e ? (float)atof(e) : 1.3f;
+        w = v < 0.8f ? 0.8f : v > 2.5f ? 2.5f : v;
+    }
+    return w;
+}
