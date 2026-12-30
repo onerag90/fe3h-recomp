@@ -607,14 +607,22 @@ def main():
         import cheats
         path = os.environ.get('LARECOMP_CHEATS', '../cheats.txt')  # (make gen runs in tools/: the project folder's)
         cv = cheats.code_variants(path, lambda off: m.in_text(args.base + off))
+        # Filter before looking for branch targets. Even a disabled variant would replace the hook's fallback.
+        hooks = sorted(a - m.base for a in m.patches)
+        for off in hooks:
+            if off in cv:
+                del cv[off]
+                print(f'[gen] {path}: skipping cheat patch at main+{off:#x} to keep a game hook', file=sys.stderr)
         for off, ws in cv.items():
             VARIANTS[off] = ('cheat_word', ws)
         if cv:
             print(f'[gen] {path}: {len(cv)} instruction(s) with cheat variants', file=sys.stderr)
         # what got compiled in, for the runtime (a cheat added since needs `make gen` again: the menu says so)
         os.makedirs(args.outdir, exist_ok=True)
+        # Include every active hook so a cheat added later doesn't prompt a pointless rebuild.
         write_if_changed(os.path.join(args.outdir, 'cheat_variants.txt'),
-                         ''.join(f'{off:x} {w:08x}\n' for off, ws in sorted(cv.items()) for w in ws))
+                         ''.join(f'{off:x} {w:08x}\n' for off, ws in sorted(cv.items()) for w in ws) +
+                         ''.join(f'hook {off:x}\n' for off in hooks))
     starts = m.boundaries()
     hle = {}
     if args.hle and os.path.exists(args.hle):

@@ -13,6 +13,7 @@ typedef struct {
     bool on, master;
     bool unsupported;  // an opcode the VM doesn't run
     bool needs_gen;    // an instruction it patches isn't compiled in yet (make gen-main, then make)
+    bool hook_conflict;  // at least one instruction was skipped to keep a game hook
     const char *desc;  // its "# ..." lines ("" if none)
     const char *excludes;  // the cheats patching the same code, switched off when this one goes on ("" if none)
 } CheatInfo;

@@ -8,6 +8,10 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 - The mouse pointer hides when you use a controller. Move the mouse, click or scroll to bring it back.
   Settings and name entry still show the pointer.
 
+### Fixes
+- A cheat could disable a game fix even when switched off. The game now skips only the conflicting instructions
+  and flags the affected cheat in Settings > Game and fe3hrecomp.log. (MilqueAndToast, follow-up to #85)
+
 ## 0.3.2 (2026-12-30)
 
 No game code rebuild needed.

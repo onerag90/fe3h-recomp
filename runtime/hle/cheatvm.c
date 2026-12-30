@@ -34,6 +34,7 @@ typedef struct {
     int n;
     bool master, on, bad;  // bad: an opcode the VM doesn't know (not run)
     bool needs_gen;        // writes an instruction that isn't compiled in
+    bool hook_conflict;
     uint64_t code[32];     // the instructions it patches: cheats patching the same one exclude each other (Exp x2 / x4)
     int ncode;
     char excludes[256];    // their names, for the menu
@@ -49,6 +50,14 @@ static int g_ncode;
 // instructions compiled with variants (addr, word)
 static struct { uint64_t addr; uint32_t word; } g_var[MAX_CODE];
 static int g_nvar;
+static uint64_t g_hooks[MAX_CODE];
+static int g_nhooks;
+
+static bool hooked(uint64_t addr) {
+    for (int i = 0; i < g_nhooks; i++)
+        if (g_hooks[i] == addr) return true;
+    return false;
+}
 
 // settings read before the cheats were loaded (larecomp settings file: cheat.<key> = 1)
 static char g_pending[MAX_CHEATS][96];
@@ -113,8 +122,13 @@ static void load(void) {
     if (f) {
         unsigned long long off;
         unsigned w;
-        while (g_nvar < MAX_CODE && fscanf(f, "%llx %x", &off, &w) == 2)
-            g_var[g_nvar].addr = 0x7000000000ull + off, g_var[g_nvar++].word = w;
+        char line[80];
+        while (fgets(line, sizeof line, f)) {
+            if (sscanf(line, "hook %llx", &off) == 1 && g_nhooks < MAX_CODE)
+                g_hooks[g_nhooks++] = MAIN_BASE + off;
+            else if (sscanf(line, "%llx %x", &off, &w) == 2 && g_nvar < MAX_CODE)
+                g_var[g_nvar].addr = MAIN_BASE + off, g_var[g_nvar++].word = w;
+        }
         fclose(f);
     }
     f = fopen(CHEATS_FILE, "r");
@@ -158,9 +172,14 @@ static void load(void) {
             if (!n || k + n > ch->n) { ch->bad = true; break; }
             uint32_t w = ch->w[k];
             if ((w >> 28) == 0 && ((w >> 24) & 0xF) == 4 && ((w >> 20) & 0xF) == 0 && ((w >> 16) & 0xF) == 0) {
-                uint64_t a = 0x7000000000ull + ((uint64_t)(w & 0xFF) << 32 | ch->w[k + 1]);
-                if (in_main_text(a) && !compiled(a, ch->w[k + 2])) ch->needs_gen = true;
-                if (in_main_text(a) && ch->ncode < 32) ch->code[ch->ncode++] = a;
+                uint64_t a = MAIN_BASE + ((uint64_t)(w & 0xFF) << 32 | ch->w[k + 1]);
+                if (hooked(a)) {
+                    ch->hook_conflict = true;
+                    LOG("[cheats] %s: skipped instruction at main+0x%llx to keep a game hook\n", ch->name, a - MAIN_BASE);
+                } else if (in_main_text(a)) {
+                    if (!compiled(a, ch->w[k + 2])) ch->needs_gen = true;
+                    if (ch->ncode < 32) ch->code[ch->ncode++] = a;
+                }
             }
             k += n;
         }
@@ -192,7 +211,7 @@ uint32_t cheat_word(uint64_t addr) {
 static void code_write(uint64_t addr, uint32_t word, int owner) {
     for (int i = 0; i < g_ncode; i++)
         if (g_code[i].addr == addr) { g_code[i].word = word, g_code[i].owner = owner; return; }
-    if (g_ncode < MAX_CODE) {
+    if (g_ncode < MAX_CODE && !hooked(addr)) {
         g_code[g_ncode].owner = owner;
         g_code[g_ncode].word = word;
         __atomic_store_n(&g_code[g_ncode].addr, addr, __ATOMIC_RELEASE);
@@ -356,6 +375,7 @@ bool cheatvm_info(int i, CheatInfo *out) {
     out->master = g_cheats[i].master;
     out->unsupported = g_cheats[i].bad;
     out->needs_gen = g_cheats[i].needs_gen;
+    out->hook_conflict = g_cheats[i].hook_conflict;
     out->desc = g_cheats[i].desc;
     out->excludes = g_cheats[i].excludes;
     return true;

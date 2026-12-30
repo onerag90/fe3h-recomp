@@ -1231,7 +1231,7 @@ static void tab_game(void) {
                    "(Settings > Game Files > Rebuild game code; in a source checkout: `make gen-main` and `make`).");
     for (int i = 0; i < nc; i++) {
         CheatInfo ci;
-        if (!cheatvm_info(i, &ci) || ci.master) continue;
+        if (!cheatvm_info(i, &ci) || (ci.master && !ci.hook_conflict)) continue;
         bool on = ci.on;
         std::string d = ci.desc && *ci.desc ? ci.desc : "From cheats.txt (no description: add # lines under its name).";
         if (ci.excludes && *ci.excludes) d += std::string("\n\nOnly one at a time: switching this on turns off ") + ci.excludes + ".";
@@ -1241,7 +1241,9 @@ static void tab_game(void) {
               "Game Files > Rebuild game code, and restart."
             : "\n\nIt patches the game's code, and that patch isn't built in yet: run `make gen-main` and then `make`, "
               "and restart.";
-        if (ci.unsupported || ci.needs_gen) opt_disable_next();
+        if (ci.hook_conflict) d += "\n\nOne or more instructions were skipped to keep a game fix active. "
+                                  "This cheat may work only partly or have no effect. See fe3hrecomp.log for details.";
+        if (ci.master || ci.unsupported || ci.needs_gen) opt_disable_next();
         if (opt_toggle(ci.name, &on, false, d.c_str())) { cheatvm_set(i, on); settings_save(); }
     }
     opt_end();

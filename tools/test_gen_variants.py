@@ -12,7 +12,7 @@ from unittest.mock import patch
 import gen
 
 
-def generate(directory, cheats, *, words=None, boundaries=(0x1000, 0x1020)):
+def generate(directory, cheats, *, words=None, boundaries=(0x1000, 0x1020), patches=None):
     m = gen.Module.__new__(gen.Module)
     m.base = m.lo = 0x1000
     m.words = words or [0xd65f03c0] * 16  # RET
@@ -22,7 +22,7 @@ def generate(directory, cheats, *, words=None, boundaries=(0x1000, 0x1020)):
     m.resolved_tables = {}
     m.nso = SimpleNamespace(image=struct.pack(f'<{len(m.words)}I', *m.words).ljust(4096, b'\0'))
     m.lifter = gen.Lifter(m.base, 'c')
-    m.stats, m.cache, m.patches = Counter(), {}, {}
+    m.stats, m.cache, m.patches = Counter(), {}, patches or {}
     path = directory / 'cheats.txt'
     path.write_text(cheats)
     args = ['gen.py', 'main', 'unused', '0x1000', str(directory), '--chunk', '1']
@@ -53,6 +53,18 @@ with TemporaryDirectory() as temp:
     assert 'goto L_1014;' in code and 'L_1014:;' in code
     assert 'rt_dispatch(c);' in code and 'f_1040' not in code
     assert generate(root, '') == stock
+
+    # A cheat branch at a hook must neither split the target function nor replace the hook.
+    hooks = {0x1000: lambda m, a: 'keep_hook();', 0x1010: lambda m, a: 'other_hook();'}
+    mixed = generate(root, """[Mixed]
+04000000 00000000 14000009
+04000000 00000004 D503201F
+[Same hook]
+04000000 00000000 12C00000
+""", patches=hooks)
+    assert 'keep_hook();' in mixed and 'f_1024(' not in mixed
+    assert 'rw == 0xd503201full' in mixed
+    assert (root / 'cheat_variants.txt').read_text().splitlines() == ['4 d503201f', 'hook 0', 'hook 10']
 
     # Two cheats patch the same site. Keep both targets and deduplicate identical words.
     multi = generate(root, """[Local]
