@@ -116,6 +116,8 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 | Windows (winpthreads) | A thread's stack size is passed as its commit size: 256 MiB committed per game thread, 0xC000012D (commit limit) on a 16 GB PC after a while. | **Fixed in 0.2.1**: `_beginthreadex` with `STACK_SIZE_PARAM_IS_A_RESERVATION` (upstream 517a19f). Commit size halved on the RX 9070 PC. The reporter's remaining growth was the large compute shaders (row above, 0.2.2). |
 
 ## Known open issues
+- **#86, a crash right after Play on 0.3.0** (RTX 3060, 621.47; a `romfs` with 10 extra files): waiting for the player's run
+  with `LARECOMP_LIBDEFLATE=0`. See session 20, part 2.
 - **Wrong terrain textures after loading a map**, until a restart (report 195937, 0.2.12, RTX 5070 Ti, NVIDIA 621.01;
   Abyss almost every time): still there in 0.2.13; outdated textures and the vertex cache ruled out. Paused, needs the
   player's save: see session 18, end. Not the black tiles of a cold start, which go away.
@@ -164,13 +166,71 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   hash trees would catch bad dumps for every file. Hard part: applying the update (a patch over the base game's
   romfs), then DLC; compressed .nsz / .xcz later. hactool (C, ISC: compatible with MIT) covers it. **Legal question
   first:** built-in decryption makes the project itself a decryption tool, the argument Nintendo leaned on against
-  Yuzu (settled 2024), even with no keys shipped. Undecided; not to be started before that's settled.
+  Yuzu (settled 2024), even with no keys shipped. Undecided; not to be started before that's settled. 2026-12-30: still parked; setup that accepts more extracted
+  layouts comes first (session 20, part 2).
 - **Higher frame rates, up to uncapped.** The game paces itself at 30 / 60 fps; game logic and animation likely tied
   to that, so it needs finding what the game steps per frame (game-specific patches), not just lifting the cap. Start
   from the game's own frame-rate switch (the runtime's inherited `[pace]` fallback was removed in session 10, 0087).
 - **Setting up from a .nsp / .xci** instead of extracted exefs/ + romfs/. Those are encrypted: it needs the player's
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
+
+## Session 20, part 2 (2026-12-30): #85, #88, #89 merged, 0.3.1 released
+- **Start here next time:**
+  1. **#87** (hide the mouse pointer when using a controller, MilqueAndToast, on by default; tested by its author on AMD
+     only): test on the RX 9070 and the RTX 3050 Ti laptop with a controller, F1 Settings and name entry included; then
+     rebase (CHANGELOG) and merge. Held back from 0.3.1 for the laptop test.
+  2. **#86** (crash on Play, 0.3.0, RTX 3060, 621.47): waiting for EmiGM24's run with `LARECOMP_LIBDEFLATE=0` (batch file
+     posted). See below.
+  3. **Setup accepts more extracted layouts** (decided 2026-12-30, instead of reading .nsp / .xci; see Long-term ideas): find
+     `exefs/` and `romfs/` a level deeper and under the folder names common dump tools and emulators use, and say what is
+     missing or wrong (base game without the update, "DLC packs: 4 of 6", which extra files are in `romfs`, listed in the
+     log). No decryption, and the README names no key or hacking tools.
+  4. **Hardware half-float conversion on native RADV** (#77 follow-up): MilqueAndToast measured `LARECOMP_H2F=hw` on an
+     RX 9070 XT (CachyOS, Mesa RADV 26.3.3, 0.3.0): GPU time per frame 16 to 46 % lower, Battle Preparations ~44 -> 60 fps,
+     no visual problems seen. Asked for one more card (RDNA 2 / 3, or a Steam Deck with the AppImage) before it is on by
+     default there; then a small PR (native RADV only, AMDVLK and Wine / Proton unchanged, `=soft` as the fallback).
+  5. **Cheat variants replace hooks silently** (open, from #85's review): `emit_body` (gen.py) checks `VARIANTS` before
+     `self.patches`, so a cheat at the address of a `patches.py` hook drops the hook. Asked MilqueAndToast whether Better
+     Sunday Motivation hits one (#59's calendar hooks at main+0x257d4c / +0x25aa1c are in the same function) and suggested a
+     generator warning.
+  6. The rest of the session 20 list below stands (game-code build time first).
+- **#84 (0.3.0, "the game code didn't link"):** caused by a code cheat, Better Sunday Motivation. A cheat branch into the
+  middle of a function was found only while writing the C, too late to make it an entry point, so the function's C called an
+  `f_` that nobody defined. Reproduced here on `fe3h` before #85: `ld.lld: error: undefined symbol: f_7000253384`,
+  `>>> referenced by main_145.o:(f_70002527e0)`. The player's log showed only the second line (below).
+- **#85 (MilqueAndToast), squash-merged:** cheat branch targets are found in `scan()`, while function boundaries can still
+  change; jump-table targets stay resolved across splits; an unsupported cheat instruction stops the generator with a
+  message naming the offset and `cheats.txt`. `make test-gen-variants`. Changes the generator, so everyone rebuilds the game
+  code once. **RX 9070:** with the cheat (GameBanana 717085) in `cheats.txt`, `make gen-main` + `make` linked, the cheat could
+  be switched on, a Sunday activity gave the extra motivation, no crashes either way. **Release zip** (0.3.1, fresh folder set
+  up from the game files): the start screen's build with the release's own generator and `cheats.txt` next to the exe
+  linked; cheat selectable, save loads (after copying `save/` in: a new folder has none, so the game showed only New Game
+  and its first-start DLC / update messages).
+  - In a source checkout `cheats.txt` belongs in the project folder (the one holding `extracted/`), not `build/` next to the
+    exe: the game reads it from its data folder. README says so since 0.3.1.
+- **Game-code build logging (ours, for #84):** `gamebuild.c` logged only the last line of `link.log` (with lld the
+  `>>> referenced by` line, not the error) and then deletes the build folder. Now the first `error:` line is logged for
+  compile and link failures, and after a failed link up to 12 of the linker's lines as `[gamebuild] linker: ...` (symbols and
+  object files only, never code). The build folder is still deleted: it holds the generated C. Tested with a sample lld log
+  only; the real failure path not yet seen on Windows with it.
+- **#88 (MilqueAndToast), rebased by us** (CHANGELOG only, authorship kept, PR closed by hand): `romfs_check_clean()` now
+  checks DATA0 / DATA1 sizes and the patch4 INFO files even when the file count is off, and the crash dialog says when the
+  game files aren't a clean 1.2.0 copy (it said "not a problem with your game files" in #86). RX 9070: `make test-romfs-crash`
+  passed; clean copy: no warning; one extra file in `extracted/romfs`: the start screen warns (3697 files), the game plays.
+- **#89 (MilqueAndToast), rebased by us** (CHANGELOG only, authorship kept, PR closed by hand): on Linux, `SDL_EVENT_QUIT`
+  calls `quick_exit_handler()` before `exit(0)` (a draw could still be recording while validation's layer was torn down:
+  signal 11 on close). `quick_exit_handler` already ends the process from `atexit`, so skipping later handlers isn't new.
+  Linux only; merged on the author's tests (no Linux here).
+- **0.3.1 released (2026-12-30):** #85, #88, #89 and the build logging; a one-time game-code rebuild. Tested on the RX 9070
+  (source build and the release zip). Not tested: NVIDIA, Linux. #84 closed with the release link.
+- **#86 (EmiGM24, 0.3.0, Ryzen 7 5800X, RTX 3060, 621.47, 3440x1440, no DLC):** crashes right after Play (`c0000005 accessing
+  0x8` in `f_70007dd550`, guest call chain from nnMain). Its `romfs` has 3,706 files (a clean copy: 3,696). MilqueAndToast
+  suggested a clean copy. The player says it worked before 0.3.0, so #72's decoder is asked about first: `no-libdeflate.bat`
+  (`LARECOMP_LIBDEFLATE=0`), and what the 10 extra files are. If it plays with the batch file, the fault is ours (#72).
+- **.nsp / .xci (asked again 2026-12-30):** stays parked (Long-term ideas). Reading them needs the player's `prod.keys` and
+  decryption in our program, which is what Nintendo's complaint against Yuzu was about (runtime decryption with user-supplied
+  keys; settled 2024, no precedent). The folder problems it would solve go to item 3 above instead.
 
 ## Session 20 (2026-12-29): #77, #82, #81, #83, #59 and #72 merged; ready for 0.3.0
 - **Open work, in order of priority (decided 2026-12-29, onerag90):**
