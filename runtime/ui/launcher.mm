@@ -730,7 +730,7 @@ static void *extract_thread(void *) {
     if (!main_is_120(exefs + "/main")) { set_failure(FAIL_OTHER_VERSION); goto done; }  // (nothing copied or deleted yet)
     if (count_files(romfs, ROMFS_MIN_FILES) < ROMFS_MIN_FILES) { set_failure(FAIL_UPDATE_ONLY); goto done; }
     {
-        rt_remove_game_files(g_root.c_str());  // (an earlier or interrupted setup's; removes the folder too)
+        rt_remove_game_files_for_setup(g_root.c_str());  // (an earlier or interrupted setup's; not the object cache)
         mkdir(g_root.c_str(), 0755);
         unsigned long long rbytes = romfs_dir_bytes(romfs.c_str());
         unsigned long long dbytes = 0;

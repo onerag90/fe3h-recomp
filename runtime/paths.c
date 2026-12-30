@@ -183,16 +183,22 @@ bool rt_remove_game_file(const char *game_dir, const char *name) {
     return is_dir(p) ? plat_remove_tree(p) : remove(p) == 0;  // (plat_remove_tree doesn't follow links inside)
 }
 
-bool rt_remove_game_files(const char *game_dir) {
+static bool remove_game_files(const char *game_dir, bool keep_caches) {
     if (!game_dir_ok(game_dir)) {
         fprintf(stderr, "[paths] refusing to delete game files in %s (not <data root>/extracted)\n", game_dir);
         return false;
     }
     bool ok = true;
-    for (size_t i = 0; i < sizeof GAME_FILES / sizeof *GAME_FILES; i++) ok &= rt_remove_game_file(game_dir, GAME_FILES[i]);
+    for (size_t i = 0; i < sizeof GAME_FILES / sizeof *GAME_FILES; i++) {
+        size_t n = strlen(GAME_FILES[i]);
+        if (keep_caches && n > 6 && !strcmp(GAME_FILES[i] + n - 6, "-cache")) continue;
+        ok &= rt_remove_game_file(game_dir, GAME_FILES[i]);
+    }
     rmdir(game_dir);  // only if empty: anything else in there stays
     return ok;
 }
+bool rt_remove_game_files(const char *game_dir) { return remove_game_files(game_dir, false); }
+bool rt_remove_game_files_for_setup(const char *game_dir) { return remove_game_files(game_dir, true); }
 
 static unsigned long long tree_size(const char *p) {
     struct stat st;

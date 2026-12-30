@@ -39,6 +39,9 @@ bool rt_resource(const char *name, const char *dev_rel, char *out, size_t n);
 bool rt_remove_game_file(const char *game_dir, const char *name);
 // All the game files set up there (rt_remove_game_file on each, then the empty folder). Saves, seeds, settings stay.
 bool rt_remove_game_files(const char *game_dir);
+// The same before setting up again, but the game code's object caches (<work>-cache, runtime/gamebuild.c) stay: an
+// object is reused only when its generated C is the same, so the same game files set up again rebuild quickly.
+bool rt_remove_game_files_for_setup(const char *game_dir);
 // Bytes taken by the extracted game files in game_dir (links not followed).
 unsigned long long rt_game_files_size(const char *game_dir);
 
