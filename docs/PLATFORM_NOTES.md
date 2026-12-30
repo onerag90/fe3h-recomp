@@ -175,6 +175,45 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
+## Session 20, part 3 (2026-12-30): #90 fixed, 0.3.2 released; menu redesign chosen
+- **Start here next time:**
+  1. **#87** (pointer hidden with a controller): still waiting for the RTX 3050 Ti laptop test (part 2, item 1).
+  2. **#86**: still waiting for EmiGM24's `LARECOMP_LIBDEFLATE=0` run (part 2).
+  3. **Start screen and menu redesign** (chosen 2026-12-30): direction A's start screen with direction B's Settings, from
+     the mockups (claude.ai/artifact/Q4gTxwSPTzNQA1vY5j9f2X, Brent's). A: parchment menu bars, a lavender selection with a
+     violet glow, a violet ribbon hint strip for the status line, small four-point stars, the update notice as a violet chip;
+     the title-movie background and the "Three Houses" title stay. B: a dark violet panel with a thin gold double frame,
+     gold-underlined tabs with LB / RB, a gold-framed selection, the description panel on the right, a controller hint row.
+     All drawn new (nothing of the game's); fonts EB Garamond (shipped) and Source Sans 3 (OFL, add to the licences folder).
+     Steps, each tested before the next: (1) start screen, (2) Settings, (3) Game Files page, pop-ups, Mods tab, (4) the font.
+     A skin on `runtime/ui/launcher.mm`'s layout, not a rewrite; runtime only. For the release after 0.3.2.
+  4. **Cheats over hooks** (MilqueAndToast offered a PR on #85): asked that the hook wins and the cheat's instruction at
+     that address is left out, with a warning in `fe3hrecomp.log` and on the cheat in Settings > Game. Merge it with the next
+     change to `tools/`, so players rebuild only once. MilqueAndToast checked Better Sunday Motivation: none of its 13
+     addresses is one of the 120 hooks, and the calendar hooks generate the same code with and without it; a synthetic
+     cheat at a calendar hook replaced it even with the cheat off in game.
+  5. Part 2's items 3 and 4 (setup layouts, RADV half-float conversion) and the session 20 list stand.
+- **#90 (vend, 0.3.1, Legion Go 2, Ryzen Z2 Extreme / Radeon 890M, Bazzite, Proton, RADV 26.3.3):** "FE3H Recomp stopped
+  because of an error" right after leaving a room in the monastery, Part II. The game starts the profanity filter
+  (`nn::ngc::ProfanityFilter::Initialize`) now and then while walking around the monastery: on a Part II save (Crimson
+  Flower ch. 17) every minute or so, the first time ~20 to 30 s in, in English too. The filter mounts system data
+  `0100000000000823` (its word lists); `OpenDataStorageByDataId` answered "not available" and the SDK aborts:
+  `svcBreak` in `nn::fs::QueryMountSystemDataCacheSize`. Not a 0.3.x regression: never reached before.
+  - **Fix (ours), `runtime/services/sysdata.c`:** such archives get a stand-in, a RomFS image made in memory whose files
+    hold zeros; for `0100000000000823` one file, `version.dat` (4 bytes). The filter starts, reads `version.dat`, asks for
+    nothing more, filters nothing. Nothing of the console's is shipped, nothing is written to the game files. A folder
+    `<game files>/sysdata/<id>/` takes an archive's place (testing); `LARECOMP_SYSDATA=0` gives the old behaviour. Another id
+    the game asks for is logged `[sysdata] <id>: not available (no stand-in for it)`: add it to `known[]` then.
+  - `romfs_build.c`: `romfs_layout_zeros()`, the image `romfs_layout` makes of a folder of such files, without the folder;
+    `make test-sysdata-romfs` checks the two match byte for byte (1, 3 and 20 files).
+  - **Tested:** RX 9070, a Part II save: with the stand-in (first from a folder, then in memory) ~5 minutes in the
+    monastery, the filter started more than ten times, no crash; with `LARECOMP_SYSDATA=0` the #90 crash after ~20 s, same
+    call chain. vend, with the test exe on the Legion Go (Proton): fixed.
+- **0.3.2 released (2026-12-30):** the #90 fix alone; runtime only, no game-code rebuild (vend's test exe ran on 0.3.1's
+  game code). #90 closed with the release link.
+- **FSR 4 wording** (Brent's correction, 2026-12-30): FSR 4 runs on the Radeon RX 6000 and 7000 too; the full feature set
+  is RX 9000 only. Text in the program or README must not say "needs an RX 9000".
+
 ## Session 20, part 2 (2026-12-30): #85, #88, #89 merged, 0.3.1 released
 - **Start here next time:**
   1. **#87** (hide the mouse pointer when using a controller, MilqueAndToast, on by default; tested by its author on AMD
