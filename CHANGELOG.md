@@ -5,16 +5,19 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 ## Unreleased
 
 ### Performance
-- **Faster game code rebuilds after an update:** the parts of the game code that an update doesn't change are kept
-  from the last build and reused, so most updates rebuild in a few minutes instead of 15 or more on slower PCs. They
-  take about 200 MB next to the game files. The first build after this update is still a full one.
-  `LARECOMP_GAMEBUILD_CACHE=0` builds everything from scratch.
+- **Much faster game code rebuilds:** the parts of the game code that didn't change are kept from the last build and
+  reused (about 200 MB next to the game files). On our test PC a full build takes 6 minutes; a rebuild after adding
+  cheats took 23 seconds, and updates that change only part of the game code should be similarly quick. The first
+  build after this update is still a full one. `LARECOMP_GAMEBUILD_CACHE=0` builds everything from scratch.
 
 ### Controls
 - The mouse pointer hides when you use a controller. Move the mouse, click or scroll to bring it back.
   Settings and name entry still show the pointer. (#87, by MilqueAndToast)
 
 ### Fixes
+- **Cheats on the start screen:** opening Settings > Game before Play could leave cheats unchecked for the whole
+  session: cheats that can't be on together (Exp x2 and x4) could both be switched on, and a cheat that needed a
+  rebuild didn't say so. The list is now read again once the game has started, keeping your choices.
 - A cheat could disable a game fix even when switched off. The game now skips only the conflicting instructions
   and flags the affected cheat in Settings > Game and fe3hrecomp.log. (#91, by MilqueAndToast, following up #85)
 

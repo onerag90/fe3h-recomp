@@ -175,6 +175,49 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
+## Session 22, part 2 (2026-12-30): #87, #91 merged; game-code object cache; cheat list before Play
+(Part 1, the menu redesign, is on the `redesign` branch: its own "Session 22" entry comes with it.)
+- **Start here next time:**
+  1. **Laptop (RTX 3050 Ti) measurement of the object cache:** a full build (~1,000 s there before), then Rebuild game code
+     after adding a cheat. Put its numbers in the CHANGELOG line if they read well.
+  2. **Before the next release:** rebase `redesign` on `fe3h` (CHANGELOG and this file will conflict: keep both sides),
+     merge it, then 0.3.3: #87, #91, the cache, the cheat-list fix and the redesign. #91 changes the generator, so
+     players do one full rebuild; the cache makes the following ones quick.
+  3. Then the session 20, part 3 list: #86 (waiting), setup layouts, RADV half-float conversion, the shader list (0195).
+- **#87 (MilqueAndToast, pointer hidden with a controller):** MilqueAndToast had already rebased it onto `fe3h` (`c7a94d64`);
+  tested on the RTX 3050 Ti laptop with a `make dist` zip (start screen, F1 Settings, name entry, switching back and forth):
+  works. Squash-merged.
+- **#91 (MilqueAndToast, cheats over hooks):** the hook wins: `gen.py` drops a cheat variant at a `patches.py` hook before
+  branch targets are scanned; `cheat_variants.txt` gains `hook <offset>` lines (an older runtime stops reading at the first,
+  harmlessly); `cheatvm.c` skips and logs a cheat write at a hook (`[cheats] <name>: skipped instruction at main+0x... to keep a
+  game hook`) and Settings > Game notes it. RX 9070, merged locally on `fe3h`: Better Sunday Motivation keeps all 13 sites, no
+  warnings; a synthetic `04000000 00257D4C D503201F` (#59's calendar hook) is skipped by `make gen-main` and the runtime, still
+  47 variants, no rebuild prompt, the calendar fine with it on. He rebased the CHANGELOG himself (code unchanged since the
+  test: compare `3f705443..7c2a4dfe` showed only #87's files). Squash-merged; credits fixed after (0011).
+- **Game-code object cache (0012, `runtime/gamebuild.c`):** the start screen's build kept nothing but the library, so every
+  build compiled all 777 files. Now the last successful build's objects stay in `<game files>/.gamebuild-cache`
+  (`.gamebuild-v2-cache` for v2) with `manifest.txt`: a compile key, then per generated file its stem, size and two 64-bit
+  hashes (FNV-1a and a second multiply-xorshift one) of its C. A file whose C is the same is linked from the cache.
+  - Compile key: the compile command without `-DGAMELIB_ID` (only `gamelib_entry.c` uses the id; it and `gamelib_fma.c`
+    are always compiled), the compiler's size and date, every `*.h` under the include folder (`gamelib-src/`, or `runtime/`
+    in a checkout). Another key: a full build.
+  - Replaced only after a successful link (manifest removed first, written last); objects of files no longer generated are
+    deleted. A link failure with cached objects retries once without the cache. "Delete game files" removes it (paths.c).
+    `LARECOMP_GAMEBUILD_CACHE=0`: off. Objects: ~200 MB (main 104, subsdk0 50, sdk 44 MB in a source build).
+  - **RX 9070, release zip in a fresh folder:** full build 370 s (777 compiled); the same again 13 s (777 reused); after
+    adding `cheats.txt` (main only) 23 s (10 compiled, 767 reused). Game fine after each. Delete game files removed the
+    cache (the next build was a full one, 364 s). The laptop not measured yet.
+  - Only start-screen builds use it; `make` in a checkout has its own objects.
+- **Cheat list before Play (0013, `cheatvm.c`), found testing the cache:** opening Settings > Game on the start screen made the
+  cheat engine read its list once for the session before the game code was loaded: `gamelib_path()` was NULL, so it fell back
+  to `generated/main/cheat_variants.txt` (absent in a release folder: "0 instruction variants compiled in", no hook lines),
+  and main wasn't loaded, so no `in_main_text` checks (no exclusions such as Exp x2 / x4, no "isn't compiled in" notes). Now
+  it reads `<data root>/extracted/<library>.cheats` while no library is loaded, and a list read before main is loaded is
+  provisional: read again once main is there, keeping what was switched on or off. RX 9070: 47 variants and the hook line on
+  the start screen; "read again now that the game is loaded" with Exp x2 still on; Exp x4 then switched Exp x2 off. Not
+  covered: a rebuild on the start screen after returning there from a game (the list isn't provisional then; a restart
+  picks the new one up).
+
 ## Session 20, part 3 (2026-12-30): #90 fixed, 0.3.2 released; menu redesign chosen
 - **Start here next time:**
   1. **#87** (pointer hidden with a controller): still waiting for the RTX 3050 Ti laptop test (part 2, item 1).
