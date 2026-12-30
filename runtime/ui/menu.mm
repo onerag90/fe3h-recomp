@@ -1445,7 +1445,12 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
             bool shown = g_tab == t.id;  // (selected: light gold text and the underline; others quiet)
             ImGui::PushStyleColor(ImGuiCol_Text, shown || lit ? THEME_GOLD_BRIGHT : THEME_QUIET);
             ImFont *serif = theme_serif();  // (the tab's name in the serif; its page in the body font)
-            if (serif) ImGui::PushFont(serif);
+            if (serif) {
+                ImGui::PushFont(serif);
+                // its width in the serif, given up front: ImGui lays the bar out measuring the labels in the font current
+                // there (the body's, narrower), and cut every name short with "..." (step 4, 1440p)
+                ImGui::SetNextItemWidth(ImGui::CalcTextSize(lbl, NULL, true).x + ImGui::GetStyle().FramePadding.x * 2 + 1);
+            }
             bool open = ImGui::BeginTabItem(lbl, NULL, f);
             if (serif) ImGui::PopFont();
             ImGui::PopStyleColor(lit ? 4 : 2);
