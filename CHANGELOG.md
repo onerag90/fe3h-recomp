@@ -4,6 +4,12 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ## Unreleased
 
+### Performance
+- **Faster game code rebuilds after an update:** the parts of the game code that an update doesn't change are kept
+  from the last build and reused, so most updates rebuild in a few minutes instead of 15 or more on slower PCs. They
+  take about 200 MB next to the game files. The first build after this update is still a full one.
+  `LARECOMP_GAMEBUILD_CACHE=0` builds everything from scratch.
+
 ### Controls
 - The mouse pointer hides when you use a controller. Move the mouse, click or scroll to bring it back.
   Settings and name entry still show the pointer. (#87, by MilqueAndToast)

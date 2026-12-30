@@ -1,6 +1,7 @@
 // Builds the game code library on the player's machine (runtime/gamebuild.h).
 #include "gamebuild.h"
 
+#include <dirent.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -397,10 +398,15 @@ static void log_link_messages(const char *path, int max) {
 // ------------------------------------------------------------------ compiling
 typedef enum { UNIT_PERSISTENT, UNIT_GENERATED } UnitSource;
 
+typedef struct { uint64_t a, b; } Hash2;  // (two unrelated 64-bit hashes of the same bytes: the object cache's)
+
 typedef struct {
     char src[1100], obj[1100], log[1100];
+    char stem[64];
     unsigned long long bytes;
     UnitSource source;
+    bool hashed, reused;  // (the object cache: its C hashed; its object taken from the cache instead of compiled)
+    Hash2 h;
 } Unit;
 
 typedef struct {
@@ -414,7 +420,9 @@ static void add_unit(Units *us, const char *src, const char *work, const char *s
         us->u = (Unit *)realloc(us->u, sizeof *us->u * us->cap);
     }
     Unit *u = &us->u[us->n++];
+    memset(u, 0, sizeof *u);
     snprintf(u->src, sizeof u->src, "%s", src);
+    snprintf(u->stem, sizeof u->stem, "%s", stem);
     snprintf(u->obj, sizeof u->obj, "%s" SEP "%s.o", work, stem);
     snprintf(u->log, sizeof u->log, "%s" SEP "%s.log", work, stem);
     u->source = source;
@@ -450,22 +458,234 @@ static void add_cflags(Args *a, const Tools *t, bool cpu_only) {
     }
 }
 
-static PlatProc start_compile(const Tools *t, const Unit *u) {
-    Args a = {0};
-    compiler(&a, t);
-    add_cflags(&a, t, false);
+// One file's compile command. with_id: the game code's id as -DGAMELIB_ID (only gamelib_entry.c uses it; the object
+// cache's key leaves it out, so objects carry over to a new id when their C is the same).
+static void compile_args(Args *a, const Tools *t, const char *src, const char *obj, bool with_id) {
+    compiler(a, t);
+    add_cflags(a, t, false);
     char inc[1200], id[64];
     snprintf(inc, sizeof inc, "-I%s", t->inc);
-    add(&a, inc);
-    snprintf(id, sizeof id, "-DGAMELIB_ID=\"%s\"", t->target->id);
-    add(&a, id);
-    add(&a, "-c");
-    add(&a, u->src);
-    add(&a, "-o");
-    add(&a, u->obj);
+    add(a, inc);
+    if (with_id) {
+        snprintf(id, sizeof id, "-DGAMELIB_ID=\"%s\"", t->target->id);
+        add(a, id);
+    }
+    add(a, "-c");
+    add(a, src);
+    add(a, "-o");
+    add(a, obj);
+}
+
+static PlatProc start_compile(const Tools *t, const Unit *u) {
+    Args a = {0};
+    compile_args(&a, t, u->src, u->obj, true);
     PlatProc p = spawn(a.v, u->log);
     args_free(&a);
     return p;
+}
+
+// ------------------------------------------------------------------ the object cache
+// The objects of the last successful build stay in <game files>/<work>-cache, with a manifest: each generated file's
+// name, size and hashes of its C. A file the generator writes exactly as last time (after a change to main's patches,
+// all of the sdk - sdk_063.c, most of a full build's time, among them) is linked from there instead of compiled again.
+// Only when the compile key matches as well: the compile command (flags, compiler, target; not the id), the compiler's
+// size and date, and every header under the include folder. The cache is replaced only after a successful link; a
+// link that fails with cached objects is tried again once without them. LARECOMP_GAMEBUILD_CACHE=0: not used.
+#define CACHE_MAX 4096
+typedef struct {
+    char stem[64];
+    unsigned long long size;
+    Hash2 h;
+} CacheEntry;
+typedef struct {
+    char dir[1100];
+    bool on;
+    Hash2 key;
+    CacheEntry *e;  // the manifest's entries (none when the key differed)
+    int n;
+} Cache;
+
+static void hash_bytes(Hash2 *h, const void *data, size_t n) {
+    const unsigned char *p = (const unsigned char *)data;
+    uint64_t a = h->a, b = h->b;
+    for (size_t i = 0; i < n; i++) {
+        a = (a ^ p[i]) * 0x100000001b3ull;  // FNV-1a
+        b = (b + p[i] + 1) * 0x9e3779b97f4a7c15ull;
+        b ^= b >> 29;
+    }
+    h->a = a, h->b = b;
+}
+static Hash2 hash_start(void) { return (Hash2){0xcbf29ce484222325ull, 0x84222325cbf29ce4ull}; }
+static void hash_str(Hash2 *h, const char *s) { hash_bytes(h, s, strlen(s) + 1); }
+
+static bool hash_file(const char *path, Hash2 *h, unsigned long long *size) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    static unsigned char buf[1 << 20];
+    size_t n;
+    unsigned long long total = 0;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) hash_bytes(h, buf, n), total += n;
+    bool ok = !ferror(f);
+    fclose(f);
+    if (size) *size = total;
+    return ok;
+}
+
+static int cmp_str(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
+
+// every header (*.h) under dir, in name order: its path relative to the folder and its content
+static void hash_headers(Hash2 *h, const char *dir, const char *rel, int depth) {
+    if (depth > 6) return;
+    char path[1200];
+    snprintf(path, sizeof path, "%s%s%s", dir, rel[0] ? SEP : "", rel);
+    DIR *d = opendir(path);
+    if (!d) return;
+    char **names = NULL;
+    int n = 0, cap = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        if (n == cap) cap = cap ? cap * 2 : 64, names = (char **)realloc(names, sizeof *names * cap);
+        names[n++] = strdup(e->d_name);
+    }
+    closedir(d);
+    if (n) qsort(names, n, sizeof *names, cmp_str);
+    for (int i = 0; i < n; i++) {
+        char sub[1200], full[1300];
+        snprintf(sub, sizeof sub, "%s%s%s", rel, rel[0] ? "/" : "", names[i]);
+        snprintf(full, sizeof full, "%s" SEP "%s", path, names[i]);
+        struct stat st;
+        if (stat(full, &st) == 0) {
+            if (S_ISDIR(st.st_mode)) hash_headers(h, dir, sub, depth + 1);
+            else {
+                size_t len = strlen(names[i]);
+                if (len > 2 && !strcmp(names[i] + len - 2, ".h")) hash_str(h, sub), hash_file(full, h, NULL);
+            }
+        }
+        free(names[i]);
+    }
+    free(names);
+}
+
+static Hash2 compile_key(const Tools *t) {
+    Hash2 h = hash_start();
+    Args a = {0};
+    compile_args(&a, t, "unit.c", "unit.o", false);
+    for (int i = 0; i < a.n; i++) hash_str(&h, a.v[i]);
+    args_free(&a);
+    struct stat st;
+    if (stat(t->cc, &st) == 0) {
+        unsigned long long v[2] = {(unsigned long long)st.st_size, (unsigned long long)st.st_mtime};
+        hash_bytes(&h, v, sizeof v);
+    }
+    hash_headers(&h, t->inc, "", 0);
+    return h;
+}
+
+static void cache_open(Cache *c, const char *game_dir, const Tools *t) {
+    memset(c, 0, sizeof *c);
+    snprintf(c->dir, sizeof c->dir, "%s" SEP "%s-cache", game_dir, t->target->work);
+    const char *env = getenv("LARECOMP_GAMEBUILD_CACHE");
+    c->on = !(env && !strcmp(env, "0"));
+    if (!c->on) {
+        LOG("[gamebuild] object cache: off (LARECOMP_GAMEBUILD_CACHE=0)\n");
+        return;
+    }
+    c->key = compile_key(t);
+    char man[1200], line[256];
+    snprintf(man, sizeof man, "%s" SEP "manifest.txt", c->dir);
+    FILE *f = fopen(man, "rb");
+    if (!f) {
+        LOG("[gamebuild] object cache: empty (a full build)\n");
+        return;
+    }
+    unsigned long long ka = 0, kb = 0;
+    if (!fgets(line, sizeof line, f) || sscanf(line, "key %16llx%16llx", &ka, &kb) != 2 || ka != c->key.a || kb != c->key.b) {
+        LOG("[gamebuild] object cache: made with other compile settings or headers (a full build)\n");
+        fclose(f);
+        return;
+    }
+    c->e = (CacheEntry *)calloc(CACHE_MAX, sizeof *c->e);
+    while (c->e && c->n < CACHE_MAX && fgets(line, sizeof line, f)) {
+        CacheEntry *e = &c->e[c->n];
+        unsigned long long a, b;
+        if (sscanf(line, "%63s %llu %16llx %16llx", e->stem, &e->size, &a, &b) == 4) e->h.a = a, e->h.b = b, c->n++;
+    }
+    fclose(f);
+    LOG("[gamebuild] object cache: %d objects from the last build\n", c->n);
+}
+
+// Hashes a finished generated file; true when the cache has its object (u->obj then points there)
+static bool cache_lookup(const Cache *c, Unit *u) {
+    if (!c->on || u->source != UNIT_GENERATED) return false;
+    Hash2 h = hash_start();
+    unsigned long long size = 0;
+    if (!hash_file(u->src, &h, &size)) return false;
+    u->h = h, u->hashed = true, u->bytes = size;  // (the size the manifest keeps: the one hashed)
+    for (int i = 0; i < c->n; i++) {
+        const CacheEntry *e = &c->e[i];
+        if (strcmp(e->stem, u->stem)) continue;
+        if (e->size != size || e->h.a != h.a || e->h.b != h.b) return false;
+        char obj[1200];
+        snprintf(obj, sizeof obj, "%s" SEP "%s.o", c->dir, u->stem);
+        if (!file_exists(obj)) return false;
+        snprintf(u->obj, sizeof u->obj, "%s", obj);
+        return u->reused = true;
+    }
+    return false;
+}
+
+// After a successful link: this build's objects become the cache. The manifest goes first and comes back last, so a
+// build stopped in between leaves no manifest (and the next build reuses nothing) rather than a wrong one.
+static void cache_commit(const Cache *c, const Units *us) {
+    if (!c->on) return;
+    char man[1200], tmpm[1200];
+    snprintf(man, sizeof man, "%s" SEP "manifest.txt", c->dir);
+    snprintf(tmpm, sizeof tmpm, "%s" SEP "manifest.tmp", c->dir);
+    mkdir(c->dir, 0755);
+    remove(man);
+    bool ok = true;
+    for (int k = 0; k < us->n; k++) {
+        const Unit *u = &us->u[k];
+        if (u->source != UNIT_GENERATED || u->reused) continue;
+        char to[1200];
+        snprintf(to, sizeof to, "%s" SEP "%s.o", c->dir, u->stem);
+        remove(to);
+        if (!u->hashed || rename(u->obj, to) != 0) ok = false;
+    }
+    DIR *d = opendir(c->dir);  // objects of files this build didn't have
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            size_t len = strlen(e->d_name);
+            if (len < 3 || strcmp(e->d_name + len - 2, ".o")) continue;
+            bool keep = false;
+            for (int k = 0; k < us->n && !keep; k++)
+                keep = us->u[k].source == UNIT_GENERATED && strlen(us->u[k].stem) == len - 2 &&
+                       !strncmp(us->u[k].stem, e->d_name, len - 2);
+            if (!keep) {
+                char p[1300];
+                snprintf(p, sizeof p, "%s" SEP "%s", c->dir, e->d_name);
+                remove(p);
+            }
+        }
+        closedir(d);
+    }
+    if (!ok) {
+        LOG("[gamebuild] object cache: couldn't keep this build's objects (the next build is a full one)\n");
+        return;
+    }
+    FILE *f = fopen(tmpm, "wb");
+    if (!f) return;
+    fprintf(f, "key %016llx%016llx\n", (unsigned long long)c->key.a, (unsigned long long)c->key.b);
+    for (int k = 0; k < us->n; k++) {
+        const Unit *u = &us->u[k];
+        if (u->source == UNIT_GENERATED)
+            fprintf(f, "%s %llu %016llx %016llx\n", u->stem, u->bytes, (unsigned long long)u->h.a, (unsigned long long)u->h.b);
+    }
+    bool written = fclose(f) == 0;
+    if (written && rename(tmpm, man) != 0) written = false;
+    if (!written) remove(tmpm);
 }
 
 // ------------------------------------------------------------------ the build
@@ -516,6 +736,11 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         t.zig_direct ? " clang (direct)" :
 #endif
         t.zig ? " cc" : "", o->jobs);
+
+    Cache cache;
+    cache_open(&cache, game_dir, &t);
+    int reused = 0, compiled = 0;
+    bool link_failed = false;
 
     // 1. the generator, both modules at once; their finished files are compiled while it goes on
     // (FE3H: subsdk0 too - glslc, runtime/gamelib.h)
@@ -611,7 +836,15 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
 
         // compiles
         while (nrun < jobs && next < units.n) {
-            PlatProc p = start_compile(&t, &units.u[next]);
+            Unit *cu = &units.u[next];
+            if (cache_lookup(&cache, cu)) {  // the same C as last time: its object from the cache (no job slot used)
+                done_bytes += cu->bytes;
+                remove(cu->src);
+                reused++, next++;
+                continue;
+            }
+            if (cu->source == UNIT_GENERATED) compiled++;
+            PlatProc p = start_compile(&t, cu);
             if (!p) { snprintf(why, why_size, "the compiler didn't start"); ok = false; break; }
             run[nrun].p = p, run[nrun].unit = next++, run[nrun].t0 = plat_now_ns();
             nrun++;
@@ -657,7 +890,8 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
 
     // 2. link
     if (ok) {
-        LOG("[gamebuild] compiled in %.0f s\n", (double)(plat_now_ns() - t0) / 1e9);
+        LOG("[gamebuild] compiled in %.0f s (%d files compiled, %d objects from the cache)\n",
+            (double)(plat_now_ns() - t0) / 1e9, compiled, reused);
         if (o->progress) o->progress(shown > 0.95 ? shown : 0.95, "Finishing...");
         char rsp[1100], log[1100];
         snprintf(rsp, sizeof rsp, "%s" SEP "link.rsp", work);
@@ -710,6 +944,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
             log_first_error(log, first, sizeof first);
             log_tail(log, last, sizeof last);
             LOG("[gamebuild] linking failed: %s\n", first);
+            link_failed = true;
             log_link_messages(log, 12);
             note_failure(first);
             note_failure(last);
@@ -741,9 +976,22 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         if (in) fclose(in);
         if (out) fclose(out);
     }
+    if (ok) cache_commit(&cache, &units);
     free(units.u);
+    free(cache.e);
     rt_remove_game_file(game_dir, t.target->work);  // the C, the objects, the logs
     LOG("[gamebuild] %s in %.0fs\n", ok ? "done" : "failed", (double)(plat_now_ns() - t0) / 1e9);
+    static bool retrying;
+    if (!ok && link_failed && reused > 0 && !retrying && !g_quitting) {  // (an object from the cache may be at fault)
+        LOG("[gamebuild] trying again without the object cache\n");
+        char name[80];
+        snprintf(name, sizeof name, "%s-cache", t.target->work);
+        rt_remove_game_file(game_dir, name);
+        retrying = true;
+        bool r = gamebuild_run(game_dir, o, why, why_size);
+        retrying = false;
+        return r;
+    }
     if (ok && o->progress) o->progress(1, "Finishing...");
     return ok;
 }
