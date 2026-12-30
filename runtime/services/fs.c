@@ -941,10 +941,13 @@ SERVICE("fsp-srv", fsp_srv) {
         break;
     }
     case 200: ipc_return_object(resp, open_romfs_storage()); break;  // OpenDataStorageByCurrentProcess
-    case 202: {  // OpenDataStorageByDataId: DLC (services/aoc.c), else system data archives (not available)
+    case 202: {  // OpenDataStorageByDataId: DLC (services/aoc.c), else system data or its stand-in (services/sysdata.c)
         extern Service *aoc_open_storage(uint64_t id);
+        extern Service *sysdata_open_storage(uint64_t id);
         Service *dlc = aoc_open_storage(IN(uint64_t, 8));
         if (dlc) { ipc_return_object(resp, dlc); break; }
+        Service *sys = sysdata_open_storage(IN(uint64_t, 8));
+        if (sys) { ipc_return_object(resp, sys); break; }
         LOG("[fs] OpenDataStorageByDataId %llx (not available)\n", IN(uint64_t, 8));
         resp->result = MAKE_RESULT(2, 1001);
         break;

@@ -33,6 +33,13 @@ bool romfs_layout_stack(const char *const *dirs, int ndirs, RomfsLayout *out, Ro
                         char *why, size_t why_size);
 void romfs_layout_free(RomfsLayout *l);
 
+// The RomFS image of n files in its root whose bytes are all zeros, with no folder behind it (runtime/services/
+// sysdata.c: stand-ins for system data). The same image romfs_layout makes of a folder holding such files. names: sorted
+// as strcmp sorts them, no '/'. files[i].path is the file's name, not a path: the reader serves zeros and opens
+// nothing. false = failed (why).
+bool romfs_layout_zeros(const char *const *names, const uint64_t *sizes, int n, RomfsLayout *out, char *why,
+                        size_t why_size);
+
 // Bytes of file data under dir (the image is about this plus its tables).
 uint64_t romfs_dir_bytes(const char *dir);
 

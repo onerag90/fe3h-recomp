@@ -550,6 +550,16 @@ build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime
 
 CC_HOST ?= gcc
 
+# The in-memory RomFS stand-ins for system data (runtime/services/sysdata.c) against romfs_layout of a real folder
+.PHONY: test-sysdata-romfs
+test-sysdata-romfs:
+	@mkdir -p $(B)
+	$(CC) -std=gnu11 -O1 -Wall -Wextra -Iruntime $(OSFLAGS) -o $(B)/test_sysdata_romfs \
+		tools/test_sysdata_romfs.c runtime/romfs_build.c runtime/sha256.c
+	rm -rf $(B)/test_sysdata_romfs_tmp
+	$(B)/test_sysdata_romfs $(B)/test_sysdata_romfs_tmp
+	rm -rf $(B)/test_sysdata_romfs_tmp
+
 .PHONY: test-gen-variants
 test-gen-variants:
 	$(or $(PY),python3) tools/test_gen_variants.py

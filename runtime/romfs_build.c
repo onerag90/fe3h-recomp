@@ -368,6 +368,59 @@ fail:
     #undef FAIL
 }
 
+bool romfs_layout_zeros(const char *const *names, const uint64_t *sizes, int n, RomfsLayout *out, char *why,
+                        size_t why_size) {
+    #define FAILZ(...) do { if (why) snprintf(why, why_size, __VA_ARGS__); return false; } while (0)
+    memset(out, 0, sizeof *out);
+    if (n < 1) FAILZ("no files");
+    for (int i = 0; i < n; i++) {
+        if (!names[i][0] || strchr(names[i], '/')) FAILZ("%s: not a plain file name", names[i]);
+        if (i && strcmp(names[i - 1], names[i]) >= 0) FAILZ("%s: names not sorted", names[i]);  // (romfs_layout's order)
+    }
+    // the root directory (no name) holding the n files, laid out as romfs_layout lays out a folder of them
+    uint32_t dsize = 0x18, fsize = 0, *foff = malloc(sizeof *foff * n);
+    uint64_t *data_off = malloc(sizeof *data_off * n), data = 0;
+    for (int i = 0; i < n; i++) foff[i] = fsize, fsize += 0x20 + align4((uint32_t)strlen(names[i]));
+    for (int i = 0; i < n; i++) data = align16(data), data_off[i] = data, data += sizes[i];
+    uint32_t nbd = bucket_count(1), nbf = bucket_count((uint32_t)n);
+    uint64_t dhash_off = (ROMFS_DATA_START + data + 3) & ~3ull;
+    uint64_t dmeta_off = dhash_off + 4ull * nbd, fhash_off = dmeta_off + dsize, fmeta_off = fhash_off + 4ull * nbf;
+    out->tables_off = dhash_off;
+    out->tables_size = fmeta_off + fsize - dhash_off;
+    out->tables = malloc(out->tables_size);
+    uint8_t *dbk = out->tables, *dtab = out->tables + (dmeta_off - dhash_off);
+    uint8_t *fbk = out->tables + (fhash_off - dhash_off), *ftab = out->tables + (fmeta_off - dhash_off);
+    memset(ftab, 0, fsize);
+    for (uint32_t i = 0; i < nbd; i++) put32(dbk + 4 * i, EMPTY);
+    for (uint32_t i = 0; i < nbf; i++) put32(fbk + 4 * i, EMPTY);
+    uint32_t h = name_hash(0, "") % nbd;  // root
+    put32(dtab, 0), put32(dtab + 4, EMPTY), put32(dtab + 8, EMPTY), put32(dtab + 12, 0), put32(dtab + 16, EMPTY);
+    put32(dtab + 20, 0);
+    put32(dbk + 4 * h, 0);
+    for (int i = 0; i < n; i++) {
+        uint8_t *e = ftab + foff[i];
+        uint32_t nl = (uint32_t)strlen(names[i]), hf = name_hash(0, names[i]) % nbf, prev;
+        memcpy(&prev, fbk + 4 * hf, 4);
+        put32(e, 0);
+        put32(e + 4, i + 1 < n ? foff[i + 1] : EMPTY);
+        put64(e + 8, data_off[i]);
+        put64(e + 16, sizes[i]);
+        put32(e + 24, prev);
+        put32(e + 28, nl);
+        memcpy(e + 0x20, names[i], nl);
+        put32(fbk + 4 * hf, foff[i]);
+    }
+    uint64_t hv[10] = {0x50, dhash_off, 4ull * nbd, dmeta_off, dsize, fhash_off, 4ull * nbf, fmeta_off, fsize, ROMFS_DATA_START};
+    memcpy(out->header, hv, sizeof hv);
+    out->size = fmeta_off + fsize;
+    out->files = malloc(sizeof *out->files * n);
+    out->nfiles = n;
+    for (int i = 0; i < n; i++) out->files[i] = (RomfsLayoutFile){ROMFS_DATA_START + data_off[i], sizes[i], strdup(names[i])};
+    free(foff), free(data_off);
+    return true;
+    #undef FAILZ
+}
+
 void romfs_layout_free(RomfsLayout *l) {
     for (int i = 0; i < l->nfiles; i++) free(l->files[i].path);
     free(l->files), free(l->tables);

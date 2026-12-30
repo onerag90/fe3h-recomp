@@ -2,6 +2,13 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+### Fixes
+- Fixed a crash while walking around the monastery in Part II ("FE3H Recomp stopped because of an error"): the game
+  starts the Switch's text filter now and then, and that needs a system file which a PC doesn't have. The game now gets
+  an empty stand-in for it. (#90)
+
 ## 0.3.1 (2026-12-30)
 
 Updating requires a one-time game code rebuild.
