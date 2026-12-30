@@ -1554,18 +1554,20 @@ extern "C" void launcher_run(const char *root) {
         }
         return f;
     };
+    float small_px = 13;  // (the size g_font_small is added at: its FontSize is only set once the atlas is built)
     for (const char *p : fonts) {
         if (g_font_menu || !*p || !file_exists(p)) continue;
         bool mine = p == own.c_str(), test = getenv("LARECOMP_LAUNCHER_FONT") && p == fonts[0];
         if (mine) {  // (built at about the sizes they're drawn at, 1440p; Cyrillic and the arrows are in the font)
             static const ImWchar ss3_ranges[] = {0x20, 0xFF, 0x0400, 0x04FF, 0x2039, 0x203A, 0x2192, 0x2192, 0x2713, 0x2713,
                                                  0x25B8, 0x25B8, 0};
-            g_font_small = io.Fonts->AddFontFromFileTTF(p, 44, NULL, ss3_ranges);
+            g_font_small = io.Fonts->AddFontFromFileTTF(p, small_px = 44, NULL, ss3_ranges);
             g_font_menu = io.Fonts->AddFontFromFileTTF(p, 80, NULL, ss3_ranges);
             g_font_title = io.Fonts->AddFontFromFileTTF(p, 170, NULL, ss3_ranges);
             continue;
         }
         g_font_small = add_font(p, 30, test, 1.75f);
+        small_px = 30 * (test ? 1.75f : 1);
         g_font_menu = add_font(p, 52, test, 1.85f);
         g_font_title = add_font(p, 92, test, 2.3f);
         if (test) fprintf(stderr, "[launcher] Cyrillic: %s\n", cyr ? cyr : "no system font with it found");
@@ -1578,10 +1580,11 @@ extern "C" void launcher_run(const char *root) {
     // and at the size of the start screen's bars and ribbon (24 / 20 units: 48 / 40 px at 1440p), so they aren't
     // shrunk from the 160 px title's glyphs
     g_font_serif_ui = g_font_serif != g_font_title ? io.Fonts->AddFontFromFileTTF(serif, 64, NULL, ranges) : g_font_menu;
-    // and for Settings / Game Files (theme.h): at the body font's size, and 1.53x it for the window titles
+    // and for Settings / Game Files (theme.h): at the body font's size, and 1.53x it for the window titles (small_px:
+    // FontSize is still 0 here - ImGui's SizePixels > 0 assertion in 0.3.2's first step 4 build)
     if (g_font_serif != g_font_title)
-        theme_set_serif(io.Fonts->AddFontFromFileTTF(serif, g_font_small->FontSize, NULL, ranges),
-                        io.Fonts->AddFontFromFileTTF(serif, g_font_small->FontSize * 1.53f, NULL, ranges));
+        theme_set_serif(io.Fonts->AddFontFromFileTTF(serif, small_px, NULL, ranges),
+                        io.Fonts->AddFontFromFileTTF(serif, small_px * 1.53f, NULL, ranges));
     else
         theme_set_serif(NULL, NULL);
     ImGuiStyle &st = ImGui::GetStyle();
