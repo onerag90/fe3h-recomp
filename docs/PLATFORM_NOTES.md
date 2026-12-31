@@ -200,11 +200,11 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 ## Session 22, part 3 (2026-12-31): why `sdk_063.c` is slow; build log timeline (0020); laptop cache test
 - **Start here next time:**
   1. **0.4.0** (decided 2026-12-31, onerag90: the redesign and the object cache make it more than a patch release):
-     `redesign` is rebased on `fe3h` and merged (below). Left: date the CHANGELOG, bump `FE3H_VERSION`, `make dist`,
-     release. #91 changes the generator, so players do one full rebuild; the cache makes the following ones quick. The
+     `redesign` is rebased on `fe3h` and merged (below); CHANGELOG dated, `FE3H_VERSION` 0.4.0 (0023). Left: `make dist`,
+     push, tag `v0.4.0`, the release page. #91 changes the generator, so players do one full rebuild; the cache makes the following ones quick. The
      release notes say the new look isn't tested on Linux, the Steam Deck or macOS (no testers there; decided
-     2026-12-31, onerag90) and ask for issues with screenshots. Also fix the comment above the version label in
-     launcher.mm ("always the title movie's still": it's the player's own picture).
+     2026-12-31, onerag90) and ask for issues with screenshots. The stale "title movie" comments in launcher.mm are
+     fixed (0023: it's the player's own picture).
   2. Then the session 20, part 3 list: #86 (waiting), RADV half-float conversion, the shader list (0195). `sdk_063.c` is
      off the list (below).
   3. Maybe later, a guess not measured: start the biggest files first once the generators are done (all files exist by

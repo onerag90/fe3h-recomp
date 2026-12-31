@@ -2,7 +2,7 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
-## Unreleased
+## 0.4.0 (2026-12-31)
 
 Updating requires a one-time game code rebuild. Thanks to the new object cache (below), rebuilds after that are
 much quicker.

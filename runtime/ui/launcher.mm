@@ -1,7 +1,8 @@
 // Start screen, shown before the game boots (user 2026-10-08, styled after Dusklight's launcher): PLAY (with
 // ‹ Vanilla / seed › picker), SETTINGS, QUIT, game-files status at the lower left. Nothing of the game ships with
 // LAS Recomp: on first launch the user picks the folder with their own game files (v1.0.0), we check the main
-// module's build id, copy the files and build the game's data image; PLAY stays disabled until that worked. The background is a frame of the game's own title movie (from the user's files) once extracted.
+// module's build id, copy the files and build the game's data image; PLAY stays disabled until that worked. The background is the
+// player's own picture (extracted/background.png or .jpg: the game's art isn't ours to ship), else plain dark.
 //
 // Skipped with --play, LARECOMP_NO_LAUNCHER=1, or any scripted test run (LARECOMP_INPUT): tests boot straight in.
 // The in-game menu's "Title screen" comes back here without leaving the process (runtime/main.c reboots the game).
@@ -109,7 +110,7 @@ static const uint8_t FE3H_MAIN_BUILD_ID[32] = {0x89, 0x04, 0x84, 0x49, 0xba, 0x2
 // it): beta_<n> until 1.0, then v<major>.<minor>.<patch>.
 #define LARECOMP_VERSION "beta_4"
 // This fork's own release version (the Makefile's release file names, the start screen's corner)
-#define FE3H_VERSION "0.3.2"
+#define FE3H_VERSION "0.4.0"
 extern "C" const char *launcher_version(void) { return FE3H_VERSION; }  // (for the log: runtime/main.c)
 
 // ------------------------------------------------------------------ UI size
@@ -847,7 +848,7 @@ static void remove_fonts() {
     g_font_msg = "Imported fonts removed: the substitute font is used.";
 }
 
-// ------------------------------------------------------------------ background: a title movie frame
+// ------------------------------------------------------------------ background: the player's own picture
 #ifdef __APPLE__
 static id<MTLTexture> g_bg;
 #define BG_TEXID ((ImTextureID)(__bridge void *)g_bg)
