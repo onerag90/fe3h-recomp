@@ -505,6 +505,55 @@ ssize_t pwrite(int fd, const void *buf, size_t n, off_t off) { return prw(fd, (v
 // no_cfg: NULL = a plain start; else *no_cfg = 0 when the child runs with CFG off, or the error that prevented it
 // (then it is started without the policy). *no_ss likewise for shadow stacks: a Windows that doesn't take that policy
 // gets CFG off alone.
+// Each child also gets a job of its own (nested in the shared one, Windows 8 and later), so that the memory of it and
+// of what it starts can be read: zig cc runs the compiler as a child of its own. (plat_proc_peak_memory)
+#define CHILD_JOBS 128
+static SRWLOCK g_child_lock = SRWLOCK_INIT;
+static struct { HANDLE proc, job; } g_child_jobs[CHILD_JOBS];
+
+static void child_job_add(HANDLE proc) {
+    HANDLE j = CreateJobObjectW(NULL, NULL);
+    if (!j) return;
+    if (!AssignProcessToJobObject(j, proc)) { CloseHandle(j); return; }
+    AcquireSRWLockExclusive(&g_child_lock);
+    int i = 0;
+    while (i < CHILD_JOBS && g_child_jobs[i].proc) i++;
+    if (i < CHILD_JOBS) g_child_jobs[i].proc = proc, g_child_jobs[i].job = j;
+    ReleaseSRWLockExclusive(&g_child_lock);
+    if (i == CHILD_JOBS) CloseHandle(j);
+}
+
+static void child_job_remove(HANDLE proc) {
+    HANDLE j = NULL;
+    AcquireSRWLockExclusive(&g_child_lock);
+    for (int i = 0; i < CHILD_JOBS; i++)
+        if (g_child_jobs[i].proc == proc) { j = g_child_jobs[i].job; g_child_jobs[i].proc = g_child_jobs[i].job = NULL; }
+    ReleaseSRWLockExclusive(&g_child_lock);
+    if (j) CloseHandle(j);
+}
+
+uint64_t plat_proc_peak_memory(PlatProc p) {
+    uint64_t peak = 0;
+    AcquireSRWLockShared(&g_child_lock);
+    for (int i = 0; i < CHILD_JOBS; i++)
+        if (g_child_jobs[i].proc == (HANDLE)p) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {0};
+            if (QueryInformationJobObject(g_child_jobs[i].job, JobObjectExtendedLimitInformation, &li, sizeof li, NULL))
+                peak = li.PeakJobMemoryUsed;
+            break;
+        }
+    ReleaseSRWLockShared(&g_child_lock);
+    return peak;
+}
+
+bool plat_ram(uint64_t *total, uint64_t *avail) {
+    MEMORYSTATUSEX ms = {.dwLength = sizeof ms};
+    if (!GlobalMemoryStatusEx(&ms)) return false;
+    *total = ms.ullTotalPhys;
+    *avail = ms.ullAvailPhys;
+    return true;
+}
+
 static PlatProc spawn_child(const char *const argv[], const char *log_path, bool append_log, unsigned long *no_cfg,
                             unsigned long *no_ss) {
     static __thread char cmd[32768];
@@ -572,6 +621,7 @@ static PlatProc spawn_child(const char *const argv[], const char *log_path, bool
         SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
     }
     if (job) AssignProcessToJobObject(job, pi.hProcess);
+    child_job_add(pi.hProcess);
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     return (PlatProc)pi.hProcess;
@@ -593,6 +643,7 @@ PlatProc plat_spawn_no_cfg(const char *const argv[], const char *log_path, bool 
 void plat_proc_kill(PlatProc p) {  // (what it started ends with this process: the job above)
     TerminateProcess((HANDLE)p, 255);
     WaitForSingleObject((HANDLE)p, INFINITE);
+    child_job_remove((HANDLE)p);
     CloseHandle((HANDLE)p);
 }
 
@@ -603,6 +654,7 @@ int plat_proc_wait(PlatProc p, bool block) {
     if (w != WAIT_OBJECT_0) return 255;  // (not a process we can wait for: ended as far as the caller is concerned)
     DWORD code = 255;
     GetExitCodeProcess(h, &code);
+    child_job_remove(h);
     CloseHandle(h);
     if (code == 0xC0000409) return PLAT_PROC_FAST_FAIL;
     return code > 255 ? 255 : (int)code;  // (a crash's NTSTATUS, e.g. 0xC0000005, is not "still running" (-1))

@@ -373,6 +373,7 @@ void plat_crash_handler_install(void) {
 // ---- child processes
 #include <ftw.h>
 #include <spawn.h>
+#include <sys/sysinfo.h>
 #include <sys/wait.h>
 extern char **environ;
 
@@ -417,6 +418,19 @@ bool plat_remove_tree(const char *dir) { return nftw(dir, rm_entry, 16, FTW_DEPT
 // End the process at once, skipping the library teardown: as on Windows, the GPU driver's threads crashed in exit()
 // while the game's threads still submitted work.
 void plat_terminate(void) { _exit(0); }
+
+uint64_t plat_proc_peak_memory(PlatProc p) {
+    (void)p;
+    return 0;
+}
+
+bool plat_ram(uint64_t *total, uint64_t *avail) {
+    struct sysinfo si;
+    if (sysinfo(&si) != 0) return false;
+    *total = (uint64_t)si.totalram * si.mem_unit;
+    *avail = (uint64_t)si.freeram * si.mem_unit;
+    return true;
+}
 
 bool plat_memory(uint64_t *commit, uint64_t *peak, uint64_t *sys_commit, uint64_t *sys_limit) {
     (void)commit, (void)peak, (void)sys_commit, (void)sys_limit;

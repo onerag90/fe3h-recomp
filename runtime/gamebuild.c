@@ -407,6 +407,7 @@ typedef struct {
     UnitSource source;
     bool hashed, reused;  // (the object cache: its C hashed; its object taken from the cache instead of compiled)
     Hash2 h;
+    uint64_t queued_ns;  // (when it was put in the list: for a generated file, when the generator had written it)
 } Unit;
 
 typedef struct {
@@ -426,6 +427,7 @@ static void add_unit(Units *us, const char *src, const char *work, const char *s
     snprintf(u->obj, sizeof u->obj, "%s" SEP "%s.o", work, stem);
     snprintf(u->log, sizeof u->log, "%s" SEP "%s.log", work, stem);
     u->source = source;
+    u->queued_ns = plat_now_ns();
     struct stat st;
     u->bytes = stat(src, &st) == 0 ? (unsigned long long)st.st_size : 0;
 }
@@ -737,6 +739,15 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         t.zig ? " cc" : "", o->jobs);
 
     Cache cache;
+    {   // the computer's memory, for the slow files' peaks below
+        uint64_t ram = 0, avail = 0, commit, peak, sys_commit, sys_limit;
+        if (plat_ram(&ram, &avail)) {
+            char lim[96] = "";
+            if (plat_memory(&commit, &peak, &sys_commit, &sys_limit))
+                snprintf(lim, sizeof lim, "; commit %.1f of %.1f GB", (double)sys_commit / 1e9, (double)sys_limit / 1e9);
+            LOG("[gamebuild] memory: %.1f GB RAM, %.1f GB free%s\n", (double)ram / 1e9, (double)avail / 1e9, lim);
+        }
+    }
     cache_open(&cache, game_dir, &t);
     int reused = 0, compiled = 0;
     bool link_failed = false;
@@ -780,7 +791,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
     int queued[NGEN] = {0};  // chunk files of each module put in units so far
     bool tables[NGEN] = {false};
     int next = 0, jobs = o->jobs < 1 ? 1 : o->jobs > 64 ? 64 : o->jobs;
-    struct { PlatProc p; int unit; unsigned long long t0; } run[64];
+    struct { PlatProc p; int unit; unsigned long long t0; uint64_t peak; } run[64];
     int nrun = 0;
     unsigned long long done_bytes = 0;
     double shown = 0;
@@ -803,6 +814,9 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
                 if (r >= 0) {
                     g->exit = r;
                     read_gen_log(g);
+                    if (r == 0)
+                        LOG("[gamebuild] generator (%s) done at %.0f s: %d files\n", g->name,
+                            (double)(plat_now_ns() - t0) / 1e9, g->files);
                     if (r != 0) {
                         char last[300];
                         log_tail(g->log, last, sizeof last);
@@ -845,10 +859,12 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
             if (cu->source == UNIT_GENERATED) compiled++;
             PlatProc p = start_compile(&t, cu);
             if (!p) { snprintf(why, why_size, "the compiler didn't start"); ok = false; break; }
-            run[nrun].p = p, run[nrun].unit = next++, run[nrun].t0 = plat_now_ns();
+            run[nrun].p = p, run[nrun].unit = next++, run[nrun].t0 = plat_now_ns(), run[nrun].peak = 0;
             nrun++;
         }
         for (int k = 0; k < nrun; k++) {
+            uint64_t peak = plat_proc_peak_memory(run[k].p);  // (read before finished(): that forgets it)
+            if (peak > run[k].peak) run[k].peak = peak;
             int r = finished(run[k].p);
             if (r < 0) continue;
             Unit *u = &units.u[run[k].unit];
@@ -863,8 +879,15 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
                 ok = false;
             }
             done_bytes += u->bytes;
-            double took = (double)(plat_now_ns() - run[k].t0) / 1e9;
-            if (took > 60) LOG("[gamebuild] %s: %.0f s (%llu KB of C)\n", u->src, took, u->bytes / 1024);
+            uint64_t now = plat_now_ns();
+            double took = (double)(now - run[k].t0) / 1e9;
+            if (took > 60) {  // a slow file: when it was written, started and ended in the build, and its memory
+                char mem[64] = "";
+                if (run[k].peak) snprintf(mem, sizeof mem, ", peak memory %.1f GB", (double)run[k].peak / 1e9);
+                LOG("[gamebuild] %s: %.0f s (%llu KB of C; written at %.0f s, started at %.0f s, ended at %.0f s%s)\n",
+                    u->src, took, u->bytes / 1024, (double)(u->queued_ns - t0) / 1e9, (double)(run[k].t0 - t0) / 1e9,
+                    (double)(now - t0) / 1e9, mem);
+            }
             if (u->source == UNIT_GENERATED) remove(u->src);  // the compiler no longer needs the generated C
             run[k--] = run[--nrun];
         }

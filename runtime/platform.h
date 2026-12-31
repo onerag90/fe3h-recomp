@@ -65,6 +65,9 @@ PlatProc plat_spawn_no_cfg(const char *const argv[], const char *log_path, bool 
                            unsigned long *shadow_stack_error);
 #endif
 void plat_proc_kill(PlatProc p);             // end it and what it started (then it's gone: no wait)
+// The most memory (commit, bytes) that a child and everything it started has used at once so far; it stays readable
+// after the child ends, until plat_proc_wait has reported it. 0 where not known (macOS, Linux; Windows 7).
+uint64_t plat_proc_peak_memory(PlatProc p);
 bool plat_remove_tree(const char *dir);      // rm -rf
 bool plat_replace_file(const char *from, const char *to);  // rename over an existing file in one step (Windows too)
 #ifdef _WIN32
@@ -83,6 +86,8 @@ bool plat_module_name(uint64_t pc, char *out, size_t n);  // the file of the mod
 // Memory for the log (Windows): this process's commit size and its peak, the whole system's commit and its limit
 // (what runs out at 0xC000012D), in bytes. false where not available (macOS, Linux).
 bool plat_memory(uint64_t *commit, uint64_t *peak, uint64_t *sys_commit, uint64_t *sys_limit);
+// The computer's RAM, in bytes: all of it and what's free now. false where not available (macOS).
+bool plat_ram(uint64_t *total, uint64_t *avail);
 void plat_fatal_notice(void);  // a fatal error is about to end the process: tell the user (Windows release: message box)
 // Something the player should know that doesn't stop the game (a save that failed): the same dialog as
 // plat_fatal_notice, as a warning, from its own thread so the game keeps running. Like it, only shown when started as

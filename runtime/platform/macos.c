@@ -178,6 +178,16 @@ const char *plat_wine_version(void) { return NULL; }
 bool plat_replace_file(const char *from, const char *to) { return rename(from, to) == 0; }
 bool plat_remove_tree(const char *dir) { return nftw(dir, rm_entry, 16, FTW_DEPTH | FTW_PHYS) == 0; }
 
+uint64_t plat_proc_peak_memory(PlatProc p) {
+    (void)p;
+    return 0;
+}
+
+bool plat_ram(uint64_t *total, uint64_t *avail) {
+    (void)total, (void)avail;
+    return false;
+}
+
 bool plat_memory(uint64_t *commit, uint64_t *peak, uint64_t *sys_commit, uint64_t *sys_limit) {
     (void)commit, (void)peak, (void)sys_commit, (void)sys_limit;
     return false;
