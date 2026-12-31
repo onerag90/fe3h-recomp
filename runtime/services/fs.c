@@ -16,6 +16,7 @@
 #include <pthread.h>
 
 #include "../hle.h"
+#include "../hle/offline.h"
 #include "../rando.h"
 #include "../ipc.h"
 #include "../mods.h"
@@ -366,11 +367,20 @@ static void rom_index(void) {
         rom_files[rom_nfiles++] = (RomFile){rom_data_off + data, size, path, (uint32_t)o};
         o += 0x20 + ((namelen + 3) & ~3u);
     }
+    // Read the original message file only when the seed does not supply its own.
     // Randomizer seed: replacement files are served from the seed folder. The file-meta table is patched
     // (in a copy) to point them at data appended past the end of the image; reads there go to host files.
     for (int i = 0; i < rom_nfiles; i++) {
         char host[1200];
-        if (!rando_romfs_override(rom_files[i].path, host, sizeof host)) continue;
+        if (!rando_romfs_override(rom_files[i].path, host, sizeof host)) {
+            const RomFile *f = &rom_files[i];
+            if (f->size == OFFLINE_MSG_SIZE && !strcmp(f->path, "patch4/common/common/msgdata.bin")) {
+                uint8_t *data = malloc(f->size);
+                if (data && base_pread(data, f->size, f->off) == (ssize_t)f->size) offline_messages_init(f->off, data);
+                free(data);
+            }
+            continue;
+        }
         struct stat sb;
         if (stat(host, &sb)) continue;
         if (!ov_meta) {
@@ -466,6 +476,7 @@ static void storage(Service *s, IpcReq *req, IpcResp *resp) {
         if (!b) { resp->result = MAKE_RESULT(2, 6001); break; }
         if (size > b->size) size = b->size;
         ssize_t n = romfs_read((uint8_t *)(uintptr_t)b->addr, size, off);
+        if (n > 0) offline_messages_read((uint8_t *)(uintptr_t)b->addr, off, n);
         if (n < 0) LOG("[fs] storage read failed at %llx: %s\n", off, strerror(errno));
         {
             const char *path = romfs_file_at(off);

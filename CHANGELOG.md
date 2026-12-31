@@ -25,6 +25,7 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
   every folder it considered and which packs are missing.
 
 ### Fixes
+- Opening Nintendo eShop or turning on Online no longer freezes the game. Both features remain unavailable.
 - **Cheats on the start screen:** opening Settings > Game before Play could leave cheats unchecked for the whole
   session: cheats that can't be on together (Exp x2 and x4) could both be switched on, and a cheat that needed a
   rebuild didn't say so. The list is now read again once the game has started, keeping your choices.

@@ -225,6 +225,7 @@ DEFLATE_OBJ := $(addprefix $(B)/libdeflate/,adler32.o deflate_decompress.o zlib_
                arm/cpu_features.o x86/cpu_features.o)
 RT_OBJ += $(DEFLATE_OBJ)
 $(B)/rt/hle/inflate_block.o: $(DEFLATE)/libdeflate.h
+$(B)/rt/hle/offline.o $(B)/rt/services/fs.o: runtime/hle/offline.h
 $(B)/libdeflate/%.o: $(DEFLATE)/lib/%.c $(wildcard $(DEFLATE)/*.h $(DEFLATE)/lib/*.h $(DEFLATE)/lib/*/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(RTFLAGS) -c $< -o $@
