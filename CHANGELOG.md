@@ -26,13 +26,14 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ### Fixes
 - Opening Nintendo eShop or turning on Online no longer freezes the game. Both features remain unavailable.
+  (#92, by MilqueAndToast)
 - **Cheats on the start screen:** opening Settings > Game before Play could leave cheats unchecked for the whole
   session: cheats that can't be on together (Exp x2 and x4) could both be switched on, and a cheat that needed a
   rebuild didn't say so. The list is now read again once the game has started, keeping your choices.
 - A cheat could disable a game fix even when switched off. The game now skips only the conflicting instructions
   and flags the affected cheat in Settings > Game and fe3hrecomp.log. (#91, by MilqueAndToast, following up #85)
 - Fixed a small resource leak when the game sets up notifications for audio devices, network requests
-  and amiibo scans.
+  and amiibo scans. (#93, by MilqueAndToast)
 
 ## 0.3.2 (2026-12-30)
 

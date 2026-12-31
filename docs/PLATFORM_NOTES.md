@@ -178,13 +178,25 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 ## Session 22, part 3 (2026-12-31): why `sdk_063.c` is slow; build log timeline (0020); laptop cache test
 - **Start here next time:**
   1. **Before the next release:** rebase `redesign` on `fe3h` (CHANGELOG and this file will conflict: keep both sides),
-     merge it, then 0.3.3: #87, #91, the cache, the cheat-list fix, setup layouts and the redesign. #91 changes the
+     merge it, then **0.4.0** (decided 2026-12-31, onerag90: the redesign and the object cache make it more than a
+     patch release): #87, #91, #92, #93, the cache, the cheat-list fix, setup layouts and the redesign. #91 changes the
      generator, so players do one full rebuild; the cache makes the following ones quick.
   2. Then the session 20, part 3 list: #86 (waiting), RADV half-float conversion, the shader list (0195). `sdk_063.c` is
      off the list (below).
   3. Maybe later, a guess not measured: start the biggest files first once the generators are done (all files exist by
      22 s here, 43 s on the laptop), to shorten the build's tail. The first-install build is the total work over the
      jobs on both test PCs now, not one file.
+- **#92 (MilqueAndToast, eShop / Online freezes) and #93 (MilqueAndToast, event handles):** reviewed, merged together on a
+  test branch, RX 9070. #92: `HLE_FUNC` stand-ins for `nn::ec::ShowShopAddOnContentList` (returns) and
+  `nn::nifm::HandleNetworkRequestErrorResult` (x0 = 0: no retry, the game sets Online back to Off); the follow-up texts are
+  replaced in memory in 1.2.0's `patch4/common/common/msgdata.bin` (SHA-256 and size checked, so modded copies keep their
+  own; randomizer overrides skipped), with the game's own "disabled" message, 12 languages (`hle/offline.c`, `fs.c`).
+  Reads and hashes the 9.5 MB file once per boot (~57 ms, his measurement). #93: `kernel_create_event_handle` makes only
+  the readable handle for six never-signalled stub events (the writable one of a pair was dropped unclosed, filling the
+  handle table after ~2,047 calls). Online twice: `[offline] network connection unavailable`, connection failure then the
+  disabled notice, back to Off. **Nintendo eShop with all 6 DLC packs:** the game shows its own "This has already been
+  purchased." and never calls the shop (no `[offline]` line): expected, the freeze needs the shop to open; his no-DLC test
+  covers that path. Squash-merged (#93, then #92); credits after.
 - **What in `sdk_063.c` is slow** (timing scripts outside the repo, deleted after): the file holds one function,
   `f_700414d5e0`, 7,712 lines, just under the splitter's `SPLIT_AT` (0x4000 guest bytes), so it was never split.
   `-ftime-report` at `-O1` (clang 23, MSYS2): 55 s optimizing, of it LICM ~40 s and LoopLoadElimination ~10 s; code
