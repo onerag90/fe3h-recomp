@@ -197,19 +197,31 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
-## Session 22, part 3 (2026-12-31): why `sdk_063.c` is slow; build log timeline (0020); laptop cache test
+## Session 22, part 4 (2026-12-31): 0.4.0 released
 - **Start here next time:**
-  1. **0.4.0** (decided 2026-12-31, onerag90: the redesign and the object cache make it more than a patch release):
-     `redesign` is rebased on `fe3h` and merged (below); CHANGELOG dated, `FE3H_VERSION` 0.4.0 (0023). Left: `make dist`,
-     push, tag `v0.4.0`, the release page. #91 changes the generator, so players do one full rebuild; the cache makes the following ones quick. The
-     release notes say the new look isn't tested on Linux, the Steam Deck or macOS (no testers there; decided
-     2026-12-31, onerag90) and ask for issues with screenshots. The stale "title movie" comments in launcher.mm are
-     fixed (0023: it's the player's own picture).
-  2. Then the session 20, part 3 list: #86 (waiting), RADV half-float conversion, the shader list (0195). `sdk_063.c` is
-     off the list (below).
-  3. Maybe later, a guess not measured: start the biggest files first once the generators are done (all files exist by
-     22 s here, 43 s on the laptop), to shorten the build's tail. The first-install build is the total work over the
-     jobs on both test PCs now, not one file.
+  1. **Watch the 0.4.0 reports.** The new look is untested on Linux, the Steam Deck and macOS (said in the release notes,
+     with a request for screenshots); every player does one full game-code rebuild (#91). For a failed or very slow
+     rebuild, ask for `fe3hrecomp.log`: since 0020 it gives each slow file's written / started / ended times and peak
+     memory, the PC's RAM and when each generator finished.
+  2. **#86** (waiting for EmiGM24's `LARECOMP_LIBDEFLATE=0` run).
+  3. **RADV half-float conversion** (waiting on a card to test with).
+  4. **0195, the shader list,** and its cold test on the RX 9070 (open work item 2, session 20, part 3).
+  5. **Keep the id when the code didn't change** (SMRPG's `GAMELIB_SAME`, open work item 1): with the object cache in
+     0.4.0 the "rebuild only what changed" half is done; this half would skip even the link when only comments changed.
+  6. Maybe: start the biggest files first once the generators are done (part 3, item 3; a guess, not measured).
+  7. The rest of the open work list (session 20, part 3): report 240956, #67, the RX 6800 XT's `extracted`, the
+     `[nvn] frame rate` log line, the AMD driver-cache issue, the candle glow; waiting on others: 195937, #39, #34, #50.
+- **0.4.0 (2026-12-31):** the redesign, the object cache, setup layouts, the cheat list before Play, #87, #91, #92, #93.
+  Version bump and dated CHANGELOG in 0023 (with the launcher.mm comments fixed: the background is the player's own
+  picture). Checked before publishing: the `make dist` zip over `C:\fe3h\object-cache` (new look, version 0.4.0,
+  Rebuild game code, a save loaded). Release notes in `C:\fe3h\release-notes\release-notes-0.4.0.md` (0.3.0's layout),
+  tag `v0.4.0`.
+- **Housekeeping, local only:** the patch files 0011 to 0023 can go to `C:\fe3h\patches-archive\2026-12`; the old test zips
+  (`FE3H-test-pr87.zip`, `FE3H-test-redesign.zip`), `heavy-unit-timing/` and `time_heavy_unit*.sh` can be deleted. The
+  `redesign` branch is merged; it can be deleted on the server and locally.
+
+## Session 22, part 3 (2026-12-31): why `sdk_063.c` is slow; build log timeline (0020); laptop cache test
+- **Start here next time:** see part 4 above (0.4.0 released).
 - **Redesign merged:** `redesign` rebased on `fe3h` (conflicts only in the CHANGELOG and this file: both sides kept; the
   CHANGELOG's "No game code rebuild needed." dropped, as #91 needs one; "the background from the game's title movie"
   corrected to the player's own picture; a line that the new look is untested on Linux / Deck / macOS), then
@@ -451,7 +463,7 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
      (15 to 20 minutes on some PCs), and one file, `sdk_063.c` (476 KB of C), takes most of that: 992 of 1,038 s in report
      240956, 957 of 1,016 s on the RTX 3050 Ti laptop, 401 of 419 s on a Ryzen 7 9700X. Three directions, to look at in
      this order:
-     - **Rebuild only what changed.** SMRPG Recomp (below) keeps the start screen's earlier build pieces when the headers,
+     - **Rebuild only what changed.** (Done in 0.4.0: the object cache, session 22, part 2.) SMRPG Recomp (below) keeps the start screen's earlier build pieces when the headers,
        flags and compiler are the same (its `GAMELIB_BASE_ID`) and compiles again only the files whose generated C changed.
        Our FE3H patches are all in `main`, so an update like 0.3.0's would then leave the `sdk` files, `sdk_063.c` among them,
        alone. First: check what our `runtime/gamebuild.c` does now.
