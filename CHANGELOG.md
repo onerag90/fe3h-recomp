@@ -6,8 +6,8 @@ Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
 ### Performance
 - **Much faster game code rebuilds:** the parts of the game code that didn't change are kept from the last build and
-  reused (about 200 MB next to the game files). On our test PC a full build takes 6 minutes; a rebuild after adding
-  cheats took 23 seconds, and updates that change only part of the game code should be similarly quick. The first
+  reused (about 200 MB next to the game files). On our test PCs a full build took 6 and 16 minutes; a rebuild after
+  adding cheats took 23 and 30 seconds, and updates that change only part of the game code should be similarly quick. The first
   build after this update is still a full one. Setting up the game files again keeps it (Delete game files removes it).
   `LARECOMP_GAMEBUILD_CACHE=0` builds everything from scratch.
 

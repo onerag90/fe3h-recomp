@@ -128,8 +128,8 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   samples, the game may decide with it whether a glow shows. Minor.
 - **Rebuilding the game code can take very long on some PCs:** 1,016 s on the RTX 3050 Ti laptop (0.2.13 test build,
   11 jobs), 957 s of it one file, `sdk_063.c` (476 KB of C). The same file took 401 of 419 s on a Ryzen 7 9700X under
-  Proton (16 jobs, report 225361), so it isn't the laptop or its OneDrive folder. Not looked into yet; splitting or
-  compiling that file differently could shorten setup for everyone.
+  Proton (16 jobs, report 225361), so it isn't the laptop or its OneDrive folder. Looked into in session 22, part 3: now
+  767 of 956 s on the laptop, overlapping the rest; the build is the total work, not this file.
 - **Setup accepts some wrong game files** (reports 225361 and 220797, session 18, part 3). The `exefs` half is done (session 19):
   main's build id is checked (`main_is_120`, launcher.mm); setup refuses another version, and a copy already set up gets a
   warning on the start screen but still plays. DLC packs still aren't checked for size or content (waits for 220797).
@@ -174,6 +174,41 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
 - **Setting up from a .nsp / .xci** instead of extracted exefs/ + romfs/. Those are encrypted: it needs the player's
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
+
+## Session 22, part 3 (2026-12-31): why `sdk_063.c` is slow; build log timeline (0020); laptop cache test
+- **Start here next time:**
+  1. **Before the next release:** rebase `redesign` on `fe3h` (CHANGELOG and this file will conflict: keep both sides),
+     merge it, then 0.3.3: #87, #91, the cache, the cheat-list fix, setup layouts and the redesign. #91 changes the
+     generator, so players do one full rebuild; the cache makes the following ones quick.
+  2. Then the session 20, part 3 list: #86 (waiting), RADV half-float conversion, the shader list (0195). `sdk_063.c` is
+     off the list (below).
+  3. Maybe later, a guess not measured: start the biggest files first once the generators are done (all files exist by
+     22 s here, 43 s on the laptop), to shorten the build's tail. The first-install build is the total work over the
+     jobs on both test PCs now, not one file.
+- **What in `sdk_063.c` is slow** (timing scripts outside the repo, deleted after): the file holds one function,
+  `f_700414d5e0`, 7,712 lines, just under the splitter's `SPLIT_AT` (0x4000 guest bytes), so it was never split.
+  `-ftime-report` at `-O1` (clang 23, MSYS2): 55 s optimizing, of it LICM ~40 s and LoopLoadElimination ~10 s; code
+  generation 5 s; at `-O0` under a second. Players' builds use `-O2` (zig cc): 60-76 s alone on the RX 9070.
+  - `-mllvm -disable-licm-promotion`: 27 s, but other code (object 459 KB, plain 576 KB). `-licm-mssa-optimization-cap`
+    at 20 / 5 / 1 / 0 and `-licm-mssa-max-acc-promotion=50`: no gain beyond the noise (two plain builds took 44 and
+    53 s); caps 5 to 0 change the object. Not used.
+- **Build log timeline (0020, `gamebuild.c`, `platform/*.c`):** a file that compiles over a minute is logged with when the
+  generator had written it, when it started and ended (seconds into the build) and, on Windows, its peak commit
+  (`plat_proc_peak_memory`: every child gets a job of its own, nested in the shared one, as zig cc runs the compiler as a
+  child). Also logged: the PC's RAM and free memory (`plat_ram`; Linux too) and when each generator finished. Run from a
+  terminal, the log goes to the window, not `fe3hrecomp.log` (by design: `log_to_file_without_console`).
+  - **RX 9070 (12 jobs, 33.4 GB):** generators done at 22 s; `sdk_063.c` started at 24 s, ended at 206 s (182 s, 0.4 GB);
+    the last slow file, `main_214.c`, started at 296 s; compiled in 387 s. So `sdk_063.c` doesn't set the build's length.
+  - **RTX 3050 Ti laptop (11 jobs, 14.9 GB, 7.3 GB free):** generators done at 43 s; `sdk_063.c` started at 53 s, ended at
+    820 s (767 s, 0.4 GB); the last slow file ended at 879 s; compiled in 956 s. No file above 0.8 GB, so memory is fine.
+    The old "957 of 1,016 s for one file" was the 0.2.13 build; now it overlaps the rest, and doing it in ~200 s would
+    save roughly a job's share of the difference (a guess: ~50 s). Off the priority list.
+- **Laptop object cache test (same zip):** full build 962 s (777 compiled); after adding `cheats.txt`, 31 s (5 compiled,
+  772 reused). In the CHANGELOG line.
+- **Laptop background question, answered:** the start screen's picture is the player's own `background.png` / `.jpg` in
+  the game files folder (`background_image`, launcher.mm); the laptop's `extracted\` has none, the RX 9070's dev
+  `extracted\` does. A plain dark background there is right, on 0.3.2 too. (A comment above the version label in
+  launcher.mm still says "always the title movie's still": fix it with the redesign merge.)
 
 ## Session 22, part 2 (2026-12-30): #87, #91 merged; game-code object cache; cheat list before Play; setup layouts
 (Part 1, the menu redesign, is on the `redesign` branch: its own "Session 22" entry comes with it.)
@@ -353,7 +388,8 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
        generated code is byte for byte the same (only comments changed), so nothing is rebuilt at all.
      - **`sdk_063.c` itself,** for first installs: find out what in it is slow (one huge function, a pass blowing up at
        `-O1`), then split it or compile it (or the slow function) differently. Guess, not checked: the long-function
-       splitting doesn't reach whatever it is.
+       splitting doesn't reach whatever it is. (Session 22, part 3: one 7,712-line function just under `SPLIT_AT`, LICM
+       blowing up; but it no longer sets the build's length. Off the list.)
   2. **0195, the shader list,** and its cold test on the RX 9070 (session 18, part 4, points 2 to 5). Compare with SMRPG's
      approach (below): it keeps the code of every shader the game used on the player's PC and builds its whole list in the
      background before the game draws. One possible gain for us (a guess): after a translator change (as #77's) the shaders
