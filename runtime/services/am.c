@@ -31,12 +31,6 @@ static void am_init_once(void) {
     pthread_mutex_unlock(&g_klock);
 }
 
-static uint32_t new_event(void) {
-    uint32_t w, r;
-    kernel_create_event_pair(&w, &r);
-    return r;
-}
-
 #define UNHANDLED(iface) LOG("[am] %s cmd %u (unhandled, ok)\n", iface, req->cmd)
 
 static void common_state_getter(Service *s, IpcReq *req, IpcResp *resp) {
@@ -59,7 +53,7 @@ static void common_state_getter(Service *s, IpcReq *req, IpcResp *resp) {
     case 6: OUT(uint32_t, 0) = 1; resp_size(resp, 4); break;  // GetPerformanceMode: boost
     case 8: OUT(uint8_t, 0) = 0; resp_size(resp, 1); break;   // GetBootMode
     case 9: OUT(uint8_t, 0) = 1; resp_size(resp, 1); break;   // GetCurrentFocusState: in focus
-    case 13: case 61: resp->copy_handles[resp->ncopy++] = new_event(); break;
+    case 13: case 61: resp->copy_handles[resp->ncopy++] = kernel_create_event_handle(); break;
     case 60: {  // GetDefaultDisplayResolution
         int w = getenv("LARECOMP_DISPLAY_W") ? atoi(getenv("LARECOMP_DISPLAY_W")) : 1920;
         LOG("[am] GetDefaultDisplayResolution -> %dx1080\n", w);
@@ -73,7 +67,7 @@ static void self_controller(Service *s, IpcReq *req, IpcResp *resp) {
     (void)s;
     switch (req->cmd) {
     case 0: LOG("[am] application requested exit\n"); exit(0);
-    case 9: resp->copy_handles[resp->ncopy++] = new_event(); break;
+    case 9: resp->copy_handles[resp->ncopy++] = kernel_create_event_handle(); break;
     case 40: OUT(uint64_t, 0) = 1; resp_size(resp, 8); break;  // CreateManagedDisplayLayer
     case 69: OUT(uint8_t, 0) = 0; resp_size(resp, 1); break;
     default: UNHANDLED("ISelfController");
@@ -160,7 +154,7 @@ static void application_functions(Service *s, IpcReq *req, IpcResp *resp) {
     }
     case 23: memcpy(resp->data, "1.0.0", 6); resp_size(resp, 0x10); break;
     case 40: OUT(uint8_t, 0) = 0; resp_size(resp, 1); break;  // NotifyRunning
-    case 130: case 140: resp->copy_handles[resp->ncopy++] = new_event(); break;
+    case 130: case 140: resp->copy_handles[resp->ncopy++] = kernel_create_event_handle(); break;
     default: UNHANDLED("IApplicationFunctions");
     }
 }

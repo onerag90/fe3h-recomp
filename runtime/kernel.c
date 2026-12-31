@@ -1043,6 +1043,15 @@ void kernel_init(void) {
     }
 }
 
+// Stub services return an unsignaled event and have no use for a writable handle.
+uint32_t kernel_create_event_handle(void) {
+    KEvent *ev = calloc(1, sizeof *ev);
+    ev->type = KOBJ_EVENT;
+    uint32_t h = kernel_new_handle(ev);
+    if (ENV("LARECOMP_PROF_SVC")) LOG("[evt] hle r=%x\n", h);
+    return h;
+}
+
 KEvent *kernel_create_event_pair(uint32_t *w, uint32_t *r) {
     KObject *ev = calloc(1, sizeof *ev);
     ev->type = KOBJ_EVENT;

@@ -237,17 +237,11 @@ Service *aoc_open_storage(uint64_t id) {
 }
 
 // ------------------------------------------------------------------ aoc:u
-static uint32_t new_event(void) {
-    uint32_t w, r;
-    kernel_create_event_pair(&w, &r);
-    return r;
-}
-
 // IPurchaseEventManager: no purchases happen here.
 static void purchase_events(Service *s, IpcReq *req, IpcResp *resp) {
     (void)s;
     switch (req->cmd) {
-    case 2: resp->copy_handles[resp->ncopy++] = new_event(); break;  // GetPurchasedEventReadableHandle
+    case 2: resp->copy_handles[resp->ncopy++] = kernel_create_event_handle(); break;  // GetPurchasedEventReadableHandle
     case 3: case 4: resp->result = MAKE_RESULT(164, 400); break;     // PopPurchasedProductInfo: none available
     default: break;                                                    // SetDefaultDeliveryTarget, SetDeliveryTarget
     }
@@ -281,7 +275,7 @@ SERVICE("aoc:u", aoc_u) {
     case 6: case 7:  // PrepareAddOnContent(ByApplicationId)(index): everything is local
         LOG("[aoc] PrepareAddOnContent %u\n", IN(uint32_t, 0));
         break;
-    case 8: case 10: resp->copy_handles[resp->ncopy++] = new_event(); break;  // GetAddOnContentListChangedEvent
+    case 8: case 10: resp->copy_handles[resp->ncopy++] = kernel_create_event_handle(); break;  // GetAddOnContentListChangedEvent
     case 9: break;                                                           // GetAddOnContentLostErrorCode: none
     case 50: break;                                                          // CheckAddOnContentMountStatus: ok
     case 100: case 101:  // Create(Permanent)EcPurchasedEventManager

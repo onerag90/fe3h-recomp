@@ -1587,12 +1587,6 @@ static void audio_renderer(Service *s, IpcReq *req, IpcResp *resp) {
     }
 }
 
-static uint32_t new_event_handle(void) {
-    uint32_t w, r;
-    kernel_create_event_pair(&w, &r);
-    return r;
-}
-
 static void audio_device(Service *s, IpcReq *req, IpcResp *resp) {
     (void)s;
     switch (req->cmd) {
@@ -1608,7 +1602,7 @@ static void audio_device(Service *s, IpcReq *req, IpcResp *resp) {
         if (b && b->size) strncpy((char *)(uintptr_t)b->addr, "AudioTvOutput", b->size);
         break;
     }
-    case 4: case 11: case 12: resp->copy_handles[resp->ncopy++] = new_event_handle(); break;
+    case 4: case 11: case 12: resp->copy_handles[resp->ncopy++] = kernel_create_event_handle(); break;
     case 5: OUT(uint32_t, 0) = 2; resp_size(resp, 4); break;  // GetActiveChannelCount
     case 8: OUT(float, 0) = 1.0f; resp_size(resp, 4); break;
     default: break;

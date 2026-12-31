@@ -9,12 +9,6 @@ static void ok_logger(Service *s, IpcReq *req, IpcResp *resp) {
     resp_size(resp, 0x10);
 }
 
-static uint32_t new_event_handle(void) {
-    uint32_t w, r;
-    kernel_create_event_pair(&w, &r);
-    return r;
-}
-
 // ------------------------------------------------------------------ pctl
 static void pctl_service(Service *s, IpcReq *req, IpcResp *resp) {
     (void)s;
@@ -47,8 +41,8 @@ static void nifm_request(Service *s, IpcReq *req, IpcResp *resp) {
     case 0: OUT(uint32_t, 0) = 1; resp_size(resp, 4); break;  // GetRequestState: Error (no network)
     case 1: resp->result = NIFM_NOT_ACCEPTED; break;            // GetResult
     case 2:                                                     // GetSystemEventReadableHandles
-        resp->copy_handles[resp->ncopy++] = new_event_handle();
-        resp->copy_handles[resp->ncopy++] = new_event_handle();
+        resp->copy_handles[resp->ncopy++] = kernel_create_event_handle();
+        resp->copy_handles[resp->ncopy++] = kernel_create_event_handle();
         break;
     default: break;  // Cancel, Submit, SetRequirement..., SetConnectionConfirmationOption...: ok
     }

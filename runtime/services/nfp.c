@@ -20,12 +20,6 @@ typedef struct {
 
 static NfpUser g_nfp;  // one IUser at a time is all a game opens
 
-static uint32_t new_event_handle(void) {
-    uint32_t w, r;
-    kernel_create_event_pair(&w, &r);
-    return r;
-}
-
 static void nfp_iuser(Service *s, IpcReq *req, IpcResp *resp) {
     (void)s;
     NfpUser *u = &g_nfp;
@@ -60,7 +54,7 @@ static void nfp_iuser(Service *s, IpcReq *req, IpcResp *resp) {
         resp->result = RESULT_DEVICE_NOT_FOUND;  // no tag present
         break;
     case 17: case 18: case 23:  // Attach{Activate,Deactivate,AvailabilityChange}Event (never signalled)
-        resp->copy_handles[resp->ncopy++] = new_event_handle();
+        resp->copy_handles[resp->ncopy++] = kernel_create_event_handle();
         break;
     case 19:  // GetState
         OUT(uint32_t, 0) = (uint32_t)u->state;
