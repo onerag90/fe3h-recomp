@@ -2,6 +2,32 @@
 
 Releases: https://git.onerag90.de/recomps/fe3h-recomp/releases
 
+## Unreleased
+
+Updating requires one full game code rebuild (the object cache now also checks each compiled file, and older caches
+can't be checked). Rebuilds after that reuse the cache again.
+
+### Game code builds
+- **Faster game code builds:** a full build takes around a third less time on a tested Windows PC (about 7.5 to
+  5 minutes). The gain depends on your hardware. (#94, by MilqueAndToast)
+- Rebuilds now check the cached game code for damaged or mismatched files and recompile only those. Fixed a rebuild
+  reusing outdated code when another program (such as antivirus or OneDrive) held the cache open, and a failed
+  rebuild retrying with the same damaged file. (#95, by MilqueAndToast)
+
+### DLC
+- The start screen no longer counts packed or empty DLC packs that the game skips. Settings > Game Files names the
+  affected packs and shows how to fix packed DLC, missing or empty romfs folders and other common folder mistakes.
+  (#96, by MilqueAndToast)
+- DLC set up by very old versions (romfs.bin) keeps working until the extracted pack is complete: the old image is
+  only removed once the game opens a matching folder. (#97, by MilqueAndToast)
+
+### Mods and cheats
+- **Mods:** enabled mods now load data-only `.pchtxt` patches. Settings > Mods shows which patches are ready and why a
+  file will be skipped, and Add a mod accepts folders with just `exefs`. If you already have mods with `.pchtxt` files
+  switched on, check them after updating: those files now apply. (#100, by MilqueAndToast)
+- **Cheats:** simple always-on master codes now take effect before the game reads its startup values.
+  (#99, by MilqueAndToast)
+
 ## 0.4.0 (2026-12-31)
 
 Updating requires a one-time game code rebuild. Thanks to the new object cache (below), rebuilds after that are
