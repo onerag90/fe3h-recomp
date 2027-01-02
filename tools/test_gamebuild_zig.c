@@ -1,5 +1,7 @@
-// Unit tests for runtime/gamebuild.c's direct `zig clang` mode on Windows under Wine / Proton (#50).
+// Unit tests for runtime/gamebuild.c's direct `zig clang` mode (#50) and object cache on Windows.
+#undef NDEBUG
 #include <assert.h>
+#include <direct.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -57,6 +59,12 @@ PlatProc plat_spawn_no_cfg(const char *const *argv, const char *log, bool detach
 }
 int plat_proc_wait(PlatProc p, bool block) { (void)p; (void)block; return 0; }
 void plat_proc_kill(PlatProc p) { (void)p; }
+uint64_t plat_proc_peak_memory(PlatProc p) { (void)p; return 0; }
+bool plat_ram(uint64_t *total, uint64_t *avail) { (void)total; (void)avail; return false; }
+bool plat_memory(uint64_t *commit, uint64_t *peak, uint64_t *sys_commit, uint64_t *sys_limit) {
+    (void)commit; (void)peak; (void)sys_commit; (void)sys_limit;
+    return false;
+}
 
 #include "../runtime/gamebuild.c"
 
@@ -164,9 +172,75 @@ static void check_find_tools_and_argv(void) {
     assert(g_fail_kind == GAMEBUILD_FAIL_DISK_FULL);
 }
 
+static void check_locked_cache(void) {
+    char dir[64], man[128], obj[128];
+    snprintf(dir, sizeof dir, "build\\test-gamebuild-%lu", GetCurrentProcessId());
+    assert(_mkdir(dir) == 0);
+    snprintf(man, sizeof man, "%s\\.gamebuild-cache\\manifest.txt", dir);
+    snprintf(obj, sizeof obj, "%s\\.gamebuild-cache\\unit.o", dir);
+    _putenv_s("LARECOMP_GAMEBUILD_CACHE", "");
+    Tools t;
+    assert(find_tools(&t));
+    Cache c;
+    cache_open(&c, dir, &t, false);
+    Unit u = {.source = UNIT_GENERATED, .stem = "unit"};
+    snprintf(u.src, sizeof u.src, "%s\\unit.c", dir);
+    snprintf(u.obj, sizeof u.obj, "%s\\unit.o", dir);
+    Units us = {.u = &u, .n = 1};
+    FILE *f = fopen(u.src, "wb");
+    assert(f && fputc('1', f) != EOF && fclose(f) == 0);
+    assert(!cache_lookup(&c, &u) && u.hashed);
+    Hash2 first = u.h;
+    f = fopen(u.obj, "wb");
+    assert(f && fputc('A', f) != EOF && fclose(f) == 0);
+    cache_commit(&c, &us);
+
+    // A reader prevents deletion on Windows. B must not replace A under A's manifest.
+    FILE *lock = fopen(man, "rb");
+    assert(lock);
+    f = fopen(u.obj, "wb");
+    assert(f && fputc('B', f) != EOF && fclose(f) == 0);
+    f = fopen(u.src, "wb");
+    assert(f && fputc('2', f) != EOF && fclose(f) == 0);
+    assert(!cache_lookup(&c, &u) && u.h.a != first.a);
+    cache_commit(&c, &us);
+    f = fopen(obj, "rb");
+    assert(f && fgetc(f) == 'A' && fclose(f) == 0);
+    cache_open(&c, dir, &t, false);
+    assert(c.n == 1 && c.e[0].h.a == first.a);
+    free(c.e);
+
+    // Retry must ignore the readable manifest and still allow a successful build to refresh it.
+    cache_open(&c, dir, &t, true);
+    assert(c.on && !c.n);
+    fclose(lock);
+    cache_commit(&c, &us);
+    cache_open(&c, dir, &t, false);
+    assert(c.n == 1 && c.e[0].h.a == u.h.a);
+    f = fopen(obj, "rb");
+    assert(f && fgetc(f) == 'B' && fclose(f) == 0);
+
+    // A same-length replacement must miss even when the source is unchanged.
+    Unit hit = u;
+    hit.obj_h = (Hash2){0};
+    assert(cache_lookup(&c, &hit));
+    cache_commit(&c, &(Units){.u = &hit, .n = 1});
+    free(c.e);
+    cache_open(&c, dir, &t, false);
+    hit = u;
+    assert(cache_lookup(&c, &hit));
+    f = fopen(obj, "wb");
+    assert(f && fputc('A', f) != EOF && fclose(f) == 0);
+    assert(!cache_lookup(&c, &u) && !u.reused);
+    free(c.e);
+    assert(remove(u.src) == 0);
+    assert(remove(obj) == 0 && remove(man) == 0 && _rmdir(c.dir) == 0 && _rmdir(dir) == 0);
+}
+
 int main(void) {
     check_policy();
     check_find_tools_and_argv();
+    check_locked_cache();
     printf("test_gamebuild_zig: ALL PASSED\n");
     return 0;
 }
