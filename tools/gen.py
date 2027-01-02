@@ -386,6 +386,11 @@ class Module:
     # part sets c->pc and tail-calls that part, which starts with a switch on c->pc to the right label.
     SPLIT_AT = 0x4000
     SPLIT_PART = 0x2000
+    # Jump-table functions below SPLIT_AT still create massive all-instruction L_dispatch CFGs
+    # that blow up LLVM's loop passes. Split them into static noinline parts inside the same
+    # translation unit so filenames (and object-cache entries) stay unchanged.
+    INLINE_SPLIT_AT = 0x1800
+    INLINE_SPLIT_PART = 0x1000
 
     def emit_function(self, entry, end, labels, tables, hle):
         self._parts = []
@@ -417,7 +422,8 @@ class Module:
                 out.append(f'    __attribute__((musttail)) return {router}(c);')
             out.append('}')
 
-        if end - entry < self.SPLIT_AT:
+        inline_split = all_labels and self.INLINE_SPLIT_AT <= end - entry < self.SPLIT_AT
+        if end - entry < self.SPLIT_AT and not inline_split:
             out.append(f'    FN_ENTER({hx(entry)});')
 
             def jump(t):
@@ -427,24 +433,28 @@ class Module:
             self._refs = refs
             return out
 
-        bounds = list(range(entry, end, self.SPLIT_PART)) + [end]
-        if end - bounds[-2] < self.SPLIT_PART // 4 and len(bounds) > 2:  # (no small last part)
+        part_size = self.INLINE_SPLIT_PART if inline_split else self.SPLIT_PART
+        bounds = list(range(entry, end, part_size)) + [end]
+        if end - bounds[-2] < part_size // 4 and len(bounds) > 2:  # (no small last part)
             del bounds[-2]
         nparts = len(bounds) - 1
         pname = lambda k: f'{fname(entry)}_p{k}'
         rname = f'{fname(entry)}_r'
         part_of = lambda t: next(k for k in range(nparts) if bounds[k] <= t < bounds[k + 1])
-        decls = [f'void {pname(k)}(Cpu *c);' for k in range(nparts)] + [f'void {rname}(Cpu *c);']
+        pqual = 'static __attribute__((noinline)) ' if inline_split else ''
+        rqual = 'static ' if inline_split else ''
+        decls = [f'{pqual}void {pname(k)}(Cpu *c);' for k in range(nparts)] + [f'{rqual}void {rname}(Cpu *c);']
         out = decls + out
         out.append(f'    FN_ENTER({hx(entry)});')
         out.append(f'    c->pc = {hx(entry)}; __attribute__((musttail)) return {pname(0)}(c);')
         out.append('}')
         # the router: a dispatch (jump table) to any instruction of the function, to its part
-        out.append(f'void {rname}(Cpu *c) {{')
+        out.append(f'{rqual}void {rname}(Cpu *c) {{')
         for k in range(nparts):
             out.append(f'    if (c->pc >= {hx(bounds[k])} && c->pc < {hx(bounds[k + 1])}) {{ __attribute__((musttail)) return {pname(k)}(c); }}')
         out.append('    __attribute__((musttail)) return rt_dispatch(c);')
         out.append('}')
+        inline_refs = set()
         for k in range(nparts):
             lo, hi = bounds[k], bounds[k + 1]
             prefs = set()
@@ -459,7 +469,7 @@ class Module:
                 refs.clear()
                 return r
             plabels = {t for t in labels if lo <= t < hi} | {lo}
-            body = list(decls) + [f'void {pname(k)}(Cpu *c) {{']
+            body = ([f'{pqual}void {pname(k)}(Cpu *c) {{'] if inline_split else list(decls) + [f'void {pname(k)}(Cpu *c) {{'])
             cases = ' '.join(f'case {hx(t)}: goto L_{t:x};' for t in sorted(plabels))
             body.append(f'    switch (c->pc) {{ {cases} default: break; }}')
             body.append('    __attribute__((musttail)) return rt_dispatch(c);')
@@ -477,8 +487,12 @@ class Module:
                 body.append('}')
             prefs.update(refs)
             refs.clear()
-            self._parts.append((body, prefs))
-        self._refs = set()
+            if inline_split:
+                out.extend(body)
+                inline_refs |= prefs
+            else:
+                self._parts.append((body, prefs))
+        self._refs = inline_refs if inline_split else set()
         return out
 
     def emit_body(self, lo, hi, labels, tables, jump, refs, out):
