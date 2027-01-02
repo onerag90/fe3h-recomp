@@ -47,6 +47,11 @@ uint64_t romfs_dir_bytes(const char *dir);
 // If name is supplied, copy the first matching entry's name for diagnostics.
 bool romfs_dlc_archive(const char *dir, char *name, size_t cap);
 
+// Older builds cached each pack in romfs.bin. Only use an extracted folder in its place
+// when the pack's two data files are present and readable.
+bool romfs_dlc_image(const char *path);
+bool romfs_dlc_replacement(const char *dir, uint64_t id);
+
 // Whether dir looks like a clean copy of FE3H 1.2.0's romfs (the base game with the update applied, no mods or edited
 // files): its file count, the size of DATA1.bin, and the size and SHA-256 of DATA0.bin and patch4/INFO0-2.bin, as in
 // a clean dump. Mods installed into the game files change them (a mod's own patch4/INFO0.bin, its files under mods/),

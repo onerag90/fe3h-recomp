@@ -3,8 +3,8 @@
 // Each DLC is a folder named by its content id under <game files>/dlc, holding the DLC's extracted romfs:
 //   extracted/dlc/010055D009F79001/romfs/...
 // A DLC's RomFS image is served from its romfs/ folder as the base game's is (runtime/services/fs.c): the header and
-// tables laid out in memory, each file's bytes read from its own file - no image file kept next to it. A romfs.bin an
-// older version built is used when the folder isn't there, and deleted when it is. The game sees each one as installed and owned: an add-on content id is the DLC base id
+// tables laid out in memory, each file's bytes read from its own file. Keep an older version's romfs.bin until the
+// extracted pack can take its place. The game sees each one as installed and owned: an add-on content id is the DLC base id
 // (the application id + 0x1000) plus the DLC's index, and the game asks for the indices, then mounts each by id.
 #include <dirent.h>
 #include <errno.h>
@@ -27,7 +27,7 @@ typedef struct {
     uint64_t id;
     char dir[1024];
     int fd;  // (an older version's romfs.bin; -1: the layout below)
-    bool open;
+    bool open, legacy;
     uint64_t size;
     RomfsLayout lay;
     int last_file, last_fd;  // (the file read last, kept open: reads come in runs within one file)
@@ -75,23 +75,23 @@ static void dlc_scan(void) {
         struct stat sb;
         char bin[1100];
         snprintf(bin, sizeof bin, "%s/romfs.bin", x->dir);
-        bool has = stat(bin, &sb) == 0;
+        x->legacy = romfs_dlc_image(bin);
         snprintf(chk, sizeof chk, "%s/romfs", x->dir);
-        bool folder = stat(chk, &sb) == 0;
-        if (!has && !folder) {
+        bool folder = stat(chk, &sb) == 0 && S_ISDIR(sb.st_mode);
+        if (!x->legacy && !folder) {
             LOG("[aoc] %s: no romfs folder, left out\n", x->dir);
             continue;
         }
         // Advertising a packed DLC as mountable can hang the game at startup.
         char packed[256];
-        if (folder && !has && romfs_dlc_archive(chk, packed, sizeof packed)) {
+        if (!x->legacy && romfs_dlc_archive(chk, packed, sizeof packed)) {
             LOG("[aoc] %s: romfs holds %s, not the DLC's extracted files: left out (extract its romfs there)\n",
                 x->dir, packed);
             continue;
         }
-        if (has && folder) {  // (an older version's image: the folder is read directly now)
-            if (unlink(bin) == 0) LOG("[aoc] removed %s (the DLC is read from its romfs folder now)\n", bin);
-            else LOG("[aoc] couldn't remove %s (%s): the DLC is read from its romfs folder anyway\n", bin, strerror(errno));
+        if (!x->legacy && !romfs_dir_bytes(chk)) {
+            LOG("[aoc] %s: no data in romfs folder, left out\n", x->dir);
+            continue;
         }
         x->id = id;
         x->fd = -1;
@@ -112,28 +112,60 @@ static void dlc_scan(void) {
 
 static uint64_t base_id(void) { return ndlc > 0 ? dlcs[0].id & ~0xFFFull : 0; }
 
-// The DLC's RomFS image: laid out from its romfs/ folder (an older version's romfs.bin if there's no folder). false: not
-// available.
+static bool dlc_layout(Dlc *x, const char *src) {
+    const char *const *stack;
+    int n = mods_dlc_stack(src, x->id, &stack);
+    char why[256] = "";
+    if (romfs_layout_stack(stack, n, &x->lay, NULL, NULL, why, sizeof why)) return true;
+    LOG("[aoc] %s: %s\n", src, why);
+    if (n == 1 || !romfs_layout(src, &x->lay, why, sizeof why)) return false;
+    LOG("[aoc] %s: without mods\n", src);
+    return true;
+}
+
+// The old writer used the same layout. Compare names and sizes before discarding its
+// image, including extra files such as music. This doesn't compare the payloads.
+static bool same_layout(const char *bin, const RomfsLayout *lay) {
+    struct stat st;
+    if (stat(bin, &st) || !S_ISREG(st.st_mode) || (uint64_t)st.st_size != lay->size) return false;
+    FILE *f = fopen(bin, "rb");
+    if (!f) return false;
+    uint8_t buf[4096];
+    bool same = fread(buf, 1, sizeof lay->header, f) == sizeof lay->header &&
+                !memcmp(buf, lay->header, sizeof lay->header) && !fseeko(f, (off_t)lay->tables_off, SEEK_SET);
+    for (uint64_t off = 0; same && off < lay->tables_size; off += sizeof buf) {
+        size_t n = lay->tables_size - off < sizeof buf ? (size_t)(lay->tables_size - off) : sizeof buf;
+        same = fread(buf, 1, n, f) == n && !memcmp(buf, lay->tables + off, n);
+    }
+    fclose(f);
+    return same;
+}
+
 static bool dlc_open(Dlc *x) {
     if (x->open) return true;
-    char src[1100], bin[1100], why[256] = "";
+    char src[1100], bin[1100];
     snprintf(src, sizeof src, "%s/romfs", x->dir);
-    struct stat sb;
-    if (stat(src, &sb) == 0) {
-        const char *const *stack;
-        int n = mods_dlc_stack(src, x->id, &stack);  // (the pack's romfs, then enabled mods' files for it)
-        if (!romfs_layout_stack(stack, n, &x->lay, NULL, NULL, why, sizeof why)) {
-            LOG("[aoc] %s: %s\n", src, why);
-            if (n == 1 || !romfs_layout(src, &x->lay, why, sizeof why)) return false;
-            LOG("[aoc] %s: without mods\n", src);
-        }
+    snprintf(bin, sizeof bin, "%s/romfs.bin", x->dir);
+    // A layout alone can contain just a readme, an archive or a mod's files. Check the
+    // extracted pack itself before letting it replace an older build's image.
+    if ((!x->legacy || romfs_dlc_replacement(src, x->id)) && dlc_layout(x, src)) {
         x->size = x->lay.size;
+        if (x->legacy) {
+            if (!same_layout(bin, &x->lay)) {
+                LOG("[aoc] keeping %s (couldn't confirm a matching layout), using the extracted pack\n", bin);
+            } else if (unlink(bin) == 0) {
+                LOG("[aoc] removed %s (the DLC is read from its romfs folder now)\n", bin);
+                x->legacy = false;
+            } else LOG("[aoc] couldn't remove %s (%s): the DLC is read from its romfs folder anyway\n", bin, strerror(errno));
+        }
     } else {
-        snprintf(bin, sizeof bin, "%s/romfs.bin", x->dir);
+        if (!x->legacy) return false;
+        struct stat sb;
         x->fd = open(bin, O_RDONLY);
         if (x->fd < 0) { LOG("[aoc] cannot open %s: %s\n", bin, strerror(errno)); return false; }
-        fstat(x->fd, &sb);
+        if (fstat(x->fd, &sb) != 0) { close(x->fd); x->fd = -1; return false; }
         x->size = (uint64_t)sb.st_size;
+        LOG("[aoc] using %s (no usable extracted pack)\n", bin);
     }
     x->open = true;
     return true;

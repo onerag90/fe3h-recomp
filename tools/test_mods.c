@@ -202,9 +202,23 @@ int main(void) {
     char archive[256];
     puts_("dlc/010055D009F79004/romfs/nested/ignored.nsp", "nested");
     CHECK(!romfs_dlc_archive(pack, NULL, 0), "only top-level archives count");
+    CHECK(romfs_dlc_replacement(pack, 0x010055D009F79004ull), "extracted pack can replace an old image");
     puts_("dlc/010055D009F79004/romfs/pack.NsP", "packed");
+    CHECK(!romfs_dlc_replacement(pack, 0x010055D009F79004ull), "keep the image for a packed folder");
     CHECK(romfs_dlc_archive(pack, NULL, 0), "launcher should skip packed DLC");
     CHECK(romfs_dlc_archive(pack, archive, sizeof archive) && !strcmp(archive, "pack.NsP"), "packed DLC name");
+
+    snprintf(pack, sizeof pack, "%s/dlc/010055D009F79005/romfs", T);
+    mk("dlc/010055D009F79005/romfs/unused");
+    CHECK(!romfs_dir_bytes(pack), "empty DLC folder");
+    puts_("dlc/010055D009F79005/romfs/.DS_Store", "metadata");
+    CHECK(!romfs_dir_bytes(pack), "hidden files aren't DLC data");
+    puts_("dlc/010055D009F79005/romfs/DATA0.bin", "index");
+    CHECK(!romfs_dlc_replacement(pack, 0x010055D009F79005ull), "keep the image for a partial copy");
+    puts_("dlc/010055D009F79005/romfs/DATA1.bin", "");
+    CHECK(romfs_dir_bytes(pack) > 0, "pack 005 still has data");
+    CHECK(romfs_dlc_replacement(pack, 0x010055D009F79005ull), "pack 005 has an empty DATA1.bin");
+    CHECK(!romfs_dlc_replacement(pack, 0x010055D009F79004ull), "other packs need DATA1.bin content");
 
     // ---- only B: its index alone merged; A's files gone
     puts_("mods/load_order.txt", "Mod B\n");

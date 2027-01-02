@@ -151,6 +151,37 @@ bool romfs_dlc_archive(const char *dir, char *name, size_t cap) {
     return false;
 }
 
+// Check the old writer's header and the end of the file table before offering an image
+// as a fallback. A directory, placeholder or truncated copy isn't a usable backup.
+bool romfs_dlc_image(const char *path) {
+    struct stat st;
+    if (stat(path, &st) || !S_ISREG(st.st_mode) || st.st_size <= ROMFS_DATA_START) return false;
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    uint64_t h[10];
+    bool ok = fread(h, sizeof h, 1, f) == 1 && h[0] == sizeof h && h[9] == ROMFS_DATA_START &&
+              h[7] >= h[9] && h[7] < (uint64_t)st.st_size && h[8] && h[8] <= (uint64_t)st.st_size - h[7];
+    fclose(f);
+    return ok;
+}
+
+bool romfs_dlc_replacement(const char *dir, uint64_t id) {
+    if (romfs_dlc_archive(dir, NULL, 0)) return false;
+    for (int i = 0; i < 2; i++) {
+        char path[1200];
+        struct stat st;
+        int n = snprintf(path, sizeof path, "%s/DATA%d.bin", dir, i);
+        if (n < 0 || (size_t)n >= sizeof path || stat(path, &st) || !S_ISREG(st.st_mode)) return false;
+        FILE *f = fopen(path, "rb");
+        if (!f) return false;
+        // Pack 005 ships an empty DATA1.bin. A zero-length index is never usable.
+        bool readable = (i == 1 && id == 0x010055D009F79005ull && !st.st_size) || fgetc(f) != EOF;
+        fclose(f);
+        if (!readable) return false;
+    }
+    return true;
+}
+
 bool romfs_check_clean(const char *dir, char *why, size_t why_size) {
     // Sizes, and for the small files read at start their SHA-256 (2.5 MB in all: well under a second). A copy with
     // the right files and sizes can still be wrong inside: a player's Yuzu-extracted 1.2.0 (2026-11) passed the old

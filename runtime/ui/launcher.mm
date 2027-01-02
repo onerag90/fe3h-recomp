@@ -544,18 +544,19 @@ static bool is_pack_id(const std::string &n) {
 #define DLC_PACKS 6
 struct DlcPacks {
     std::vector<std::string> installed, packed;
-    std::vector<std::string> missing_romfs, misnamed, nested, uncopied;
+    std::vector<std::string> missing_romfs, empty_romfs, misnamed, nested, uncopied;
     bool loose_romfs = false;
     bool check_folders() const {
-        return loose_romfs || !missing_romfs.empty() || !misnamed.empty() || !nested.empty() || !uncopied.empty();
+        return loose_romfs || !missing_romfs.empty() || !empty_romfs.empty() ||
+               !misnamed.empty() || !nested.empty() || !uncopied.empty();
     }
     const char *example_id() const {
-        for (auto list : {&missing_romfs, &uncopied, &misnamed, &nested, &packed})
+        for (auto list : {&missing_romfs, &empty_romfs, &uncopied, &misnamed, &nested, &packed})
             if (!list->empty()) return list->front().c_str();
         return "010055D009F79001";
     }
     bool known(const std::string &id) const {
-        for (auto list : {&installed, &packed, &missing_romfs, &misnamed, &uncopied})
+        for (auto list : {&installed, &packed, &missing_romfs, &empty_romfs, &misnamed, &uncopied})
             for (const auto &other : *list)
                 if (!strcasecmp(id.c_str(), other.c_str())) return true;
         return false;
@@ -583,12 +584,13 @@ static DlcPacks own_dlc(const std::vector<std::string> &incomplete) {
                 if (fe3h_pack(id) && is_dir(romfs) && !file_exists(dir + "/" + id)) named.push_back(id);
                 continue;
             }
-            bool legacy = file_exists(romfs + ".bin");
+            bool legacy = romfs_dlc_image((romfs + ".bin").c_str());
             if (!legacy && !is_dir(romfs)) {
                 if (fe3h_pack(n) && is_dir(path)) packs.missing_romfs.push_back(n);
                 continue;
             }
             if (!legacy && romfs_dlc_archive(romfs.c_str(), NULL, 0)) packs.packed.push_back(n);
+            else if (!legacy && !romfs_dir_bytes(romfs.c_str())) packs.empty_romfs.push_back(n);
             else {
                 packs.installed.push_back(n);
                 // The game counts the outer folder even if the files are one level too deep.
@@ -601,7 +603,8 @@ static DlcPacks own_dlc(const std::vector<std::string> &incomplete) {
     // Don't warn about duplicates, or a source folder the player has since fixed in the installed copy.
     for (auto &id : named) if (!packs.known(id)) packs.misnamed.push_back(id);
     for (auto &id : incomplete) if (!packs.known(id)) packs.uncopied.push_back(id);
-    for (auto list : {&packs.installed, &packs.packed, &packs.missing_romfs, &packs.misnamed, &packs.nested, &packs.uncopied})
+    for (auto list : {&packs.installed, &packs.packed, &packs.missing_romfs, &packs.empty_romfs,
+                      &packs.misnamed, &packs.nested, &packs.uncopied})
         std::sort(list->begin(), list->end());
     return packs;
 }
@@ -1253,6 +1256,8 @@ static void prelaunch_tab(float sc) {
              "Move the archives out of dlc/<content id>/romfs/. Put each pack's extracted files in its romfs folder.");
         hint(g_dlc.missing_romfs, "Missing romfs folder",
              "Create a folder named romfs inside each listed pack folder. Put the pack's extracted files there.");
+        hint(g_dlc.empty_romfs, "No data in romfs folder",
+             "Put each pack's extracted files in dlc/<content id>/romfs/ and check that the game can read them.");
         hint(g_dlc.uncopied, "Setup skipped these packs because the romfs folder was missing",
              "To add them now, put each pack's extracted files in dlc/<content id>/romfs/.");
         hint(g_dlc.misnamed, "Check the DLC folder name",
@@ -1710,19 +1715,7 @@ extern "C" void launcher_run(const char *root) {
     if (check_copied_files(g_root).empty() && file_exists(g_root + "/romfs.bin") &&
         rt_remove_game_file(g_root.c_str(), "romfs.bin"))
         fprintf(stderr, "[launcher] removed the old game data image (romfs.bin)\n");
-    // ... and each DLC pack's (runtime/services/aoc.c does it too, but only once the game looks for DLC)
-    if (DIR *d = opendir((g_root + "/dlc").c_str())) {
-        while (struct dirent *e = readdir(d)) {
-            std::string id = e->d_name, pk = g_root + "/dlc/" + id;
-            if (id.size() != 16 || id.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) continue;
-            if (!is_dir(pk + "/romfs") || !file_exists(pk + "/romfs.bin")) continue;
-            if (remove((pk + "/romfs.bin").c_str()) == 0)
-                fprintf(stderr, "[launcher] removed DLC %s's old data image (romfs.bin)\n", id.c_str());
-            else
-                fprintf(stderr, "[launcher] couldn't remove %s/romfs.bin (%s)\n", pk.c_str(), strerror(errno));
-        }
-        closedir(d);
-    }
+    // Leave old DLC images in place until the game opens each pack (services/aoc.c).
     refresh_dlc(true);
     std::string status = check_game_files(g_root);
     if (status.empty()) load_background(dev);
