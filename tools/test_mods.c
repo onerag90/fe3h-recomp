@@ -198,6 +198,14 @@ int main(void) {
     romfs_layout_free(&L);
     CHECK(mods_dlc_stack(pack, 0x010055D009F79001ull, &dirs) == 1, "DLC 001: no mod files");
 
+    // A packed archive beside extracted files makes the game skip the whole DLC pack.
+    char archive[256];
+    puts_("dlc/010055D009F79004/romfs/nested/ignored.nsp", "nested");
+    CHECK(!romfs_dlc_archive(pack, NULL, 0), "only top-level archives count");
+    puts_("dlc/010055D009F79004/romfs/pack.NsP", "packed");
+    CHECK(romfs_dlc_archive(pack, NULL, 0), "launcher should skip packed DLC");
+    CHECK(romfs_dlc_archive(pack, archive, sizeof archive) && !strcmp(archive, "pack.NsP"), "packed DLC name");
+
     // ---- only B: its index alone merged; A's files gone
     puts_("mods/load_order.txt", "Mod B\n");
     n = mods_romfs_stack(base, &dirs);

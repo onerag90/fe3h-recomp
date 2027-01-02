@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef __APPLE__
@@ -132,6 +133,23 @@ static uint32_t align4(uint32_t x) { return (x + 3) & ~3u; }
 static uint64_t align16(uint64_t x) { return (x + 15) & ~15ull; }
 static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static void put64(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
+
+bool romfs_dlc_archive(const char *dir, char *name, size_t cap) {
+    DIR *d = opendir(dir);
+    if (!d) return false;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        const char *dot = strrchr(e->d_name, '.');
+        if (dot && (!strcasecmp(dot, ".nsp") || !strcasecmp(dot, ".nca") || !strcasecmp(dot, ".xci") ||
+                    !strcasecmp(dot, ".nsz"))) {
+            if (name && cap) snprintf(name, cap, "%s", e->d_name);
+            closedir(d);
+            return true;
+        }
+    }
+    closedir(d);
+    return false;
+}
 
 bool romfs_check_clean(const char *dir, char *why, size_t why_size) {
     // Sizes, and for the small files read at start their SHA-256 (2.5 MB in all: well under a second). A copy with

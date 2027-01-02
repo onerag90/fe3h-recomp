@@ -542,21 +542,88 @@ static bool is_pack_id(const std::string &n) {
 // The packs in <game files>/dlc the game will see (as runtime/services/aoc.c: a folder without its romfs is left out).
 // The whole set is six, ids ...79001 to ...79006: fewer is said, as players took "1 DLC pack" for all of it.
 #define DLC_PACKS 6
-static std::vector<std::string> own_dlc(void) {
-    std::vector<std::string> packs;
+struct DlcPacks {
+    std::vector<std::string> installed, packed;
+    std::vector<std::string> missing_romfs, misnamed, nested, uncopied;
+    bool loose_romfs = false;
+    bool check_folders() const {
+        return loose_romfs || !missing_romfs.empty() || !misnamed.empty() || !nested.empty() || !uncopied.empty();
+    }
+    const char *example_id() const {
+        for (auto list : {&missing_romfs, &uncopied, &misnamed, &nested, &packed})
+            if (!list->empty()) return list->front().c_str();
+        return "010055D009F79001";
+    }
+    bool known(const std::string &id) const {
+        for (auto list : {&installed, &packed, &missing_romfs, &misnamed, &uncopied})
+            for (const auto &other : *list)
+                if (!strcasecmp(id.c_str(), other.c_str())) return true;
+        return false;
+    }
+};
+static DlcPacks g_dlc;  // UI thread only. Setup scans its own copy on the worker.
+static std::vector<std::string> g_incomplete;  // under g_lock, ids left out of the last setup this session
+// Only diagnose folder mistakes for Three Houses packs. Keep the game's more permissive id check for counting.
+static bool fe3h_pack(const std::string &id) {
+    return id.size() == 16 && !strncasecmp(id.c_str(), "010055D009F7900", 15) && id[15] >= '1' && id[15] <= '6';
+}
+static DlcPacks own_dlc(const std::vector<std::string> &incomplete) {
+    DlcPacks packs;
+    std::vector<std::string> named;
     std::string dir = g_root + "/dlc";
     if (DIR *d = opendir(dir.c_str())) {
         while (struct dirent *e = readdir(d)) {
             std::string n = e->d_name;
-            if (is_pack_id(n) && (is_dir(dir + "/" + n + "/romfs") || file_exists(dir + "/" + n + "/romfs.bin"))) packs.push_back(n);
+            if (n[0] == '.') continue;
+            std::string path = dir + "/" + n, romfs = path + "/romfs";
+            if (!is_pack_id(n)) {
+                if (!strcasecmp(n.c_str(), "romfs") && is_dir(path)) packs.loose_romfs = true;
+                // Setup accepts a dump tool's longer name. A manually installed folder needs just the id.
+                std::string id = dlc_id(n);
+                if (fe3h_pack(id) && is_dir(romfs) && !file_exists(dir + "/" + id)) named.push_back(id);
+                continue;
+            }
+            bool legacy = file_exists(romfs + ".bin");
+            if (!legacy && !is_dir(romfs)) {
+                if (fe3h_pack(n) && is_dir(path)) packs.missing_romfs.push_back(n);
+                continue;
+            }
+            if (!legacy && romfs_dlc_archive(romfs.c_str(), NULL, 0)) packs.packed.push_back(n);
+            else {
+                packs.installed.push_back(n);
+                // The game counts the outer folder even if the files are one level too deep.
+                if (!legacy && fe3h_pack(n) && is_dir(romfs + "/romfs") && !file_exists(romfs + "/DATA0.bin") &&
+                    file_exists(romfs + "/romfs/DATA0.bin")) packs.nested.push_back(n);
+            }
         }
         closedir(d);
     }
-    std::sort(packs.begin(), packs.end());
+    // Don't warn about duplicates, or a source folder the player has since fixed in the installed copy.
+    for (auto &id : named) if (!packs.known(id)) packs.misnamed.push_back(id);
+    for (auto &id : incomplete) if (!packs.known(id)) packs.uncopied.push_back(id);
+    for (auto list : {&packs.installed, &packs.packed, &packs.missing_romfs, &packs.misnamed, &packs.nested, &packs.uncopied})
+        std::sort(list->begin(), list->end());
     return packs;
+}
+static void refresh_dlc(bool reset = false) {
+    pthread_mutex_lock(&g_lock);
+    if (reset) g_incomplete.clear();
+    auto incomplete = g_incomplete;
+    pthread_mutex_unlock(&g_lock);
+    g_dlc = own_dlc(incomplete);
 }
 static std::string dlc_count(int n) {  // "6 DLC packs", "1 of 6 DLC packs"
     return std::to_string(n) + (n < DLC_PACKS ? " of " + std::to_string(DLC_PACKS) : "") + " DLC packs";
+}
+static std::string dlc_setup_result(const DlcPacks &packs) {
+    int n = (int)packs.installed.size();
+    if (packs.check_folders())
+        return "Game files ready, " + dlc_count(n) + ". Check DLC folders in Settings > Game Files.";
+    if (!packs.packed.empty())
+        return "Game files ready, " + dlc_count(n) + ". Packed DLC skipped. See Settings > Game Files.";
+    return n >= DLC_PACKS ? std::string("Game files ready, with all 6 DLC packs.")
+            : n ? "Game files ready, with " + dlc_count(n) + ". Each pack needs its own romfs folder."
+                : std::string("Game files ready (no DLC packs found). To add DLC, see Settings > Game Files.");
 }
 // DLC packs: a folder named by a pack's content id (010055D009F79001 ...), or with that id in its name as dump tools
 // write it ("Fire Emblem Three Houses [010055D009F79003][v0]"), holding the pack's extracted romfs/ - in a "dlc" folder
@@ -571,7 +638,8 @@ static std::string dlc_id(const std::string &folder) {
     if (k != std::string::npos && k + 16 <= n.size() && is_pack_id(n.substr(k, 16))) return n.substr(k, 16);
     return "";
 }
-static void find_dlc(const std::string &dir, int depth, int max_depth, std::vector<std::string> &packs) {
+static void find_dlc(const std::string &dir, int depth, int max_depth, std::vector<std::string> &packs,
+                     std::vector<std::string> &incomplete) {
     if (depth > max_depth) return;
     DIR *d = opendir(dir.c_str());
     if (!d) return;
@@ -592,12 +660,13 @@ static void find_dlc(const std::string &dir, int depth, int max_depth, std::vect
             }
             if (!have) packs.push_back(path);
         } else if (low != "romfs" && low != "exefs" && low != "mods" && !is_dir(path + "/" ROMFS_MARKER)) {
+            if (fe3h_pack(id) && !file_exists(path + "/romfs.bin")) incomplete.push_back(id);
             sub.push_back(path);
         }
     }
     closedir(d);
     std::sort(sub.begin(), sub.end());
-    for (auto &s : sub) find_dlc(s, depth + 1, max_depth, packs);
+    for (auto &s : sub) find_dlc(s, depth + 1, max_depth, packs, incomplete);
 }
 
 // Whether a found folder is inside the program's own copy: the exefs / romfs / dlc folders setting up again deletes
@@ -674,7 +743,7 @@ static void *extract_thread(void *) {
     pthread_mutex_unlock(&g_lock);
     g_done = 0, g_total = 0, g_phase_base = 0, g_build_frac = -1, g_copy_skipped = false;
     std::string exefs, romfs;
-    std::vector<std::string> packs;  // (DLC beside the game files)
+    std::vector<std::string> packs, incomplete;  // (DLC beside the game files)
     GameDirs found;
     if (src.empty() && check_copied_files(g_root).empty()) {  // copied already (an update needs new game code)
         g_copy_skipped = true;
@@ -695,10 +764,11 @@ static void *extract_thread(void *) {
         set_failure(!exefs.empty() ? FAIL_NO_ROMFS : !romfs.empty() ? FAIL_NO_EXEFS : found.unusable ? FAIL_UNUSABLE : FAIL_NOT_FOUND);
         goto done;
     }
-    find_dlc(src, 0, 4, packs);  // (DLC beside the game files: copied too)
+    find_dlc(src, 0, 4, packs, incomplete);  // (DLC beside the game files: copied too)
     if (packs.empty() && same_path(parent_of(exefs), parent_of(src))) {  // (the exefs / romfs folder itself chosen:
-        find_dlc(parent_of(src), 0, 2, packs);                            //  beside them, then beside their folder)
-        if (packs.empty() && !parent_of(parent_of(src)).empty()) find_dlc(parent_of(parent_of(src)), 0, 2, packs);
+        find_dlc(parent_of(src), 0, 2, packs, incomplete);                 //  beside them, then beside their folder)
+        if (packs.empty() && !parent_of(parent_of(src)).empty())
+            find_dlc(parent_of(parent_of(src)), 0, 2, packs, incomplete);
     }
     {  // which of the six were found
         std::string have, missing;
@@ -769,10 +839,10 @@ check:
         if (why.empty() && g_copy_skipped && gamelib_tables())  // (rebuilt while one was in use: used from the next start)
             set_job("Game code rebuilt. Restart " RT_APP_NAME " to use it.");
         else if (why.empty() && !g_copy_skipped) {  // (how many DLC packs: players took "1 pack" for all of it)
-            int n = (int)own_dlc().size();
-            set_job(n >= DLC_PACKS ? std::string("Game files ready, with all 6 DLC packs.")
-                    : n ? "Game files ready, with " + dlc_count(n) + " (the others weren't in the folder)."
-                        : std::string("Game files ready (no DLC packs found)."));
+            set_job(dlc_setup_result(own_dlc(incomplete)));
+            pthread_mutex_lock(&g_lock);
+            g_incomplete = incomplete;
+            pthread_mutex_unlock(&g_lock);
         } else if (why.empty()) set_job("Game files ready.");
         else set_failure(why.find("version") != std::string::npos ? FAIL_VERSION
                          : why.find("update") != std::string::npos ? FAIL_UPDATE_ONLY : FAIL_MISSING);
@@ -1120,6 +1190,7 @@ static void prelaunch_tab(float sc) {
             bool ok = rt_remove_game_files(g_root.c_str());  // (runtime/paths.c: only what the extraction made)
             set_job(ok ? "Game files deleted." : "Could not delete the game files (not in " RT_APP_NAME "'s data folder?).", !ok);
             g_files_deleted = true, gb = -1;
+            refresh_dlc(ok);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
@@ -1156,22 +1227,46 @@ static void prelaunch_tab(float sc) {
     ImGui::Spacing();
     heading("DLC");
     {  // the packs in <game files>/dlc (runtime/services/aoc.c): each folder named by its content id
-        static std::vector<std::string> packs;  // (content ids)
-        static bool scanned;
-        if (!scanned) scanned = true, packs = own_dlc();
-        if (packs.empty()) {
+        static int last_frame = -10;  // Recheck when returning to Game Files after changing files outside the launcher.
+        if (ImGui::GetFrameCount() - last_frame > 1) refresh_dlc();
+        last_frame = ImGui::GetFrameCount();
+        const auto &packs = g_dlc.installed;
+        if (packs.empty() && g_dlc.packed.empty() && !g_dlc.check_folders()) {
             ImGui::TextUnformatted("No DLC found.");
         } else {  // (one line; the content ids on hover - 0.2.1 listed them, one per line)
-            ImGui::Text("%s installed.", dlc_count((int)packs.size()).c_str());
-            if (ImGui::IsItemHovered()) {
+            ImGui::Text("%s %s.", dlc_count((int)packs.size()).c_str(), g_dlc.nested.empty() ? "installed" : "detected");
+            if (!packs.empty() && ImGui::IsItemHovered()) {
                 std::string ids;
                 for (auto &pk : packs) ids += (ids.empty() ? "" : "\n") + pk;
                 ImGui::SetTooltip("%s", ids.c_str());
             }
         }
         ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("To add DLC later, put each pack's extracted files in dlc/<content id>/romfs/ here "
-                            "(Show in Explorer).");
+        auto hint = [gold](const std::vector<std::string> &affected, const char *title, const char *help) {
+            if (affected.empty()) return;
+            std::string ids;
+            for (const auto &id : affected) ids += (ids.empty() ? "" : ", ") + id;
+            ImGui::TextColored(gold, "%s: %s", title, ids.c_str());
+            ImGui::TextUnformatted(help);
+        };
+        hint(g_dlc.packed, "Skipped packed DLC",
+             "Move the archives out of dlc/<content id>/romfs/. Put each pack's extracted files in its romfs folder.");
+        hint(g_dlc.missing_romfs, "Missing romfs folder",
+             "Create a folder named romfs inside each listed pack folder. Put the pack's extracted files there.");
+        hint(g_dlc.uncopied, "Setup skipped these packs because the romfs folder was missing",
+             "To add them now, put each pack's extracted files in dlc/<content id>/romfs/.");
+        hint(g_dlc.misnamed, "Check the DLC folder name",
+             "For manual installation, name each pack folder with just its 16-digit content ID.");
+        hint(g_dlc.nested, "Extra romfs folder",
+             "Move the extracted files from romfs/romfs/ up one level into the first romfs folder.");
+        if (g_dlc.loose_romfs) {
+            ImGui::TextColored(gold, "Missing content ID folder");
+            ImGui::TextUnformatted("Create a folder in dlc named with your pack's 16-digit content ID. Move romfs into it.");
+        }
+        if (!g_dlc.check_folders() && g_dlc.packed.empty() && packs.size() < DLC_PACKS)
+            ImGui::TextDisabled("To add DLC, put each pack's extracted files in dlc/<content id>/romfs/.");
+        if (g_dlc.check_folders() || !g_dlc.packed.empty() || packs.size() < DLC_PACKS)
+            ImGui::TextDisabled("Example: dlc/%s/romfs/DATA0.bin. Restart after making changes.", g_dlc.example_id());
         ImGui::PopTextWrapPos();
     }
     ImGui::Spacing();
@@ -1628,6 +1723,7 @@ extern "C" void launcher_run(const char *root) {
         }
         closedir(d);
     }
+    refresh_dlc(true);
     std::string status = check_game_files(g_root);
     if (status.empty()) load_background(dev);
     std::vector<std::string> seeds;  // (no randomizer seeds for this game: PLAY is the game itself)
@@ -1677,6 +1773,7 @@ extern "C" void launcher_run(const char *root) {
         double gb = rt_game_files_size(g_root.c_str()) / 1e9;
         bool ok = rt_remove_game_files(g_root.c_str());
         status = check_game_files(g_root);
+        refresh_dlc(ok);
         fprintf(stderr, "[launcher] delete %.1f GB: %s -> %s\n", gb, ok ? "ok" : "refused", status.c_str());
         if (!status.empty()) { g_bg = 0; page = SETUP; }
     }
@@ -1717,6 +1814,7 @@ extern "C" void launcher_run(const char *root) {
         pthread_mutex_unlock(&g_lock);
         static bool was_busy;
         if (was_busy && !busy) {
+            refresh_dlc();
             status = check_game_files(g_root);
             if (status.empty()) { load_background(dev); page = MAIN; }
         }
@@ -2001,6 +2099,7 @@ extern "C" void launcher_run(const char *root) {
                 if (back) {
                     bind_capture_cancel();
                     settings_save();
+                    refresh_dlc();  // Files may have changed in the folder opened from Game Files.
                     page = MAIN, g_refocus = SETTINGS;
                     choice = 0;
                 }
@@ -2111,6 +2210,7 @@ extern "C" void launcher_run(const char *root) {
                     } else {
                         if (opt_action("Yes, delete them", gb, "Deletes the extracted game files now.", true)) {
                             bool ok = rt_remove_game_files(g_root.c_str());
+                            refresh_dlc(ok);
                             status = check_game_files(g_root);
                             if (ok) set_job("Game files deleted.");
                             else set_job("Couldn't delete the game files", true, "They aren't in " RT_APP_NAME "'s data folder, "
@@ -2195,8 +2295,7 @@ extern "C" void launcher_run(const char *root) {
                 const char *tip = NULL;
                 bool warn = false;
                 if (status.empty()) {
-                    static int ndlc = -1;  // (the packs in <game files>/dlc: runtime/services/aoc.c)
-                    if (ndlc < 0) ndlc = (int)own_dlc().size();
+                    int ndlc = (int)g_dlc.installed.size();
                     if (g_exefs_other) {  // (it plays, and a player may be in the middle of it: not a blocker)
                         warn = true;
                         line = "Your exefs folder isn't from version 1.2.0: set up again";
@@ -2210,6 +2309,13 @@ extern "C" void launcher_run(const char *root) {
                         line = "Not a clean 1.2.0 copy: " + g_romfs_dirty;
                         tip = "Mods or edited files in the game files can crash the game.\n"
                               "If it crashes, set up a clean copy of the base game with the 1.2.0 update.";
+                    } else if (g_dlc.check_folders()) {
+                        warn = true;
+                        line = dlc_count(ndlc) + ". Check DLC folders in Settings > Game Files.";
+                    } else if (!g_dlc.packed.empty()) {
+                        warn = true;
+                        line = dlc_count(ndlc) + " installed. Packed DLC skipped.";
+                        tip = "See Settings > Game Files for the packs that still need extracting.";
                     } else {
                         line = "Game files ready: version 1.2.0";
                         if (ndlc) line += ", " + dlc_count(ndlc);
