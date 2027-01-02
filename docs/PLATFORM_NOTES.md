@@ -205,8 +205,42 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   own keys (prod.keys from their Switch) and decryption on their PC. No keys are ever shipped, and the start screen
   would ask for the player's own file. Check licences before borrowing a reader (hactool and others).
 
-## Session 22, part 4 (2026-12-31): 0.4.0 released
+## Session 23 (2027-01-02): #94 to #97, #99, #100 merged as one batch
 - **Start here next time:**
+  1. **Release the batch** (0.4.1 or the next version): CHANGELOG's Unreleased section is ready, with the one full
+     rebuild players need (#94 changes the generator, #95 the cache's manifest format). In the notes: tested on AMD only;
+     NVIDIA matters little here (no GPU changes), but #94's extra CPU time per frame (0.7-1.8 %, the author's figure)
+     hasn't been seen on other CPUs. Linux / macOS: only the synthetic tests and a compile check (below).
+  2. **#98** (a player asking for RecompLauncher achievements): not a PR; reply that it's parked. It would need hooks
+     into the game's progress.
+  3. Then the 0.4.0 list (part 4, items 1 to 5 and 7): the 0.4.0 reports, #86, RADV half-float conversion, the shader
+     list (0195), `GAMELIB_SAME`. Part 4's item 6 (biggest files first) is probably moot now: with #94 no file took
+     over a minute in the author's build (not measured here).
+- **How it was merged:** all six PRs were based on `eaddfdf8`, and every one added its own `## Unreleased` section, so
+  after the first web squash the rest would have conflicted. Instead they were squashed here one commit per PR
+  (author MilqueAndToast, `(#N)` in the title; order 95, 94, 96, 97 on top of 96, 99, 100), plus one CHANGELOG commit
+  combining the six entries with credits. The only code-side conflict: #99 and #100 edit the same exefs paragraph above
+  (both kept). Each code commit's files matched its PR branch. Applied with `git am session23-batch.patch`, pushed as
+  `e88ba759` to `63807157`; the PRs were closed with a comment naming their commit.
+- **Reviewed, then tested together (RX 9070, `make dist` zip over `C:\fe3h\object-cache`):**
+  - #95 + #94: the first Rebuild game code logged "different format, compile settings or headers (a full build)" and
+    compiled all 777 files in 246 s (0.4.0: ~370 s, 12 jobs); the next reused all 777 in 13 s. `make
+    test-gamebuild-zig` passed.
+  - #96 / #97: setup 6 of 6, CountAddOnContent 6, all six mounted from their folders on both boots (004 and 005 show
+    "0 MB": small packs, 005's DATA1.bin is empty). Kept as before: a stray `.nsp` beside extracted files still makes
+    the game skip that pack.
+  - #99: 30 cheats, 47 variants, Better Sunday Motivation on, the hook conflict test skipped; a return to the start
+    screen (`[reboot]`) and back in was clean.
+  - #94's code: the opening movie played to its end; 59.8-59.9 fps throughout; normal exit.
+  - Here on Linux (clang): `test-mods`, `test-cheatvm-boot` (needs `CC_HOST=clang`: gcc lacks the builtins),
+    `test-gen-variants` (needs unicorn, capstone and lz4 in the Python used), `test-romfs-crash`; the changed runtime
+    files compile without new warnings. #95 leaves `file_exists` only where it's used (the non-Windows clang lookup).
+- **After a pull:** #94 changes `tools/`, so run `make gen-main` before the next `make -j$(nproc)`.
+- **Housekeeping, local only:** `session23-batch.patch` and `C:\fe3h\session23.bundle` can be deleted;
+  `C:\fe3h\object-cache` now holds a test build of this batch (version still 0.4.0).
+
+## Session 22, part 4 (2026-12-31): 0.4.0 released
+- **Start here next time:** see session 23 above. The list as it was:
   1. **Watch the 0.4.0 reports.** The new look is untested on Linux, the Steam Deck and macOS (said in the release notes,
      with a request for screenshots); every player does one full game-code rebuild (#91). For a failed or very slow
      rebuild, ask for `fe3hrecomp.log`: since 0020 it gives each slow file's written / started / ended times and peak
