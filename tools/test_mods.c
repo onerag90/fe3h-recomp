@@ -94,6 +94,15 @@ static void count_line(void *ctx, const char *text) {
 
 static int ends(const char *s, const char *t) { return s && strlen(s) >= strlen(t) && !strcmp(s + strlen(s) - strlen(t), t); }
 
+typedef struct { int ready, skipped; char last[512]; } Preview;
+
+static void preview(void *ctx, const char *file, bool ready, const char *detail) {
+    Preview *p = ctx;
+    if (ready) p->ready++;
+    else p->skipped++;
+    snprintf(p->last, sizeof p->last, "%s: %s", file, detail);
+}
+
 int main(void) {
     snprintf(T, sizeof T, "build/test_mods_tmp");
     char cmd[700];
@@ -348,6 +357,70 @@ int main(void) {
         for (int i = 0; i < nc; i++)
             if (!strcmp(mc[i].name, "Mod C")) found = mc[i].has_exefs && !mc[i].has_romfs && mc[i].place == 1;
         CHECK(found, "exefs-only mod in the Mods tab's scan, on");
+    }
+
+    // A text patch and an IPS patch share the same ranges and order. Preview needs only the NSO header.
+    {
+        uint8_t img[0xC00] = {0}, h[0x100] = "NSO0";
+        h[0x19] = h[0x25] = h[0x29] = 4;
+        h[0x35] = 8;
+        h[0x39] = h[0x3D] = 2;  // half data, half bss
+        memset(h + 0x40, 0xAB, 8);
+        ModsImage m = {"main", img, sizeof img, h + 0x40, 0, 0x400, 0x400, 0x400, 0x800, 0x400};
+        const char *path = "mods/Text/exefs/test.pchtxt";
+        const char *id = "@nsobid-abababababababab\n";
+        puts_("mods/load_order.txt", "Text\n");
+        puts_(path, "\xEF\xBB\xBF@nsobid-ABABABABABABABAB // version\r\n# description\r\n"
+              "@flag print_values\n@disabled\n00000110 01\n@enabled\n00000510 0123\n"
+              "@flag offset_shift 0x100\n00000410\tff // overwrite\n00000bff AA\n"
+              "@flag offset_shift -0x10\n00000910 fE\n@stop\n@unknown\n");
+        Preview p = {0};
+        mods_check_patches(T, "Text", preview, &p);
+        CHECK(p.skipped == 1 && strstr(p.last, "header"), "missing headers: %s", p.last);
+        put("exefs/main", h, sizeof h);
+        p = (Preview){0};
+        mods_check_patches(T, "Text", preview, &p);
+        CHECK(p.ready == 1 && !p.skipped && strstr(p.last, "test.pchtxt") && !strstr(p.last, "applied"),
+              "preview: %s", p.last);
+        CHECK(mods_patch_images(T, &m, 1) == 1 && img[0x410] == 255 && img[0x411] == 0x23 &&
+              img[0x800] == 0xFE && img[0xBFF] == 0xAA, "shift, order, disabled code, bss, stop");
+        const char *bad[] = {"00000110 01", "000008ff 1122", "00000cff 0011", "00000500 abc",
+                             "00000500 1g", "00000500 AA extra", "00000500 \"text\"", "@unknown",
+                             "@nsobid-abababababababab", "@flag offset_shift 0x100junk",
+                             "@flag offset_shift 0x100\nffffffff 01", "@flag offset_shift -0x600\n00000500 01",
+                             "@flag offset_shift 18446744073709551616", "00000010 11",
+                             "@flag abcd", "@flag 00000500 11", "@flag offset_shift", "@disabled\n@flag unknown"};
+        uint8_t zero[sizeof img] = {0};
+        memset(img, 0, sizeof img);
+        for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) {
+            char text[256];
+            snprintf(text, sizeof text, "%s@enabled\n00000500 FF\n%s\n", id, bad[i]);
+            puts_(path, text);
+            p = (Preview){0};
+            mods_check_patches(T, "Text", preview, &p);
+            CHECK(p.skipped == 1 && !p.ready && (i || strstr(p.last, ".text")), "skip %s: %s", bad[i], p.last);
+            if (i == 3) CHECK(strstr(p.last, "line 4:"), "malformed line: %s", p.last);
+            CHECK(!mods_patch_images(T, &m, 1) && !memcmp(img, zero, sizeof img), "partial write: %s", bad[i]);
+        }
+        const char *invalid[] = {"@enabled\n00000500 01", "@nsobid-ab\n@enabled\n00000500 01",
+                                 "@nsobid-abababababababab\n00000500 01", "@nsobid-abababababababab\n@disabled\n00000500 01",
+                                 "@nsobid-ffffffffffffffff\n@enabled\n00000500 01"};
+        for (unsigned i = 0; i < sizeof invalid / sizeof *invalid; i++) {
+            puts_(path, invalid[i]);
+            CHECK(!mods_patch_images(T, &m, 1) && !memcmp(img, zero, sizeof img), "invalid file %u", i);
+        }
+        const char nul[] = "@nsobid-abababababababab\n@enabled\n00000500 01\0junk";
+        put(path, nul, sizeof nul - 1);
+        CHECK(!mods_patch_images(T, &m, 1) && !memcmp(img, zero, sizeof img), "embedded nul");
+        const uint8_t ips[] = {'P','A','T','C','H', 0,5,0, 0,1, 0x11, 'E','O','F'};
+        put("mods/Text/exefs/abababababababab.ips", ips, sizeof ips);
+        p = (Preview){0};
+        mods_check_patches(T, "Text", preview, &p);
+        CHECK(p.ready == 1 && p.skipped == 1, "IPS ready, text skipped");
+        puts_(path, "@nsobid-abababababababab\n@enabled\n00000500 22");
+        CHECK(mods_patch_images(T, &m, 1) == 2 && img[0x400] == 0x22, "reload and name order");
+        puts_("mods/load_order.txt", "");
+        CHECK(!mods_patch_images(T, &m, 1), "off");
     }
 
     if (system(cmd)) {}

@@ -8,13 +8,14 @@
 // ship an index, a merged one is written: the game's records, then each mod's differences from them in load order.
 // It goes on top of the stack (<game files>/mods/.merged/romfs/patchN/), rebuilt at every start.
 //
-// A mod's exefs/ folder: IPS patches of the program (mods_patch_images). Only those that change its data can apply
+// A mod's exefs/ folder: IPS and .pchtxt patches of the program (mods_patch_images). Only those that change its data can apply
 // to the recompiled game (e.g. a font's character widths for a translation); code changes are skipped.
 #include "mods.h"
 
 #include "platform.h"  // (Windows: POSIX mkdir)
 
 #include <ctype.h>
+#include <errno.h>
 #include <dirent.h>
 #include <stdarg.h>
 #include <strings.h>
@@ -75,17 +76,22 @@ static void mkdirs(const char *path) {  // (each missing folder on the way)
 }
 
 // A whole file into memory (NULL: missing / unreadable). *size: its size.
-static uint8_t *read_all(const char *path, size_t *size) {
+static uint8_t *read_limited(const char *path, size_t *size, size_t limit) {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
     fseek(f, 0, SEEK_SET);
+    if (n > 0 && (size_t)n > limit) { fclose(f); *size = (size_t)n; return NULL; }
     uint8_t *b = n > 0 ? malloc((size_t)n) : NULL;
     if (b && fread(b, 1, (size_t)n, f) != (size_t)n) free(b), b = NULL;
     fclose(f);
     *size = b ? (size_t)n : 0;
     return b;
+}
+
+static uint8_t *read_all(const char *path, size_t *size) {
+    return read_limited(path, size, SIZE_MAX);
 }
 
 static bool write_all(const char *path, const void *data, size_t n) {
@@ -375,7 +381,7 @@ void mods_report(void) {
     if (g_conflicts) LOG("[mods] %d conflict%s between enabled mods (see above)\n", g_conflicts, g_conflicts == 1 ? "" : "s");
 }
 
-// ------------------------------------------------------------------ data patches (exefs/<build id>.ips)
+// ------------------------------------------------------------------ data patches (exefs/*.ips, *.pchtxt)
 // IPS: "PATCH", then records (3-byte offset, 2-byte size, the bytes; size 0: a run, 2-byte count and the byte), up to
 // "EOF". IPS32: "IPS32", 4-byte offsets, up to "EEOF". Big-endian. Offsets count from the NSO header (Atmosphere's
 // loader), which isn't part of the loaded module: bytes inside it are dropped, as Atmosphere does.
@@ -399,6 +405,7 @@ static IpsRec *ips_parse(const uint8_t *b, size_t n, int *count, const char **wh
     size_t p = 5;
     int cnt = 0, cap = 16;
     IpsRec *r = malloc(sizeof *r * cap);
+    if (!r) { *why = "out of memory"; return NULL; }
     for (;;) {
         if (p == n) break;  // (no end mark, but the file ends after a whole record: as Atmosphere reads it)
         if (p + w > n) goto cut;
@@ -423,7 +430,11 @@ static IpsRec *ips_parse(const uint8_t *b, size_t n, int *count, const char **wh
             if (x.data) x.data += skip;
         }
         x.off -= NSO_HEADER;
-        if (cnt == cap) r = realloc(r, sizeof *r * (cap *= 2));
+        if (cnt == cap) {
+            IpsRec *more = realloc(r, sizeof *r * (cap *= 2));
+            if (!more) { free(r); *why = "out of memory"; return NULL; }
+            r = more;
+        }
         r[cnt++] = x;
     }
     *count = cnt;
@@ -442,128 +453,250 @@ static const char *section_of(const ModsImage *m, uint64_t a, uint64_t end) {
     return NULL;
 }
 
-// The build id a patch's file name gives: <hex>.ips, 8 to 32 bytes (trailing zero bytes may be left off; the rest
-// count as zero, and only the given bytes are compared). false: not named after a build id.
-static bool name_id(const char *name, uint8_t id[32], int *nbytes) {
-    const char *dot = strrchr(name, '.');
-    size_t l = dot ? (size_t)(dot - name) : 0;
-    if (l < 16 || l > 64 || l % 2) return false;
-    memset(id, 0, 32);
-    for (size_t i = 0; i < l; i++) {
-        int c = tolower((unsigned char)name[i]);
-        int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-        if (v < 0) return false;
-        id[i / 2] |= (uint8_t)(i % 2 ? v : v << 4);
+// IPS gives the build id in the file name, .pchtxt in the first directive. Match the given 8-32 bytes.
+static int hex_digit(unsigned char c) {
+    c = (unsigned char)tolower(c);
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+static bool unhex(uint8_t *out, const char *hex, size_t n) {
+    if (!n || n % 2) return false;
+    for (size_t i = 0; i < n; i += 2) {
+        int a = hex_digit(hex[i]), b = hex_digit(hex[i + 1]);
+        if (a < 0 || b < 0) return false;
+        *out++ = (uint8_t)(a * 16 + b);
     }
-    *nbytes = (int)(l / 2);
     return true;
+}
+
+static int build_id(const char *s, size_t n, uint8_t id[32]) {
+    return n >= 16 && n <= 64 && unhex(id, s, n) ? (int)n / 2 : 0;
+}
+
+// IPSwitch hex records. Decode values in place in the part of the file already read, so the records
+// have the same lifetime as IPS records. A disabled block contributes no writes, even to .text.
+static IpsRec *pchtxt_parse(uint8_t *buf, size_t n, uint8_t id[32], int *nb, int *count, const char **why,
+                            int *line_no) {
+    size_t pos = n >= 3 && !memcmp(buf, "\xEF\xBB\xBF", 3) ? 3 : 0;
+    int enabled = -1, cap = 0;
+    int64_t shift = 0;
+    IpsRec *r = NULL;
+    while (pos < n) {
+        (*line_no)++;
+        char line[4096];
+        uint8_t *start = buf + pos;
+        const uint8_t *nl = memchr(start, '\n', n - pos);
+        size_t len = nl ? (size_t)(nl - start) : n - pos;
+        if (len >= sizeof line || memchr(start, 0, len)) {
+            *why = "line too long or contains a zero byte";
+            goto bad;
+        }
+        pos += len + 1;
+        memcpy(line, start, len);
+        line[len] = 0;
+        char *comment = strstr(line, "//");
+        if (comment) *comment = 0;
+        char *s = line + strspn(line, " \t");
+        len = strlen(s);
+        while (len && isspace((unsigned char)s[len - 1])) s[--len] = 0;
+        if (!len || *s == '#') continue;
+        if (!*nb) {
+            if (strncmp(s, "@nsobid-", 8) || !(*nb = build_id(s + 8, len - 8, id))) {
+                *why = "expected @nsobid- followed by a build id";
+                goto bad;
+            }
+            continue;
+        }
+        if (!strcmp(s, "@stop")) break;
+        if (!strcmp(s, "@enabled")) { enabled = 1; continue; }
+        if (!strcmp(s, "@disabled")) { enabled = 0; continue; }
+        if (!strncmp(s, "@flag", 5) && isspace((unsigned char)s[5])) {
+            s += 5;
+            s += strspn(s, " \t");
+            if (!strcmp(s, "print_values")) continue;  // diagnostic only
+            if (!strncmp(s, "offset_shift", 12) && isspace((unsigned char)s[12])) {
+                char *end;
+                s += 12;
+                s += strspn(s, " \t");
+                const char *digits = s + (*s == '+' || *s == '-');
+                errno = 0;
+                shift = strtoll(s, &end, !strncasecmp(digits, "0x", 2) ? 16 : 10);
+                if (errno || end == s || *end || shift < -INT64_C(0xffffffff) || shift > UINT32_MAX) {
+                    *why = "invalid offset_shift";
+                    goto bad;
+                }
+                continue;
+            }
+            *why = "unsupported or incomplete @flag";
+            goto bad;
+        }
+        if (*s == '@') { *why = "unsupported or repeated directive"; goto bad; }
+        if (enabled < 0) { *why = "missing @enabled or @disabled"; goto bad; }
+        if (!enabled) continue;
+        uint8_t off[4];
+        if (len < 10 || !isspace((unsigned char)s[8]) || !unhex(off, s, 8)) {
+            *why = "expected an eight-digit hex offset and a value";
+            goto bad;
+        }
+        int64_t at = (int64_t)be(off, 4) + shift;
+        char *value = s + 8 + strspn(s + 8, " \t");
+        size_t digits = strlen(value);
+        if (!unhex(start, value, digits)) { *why = "expected hex bytes (strings aren't supported)"; goto bad; }
+        if (at < NSO_HEADER || at + (int64_t)(digits / 2) > INT64_C(0x100000000)) {
+            *why = "offset in the header or out of range";
+            goto bad;
+        }
+        if (*count == cap) {
+            cap = cap ? cap * 2 : 16;
+            IpsRec *more = realloc(r, sizeof *r * cap);
+            if (!more) { *why = "out of memory"; goto bad; }
+            r = more;
+        }
+        r[(*count)++] = (IpsRec){.off = (uint64_t)at - NSO_HEADER, .len = (uint32_t)(digits / 2), .data = start};
+    }
+    *line_no = 0;
+    if (!*count) *why = *nb ? "no enabled records" : "missing build id";
+    return r;
+bad:
+    free(r);
+    return NULL;
 }
 
 static int by_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
-// One file: checked whole, then applied. true: applied.
-static bool patch_file(const char *mod, const char *fname, const char *path, const ModsImage *img, int nimg) {
+static const ModsImage *find_image(const ModsImage *img, int nimg, const uint8_t *id, int nb) {
+    for (int j = 0; j < nimg; j++)
+        if (!memcmp(id, img[j].build_id, (size_t)nb)) return &img[j];
+    return NULL;
+}
+
+// Check the whole file before the first write. The start screen passes only headers and gets the same verdict.
+static const char *patch_file(const char *fname, const char *path, const ModsImage *img, int nimg,
+                              bool apply, char *detail, size_t len) {
+    const char *dot = strrchr(fname, '.');
+    bool text = dot && !strcasecmp(dot, ".pchtxt");
+    if (!text && (!dot || strcasecmp(dot, ".ips"))) return "expected an .ips or .pchtxt file";
     uint8_t id[32];
-    int nb;
-    if (!name_id(fname, id, &nb)) {
-        LOG("[mods] %s: exefs/%s: not named after a build id, skipped\n", mod, fname);
-        return false;
-    }
-    const ModsImage *m = NULL;
-    for (int j = 0; j < nimg && !m; j++)
-        if (!memcmp(id, img[j].build_id, (size_t)nb)) m = &img[j];
-    if (!m) {
-        LOG("[mods] %s: exefs/%s: made for another version of the game (no module has this build id), skipped\n", mod,
-            fname);
-        return false;
-    }
-    size_t size = 0;
-    uint8_t *b = read_all(path, &size);
-    const char *why = "can't be read";
-    int nr = 0;
-    IpsRec *r = b ? ips_parse(b, size, &nr, &why) : NULL;
+    int nb = 0, nr = 0;
+    if (!text && !(nb = build_id(fname, (size_t)(dot - fname), id))) return "not named after a build id";
+    if (!nimg) return "game module headers unavailable";
+    const char *mismatch = "build id doesn't match this game version";
+    const ModsImage *m = text ? NULL : find_image(img, nimg, id, nb);
+    if (!text && !m) return mismatch;
+    // Bound work on the launcher thread for the new text format. Preserve the existing IPS size range.
+    size_t size = 0, limit = text ? 4 * 1024 * 1024 : SIZE_MAX;
+    uint8_t *b = read_limited(path, &size, limit);
+    if (!b) return size > limit ? "text patch exceeds 4 MiB" : "empty or unreadable file";
+    const char *why = NULL;
+    int line_no = 0;
+    IpsRec *r = text ? pchtxt_parse(b, size, id, &nb, &nr, &why, &line_no) : ips_parse(b, size, &nr, &why);
     if (!r) {
-        LOG("[mods] %s: exefs/%s: %s, skipped\n", mod, fname, why);
         free(b);
-        return false;
+        if (!line_no) return why;
+        snprintf(detail, len, "line %d: %s", line_no, why);
+        return detail;
     }
-    if (!nr) {
-        LOG("[mods] %s: exefs/%s: changes nothing in %s's loaded image, skipped\n", mod, fname, m->name);
-        free(r), free(b);
-        return false;
-    }
+    if (text) m = find_image(img, nimg, id, nb);
+    if (!m) { why = mismatch; goto done; }
+    if (!nr) { why = "no changes to the loaded image"; goto done; }
     bool ro = false, data = false;
     uint64_t bytes = 0;
-    for (int i = 0; i < nr; i++) {  // (all or nothing: a patch's records belong together)
+    for (int i = 0; i < nr; i++) {
         uint64_t a = r[i].off, end = a + r[i].len;
         const char *s = end <= m->size ? section_of(m, a, end) : NULL;
         if (!s || !strcmp(s, ".text")) {
-            if (s)
-                LOG("[mods] %s: exefs/%s: changes %s's code (.text +0x%llx): code changes can't apply to the "
-                    "recompiled game, skipped\n", mod, fname, m->name, (unsigned long long)a);
-            else
-                LOG("[mods] %s: exefs/%s: +0x%llx (%u bytes) isn't inside %s's data, skipped\n", mod, fname,
-                    (unsigned long long)a, r[i].len, m->name);
-            free(r), free(b);
-            return false;
+            snprintf(detail, len, "%s +0x%llx (%u byte%s) %s", m->name, (unsigned long long)a, r[i].len,
+                     r[i].len == 1 ? "" : "s", s ? "changes compiled code (.text)" : "is outside a single data section");
+            why = detail;
+            goto done;
         }
         ro |= s[1] == 'r', data |= s[1] == 'd';
         bytes += r[i].len;
     }
-    for (int i = 0; i < nr; i++) {
-        if (r[i].data) memcpy(m->image + r[i].off, r[i].data, r[i].len);
-        else memset(m->image + r[i].off, r[i].value, r[i].len);
+    if (apply) {
+        for (int i = 0; i < nr; i++) {
+            if (r[i].data) memcpy(m->image + r[i].off, r[i].data, r[i].len);
+            else memset(m->image + r[i].off, r[i].value, r[i].len);
+        }
     }
-    LOG("[mods] %s: exefs/%s: %d record%s, %llu byte%s of %s's %s%s%s applied\n", mod, fname, nr, nr == 1 ? "" : "s",
-        (unsigned long long)bytes, bytes == 1 ? "" : "s", m->name, ro ? ".rodata" : "", ro && data ? " and " : "", data ? ".data" : "");
+    snprintf(detail, len, "%d record%s, %llu byte%s of %s's %s%s%s", nr, nr == 1 ? "" : "s",
+             (unsigned long long)bytes, bytes == 1 ? "" : "s", m->name, ro ? ".rodata" : "",
+             ro && data ? " and " : "", data ? ".data" : "");
+done:
     free(r), free(b);
-    return true;
+    return why;
+}
+
+static int patch_dir(const char *root, const char *mod, const ModsImage *img, int nimg, ModsPatchLine line, void *ctx) {
+    char dir[1400];
+    snprintf(dir, sizeof dir, "%s/mods/%s/exefs", root, mod);
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    char *files[256];
+    int nf = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        if (nf == 256) {
+            if (line) line(ctx, "exefs", false, "more than 256 files, remaining files skipped");
+            else LOG("[mods] %s: more than 256 files in exefs: the rest are skipped\n", mod);
+            break;
+        }
+        if ((files[nf] = strdup(e->d_name))) nf++;
+    }
+    closedir(d);
+    qsort(files, nf, sizeof *files, by_name);
+    int applied = 0;
+    for (int k = 0; k < nf; k++) {
+        char path[1700], detail[256];
+        snprintf(path, sizeof path, "%s/%s", dir, files[k]);
+        if (is_file(path)) {
+            const char *why = patch_file(files[k], path, img, nimg, !line, detail, sizeof detail);
+            if (line) line(ctx, files[k], !why, why ? why : detail);
+            else {
+                LOG("[mods] %s: exefs/%s: %s%s\n", mod, files[k], why ? why : detail, why ? ", skipped" : " applied");
+                if (!why) applied++;
+            }
+        }
+        free(files[k]);
+    }
+    return applied;
 }
 
 int mods_patch_images(const char *game_root, const ModsImage *img, int nimg) {
-    char root[1024];  // (not set_root: the romfs stack's paths stay as they are)
-    strlcpy(root, game_root && game_root[0] ? game_root : ".", sizeof root);
+    const char *root = game_root && game_root[0] ? game_root : ".";
     static char names[MAX_MODS][256];
     bool quiet = g_quiet;
-    g_quiet = true;  // (problems in load_order.txt: logged once, by mods_romfs_stack)
+    g_quiet = true;
     int nm = read_order(root, names, MAX_MODS);
     g_quiet = quiet;
     int applied = 0;
-    for (int i = 0; i < nm; i++) {
-        char dir[1400];
-        snprintf(dir, sizeof dir, "%s/mods/%s/exefs", root, names[i]);
-        DIR *d = opendir(dir);
-        if (!d) continue;
-        char *files[256];
-        int nf = 0;
-        struct dirent *e;
-        while ((e = readdir(d))) {
-            if (e->d_name[0] == '.') continue;
-            if (nf == 256) {
-                LOG("[mods] %s: more than 256 files in exefs: the rest are skipped\n", names[i]);
-                break;
-            }
-            if ((files[nf] = strdup(e->d_name))) nf++;
-        }
-        closedir(d);
-        qsort(files, nf, sizeof *files, by_name);  // (a set order within a mod)
-        for (int k = 0; k < nf; k++) {
-            char path[1700];
-            snprintf(path, sizeof path, "%s/%s", dir, files[k]);
-            const char *dot = strrchr(files[k], '.');
-            if (!is_file(path)) {
-            } else if (dot && !strcasecmp(dot, ".ips")) {
-                applied += patch_file(names[i], files[k], path, img, nimg);
-            } else if (dot && !strcasecmp(dot, ".pchtxt")) {
-                LOG("[mods] %s: exefs/%s: .pchtxt patches aren't read, only .ips ones, skipped\n", names[i], files[k]);
-            } else {
-                LOG("[mods] %s: exefs/%s: not an .ips patch (code changes can't apply to the recompiled game), skipped\n",
-                    names[i], files[k]);
-            }
-            free(files[k]);
-        }
-    }
+    for (int i = 0; i < nm; i++) applied += patch_dir(root, names[i], img, nimg, NULL, NULL);
     return applied;
+}
+
+// Same three modules as loader_load. NSO segment offsets and sizes are little-endian words.
+void mods_check_patches(const char *root, const char *mod, ModsPatchLine line, void *ctx) {
+    if (!line) return;
+    if (!root || !*root) root = ".";
+    static const char *names[] = {"main", "sdk", "subsdk0"};
+    ModsImage img[3];
+    uint32_t h[3][NSO_HEADER / 4];
+    int n = 0;
+    for (int i = 0; i < 3; i++) {
+        char path[1400];
+        snprintf(path, sizeof path, "%s/exefs/%s", root, names[i]);
+        FILE *f = fopen(path, "rb");
+        if (!f) continue;
+        uint32_t *w = h[i];
+        size_t got = fread(w, 1, NSO_HEADER, f);
+        fclose(f);
+        if (got != NSO_HEADER || memcmp(w, "NSO0", 4)) continue;
+        uint64_t data = (uint64_t)w[14] + w[15];  // .data and .bss
+        img[n++] = (ModsImage){names[i], NULL, w[13] + data, (const uint8_t *)(w + 16),
+                               w[5], w[6], w[9], w[10], w[13], data};
+    }
+    patch_dir(root, mod, img, n, line, ctx);
 }
 
 // ------------------------------------------------------------------ for the start screen's Mods tab

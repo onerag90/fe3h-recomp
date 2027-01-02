@@ -30,6 +30,7 @@ void mods_note_file(void *ctx, int dir, const char *rel, int replaced);
 void mods_report(void);
 
 // ---- data patches from a mod's exefs/ folder
+// A .pchtxt file gives its build id inside the file and may shift its offsets. The same section checks apply.
 // Atmosphere's layout: <game files>/mods/<name>/exefs/<build id>.ips (IPS or IPS32), the file named after the build id
 // of the module it patches (in hex; trailing zero bytes may be left off), offsets counted from the NSO header (0x100
 // bytes before the module's first byte). Only patches that stay inside a module's data (.rodata, .data, .bss) can
@@ -45,6 +46,11 @@ typedef struct {
 // Applies the enabled mods' data patches (load_order.txt, in load order: later ones win) to the n loaded modules of
 // the game in <game_root>, logging each file. Returns the files applied.
 int mods_patch_images(const char *game_root, const ModsImage *img, int n);
+
+// Preview one enabled mod from the module headers alone. Calls line for each file with a reason if skipped.
+// Nothing written. The loader checks the files again when starting the game.
+typedef void (*ModsPatchLine)(void *ctx, const char *file, bool ready, const char *detail);
+void mods_check_patches(const char *game_root, const char *mod, ModsPatchLine line, void *ctx);
 
 // ---- the start screen's Mods tab (runtime/ui/launcher.mm)
 enum { MOD_TEXT_NONE = 0, MOD_TEXT_US = 1, MOD_TEXT_EU = 2 };  // (bits) the English text a mod changes: US / European

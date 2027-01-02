@@ -1370,21 +1370,21 @@ static void *add_mod_thread(void *arg) {
     std::string base = cut == std::string::npos ? src : src.substr(cut + 1), low = base;
     for (auto &c : low) c = (char)tolower((unsigned char)c);
     std::string name, from = src, mods = g_root + "/mods", to;
-    if (is_dir(src + "/romfs") || is_dir(src + "/dlc")) {
+    if (is_dir(src + "/romfs") || is_dir(src + "/dlc") || is_dir(src + "/exefs")) {
         name = base, to = mods + "/" + name;
     } else if (low == "romfs" && cut != std::string::npos) {
         std::string up = src.substr(0, cut);
         size_t c2 = up.find_last_of("/\\");
         name = c2 == std::string::npos ? up : up.substr(c2 + 1), to = mods + "/" + name + "/romfs";
     } else {
-        mod_message("No romfs folder in " + base + ". Choose the mod's own folder: the one holding its romfs folder.", true);
+        mod_message("Choose the mod folder containing romfs, dlc or exefs.", true);
         g_mod_copying = false;
         return NULL;
     }
     struct stat big;  // (the game's DATA1.bin is ~7 GB; a mod's own DATA1.bin for a DLC pack is small)
     if (file_exists(src + "/exefs/main") || (stat((src + "/romfs/DATA1.bin").c_str(), &big) == 0 && big.st_size > 1000000000LL) ||
         (stat((src + "/DATA1.bin").c_str(), &big) == 0 && big.st_size > 1000000000LL)) {
-        mod_message("That's the game's own files, not a mod. Choose the mod's folder (the one holding its romfs folder).", true);
+        mod_message("That's the game's own files, not a mod. Choose the mod's own folder.", true);
         g_mod_copying = false;
         return NULL;
     }
@@ -1421,6 +1421,8 @@ static void mods_sort() {
 
 // The rows' descriptions and the conflicts between the mods that are on
 static void mods_describe() {
+    // Don't keep a previous scan's patch verdict when no row is hovered or focused.
+    for (const auto &old : g_mod_desc) opt_refresh_description(old.c_str(), "");
     g_mod_desc.clear();
     for (auto &m : g_mod_list) {
         std::string d;
@@ -1443,8 +1445,20 @@ static void mods_describe() {
             }
             if (m.text & MOD_TEXT_EU) d += "\n\nChanges the European English text: set Language to English (UK) to see it.";
             if (m.text & MOD_TEXT_US) d += "\n\nChanges the US English text: set Language to English (US) to see it.";
-            if (m.has_exefs) d += std::string(d.empty() ? "" : "\n\n") + "Has an exefs folder: its patches to the game's data are applied, code changes "
-                                  "can't apply to " RT_APP_NAME ".";
+            if (m.has_exefs) {
+                std::string patches;
+                if (m.place) {
+                    mods_check_patches(g_root.c_str(), m.name, [](void *ctx, const char *file, bool ready, const char *detail) {
+                        auto &list = *static_cast<std::string *>(ctx);
+                        if (!list.empty()) list += "\n";
+                        list += ready ? "Ready: " : "Skipped: ";
+                        list += file;
+                        if (!ready) list += std::string(" (") + detail + ")";
+                    }, &patches);
+                    if (patches.empty()) patches = "No patch files in exefs.";
+                } else patches = "Turn on to check the patches in exefs.";
+                d = patches + (d.empty() ? "" : "\n\n" + d);
+            }
         }
         d += "\n\nLeft / right: off, or its place in the load order. Where two mods change the same thing, the later one "
              "wins. Applies when the game starts.";
@@ -1507,8 +1521,8 @@ extern "C" void launcher_mods_tab(float sc) {  // (menu.mm declares it inside ex
     for (auto &m : g_mod_list) on += m.place != 0;
     if (g_mod_list.empty())  // (no "Mods" section title: the tab says it)
         opt_action("No mods yet", "", "Mods change the game's data: translations, overhauls. Each goes in its own folder in "
-                   "the mods folder, as for Yuzu / Ryujinx: <mod>/romfs/..., and <mod>/dlc/<content id>/romfs/... for a "
-                   "DLC pack's files. Use Add a mod below, or put them there yourself.");
+                   "the mods folder. Use <mod>/romfs/ for replacements, <mod>/exefs/ for data patches or "
+                   "<mod>/dlc/<content id>/romfs/ for a DLC pack. Use Add a mod below or put them there yourself.");
     for (size_t i = 0; i < g_mod_list.size(); i++) {
         ModInfo &m = g_mod_list[i];
         int places = on + (m.place ? 0 : 1);
@@ -1576,7 +1590,7 @@ extern "C" void launcher_mods_tab(float sc) {  // (menu.mm declares it inside ex
     }
     opt_section("Mods folder");
     // (the result goes in this row - its value and description - where it's seen: below the rows it was out of view)
-    std::string add_desc = "Copies a mod's folder (the one holding its romfs folder) into the mods folder, and turns it "
+    std::string add_desc = "Copies the folder containing romfs, dlc or exefs into the mods folder and turns it "
                            "on.";
     if (!msg.empty()) add_desc = msg + "\n\n" + add_desc;
     if (g_mod_copying) opt_disable_next();

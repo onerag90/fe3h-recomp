@@ -186,7 +186,7 @@ void loader_load(const char *exefs) {
         snprintf(path, sizeof path, "%s/%s", exefs, m->name);
         load_nso(m, path, mods[i].base, g_build_id[g_nmodules - 1]);
     }
-    // Mods' data patches (exefs/<build id>.ips): after loading, before relocating, as Atmosphere's loader applies them
+    // Mods' data patches (exefs/*.ips or *.pchtxt): after loading, before relocating, as Atmosphere's loader applies them
     ModsImage img[4];
     for (int i = 0; i < g_nmodules; i++) {
         Module *m = &g_modules[i];

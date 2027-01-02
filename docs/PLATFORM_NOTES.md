@@ -85,14 +85,19 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   place in the load order; saved to `load_order.txt`), the description pane says what the mod changes (new /
   replaced files, index entries, DLC packs, exefs, US / European English text), a Conflicts row lists conflicts
   between the mods that are on (`mods_check_conflicts`: the same checks as at startup, nothing written), a Language
-  row when the mods on need the other English, Add a mod (copies a folder holding romfs/, or a romfs folder) and
-  Open mods folder. A mod may bring only DLC files (no romfs). English text detection: `ENG_E` / `ENG_U` in paths.
+  row when the mods on need the other English, Add a mod (copies a folder holding romfs/, dlc/ or exefs/,
+  or a romfs folder itself) and Open mods folder. A mod may bring only DLC files (no romfs).
+  English text detection: `ENG_E` / `ENG_U` in paths.
 - **exefs data patches (0.2.11, 0153; `mods_patch_images` in mods.c, called from loader.c):** `mods/<name>/exefs/<build
   id>.ips` (IPS or IPS32, Atmosphere's naming and offsets: file offset - 0x100 = module offset) is applied after the
   modules are loaded and before relocation, when every record lies in the module's .rodata / .data / .bss. A file
-  touching .text or outside the module is skipped whole; another build id, `.pchtxt` and other files are logged and
-  skipped. A mod with only an exefs folder is a mod (Mods tab too). IPS patches still run earlier than master
-  codes, which run after relocation and only target main at startup. First user: a Polish translation (#47, 39 bytes in .rodata);
+  touching .text or outside the module is skipped whole. The same check runs in Settings > Mods using NSO headers.
+  [IPSwitch text format](https://github.com/3096/ipswitch/blob/master/example/README.md) subset: `@nsobid-` (8-32
+  bytes), `@enabled` / `@disabled`, `@stop`, hex writes, `//` comments, `#` lines and signed `@flag offset_shift`
+  added before subtracting 0x100. `@flag print_values` is ignored. Unknown directives and enabled strings skip the
+  file. Files apply in name order within a mod, then in load order across mods. A mod may contain just exefs.
+  IPS and .pchtxt patches still run earlier than master codes, which run after relocation and only target main at
+  startup. First user: a Polish translation (#47, 39 bytes in .rodata);
   main's build id `89048449BA238C8C...` (1.2.0).
 - **Master codes:** On each boot, `rtld_init_main` calls `cheatvm_boot` before main's constructors. Only complete
   blocks of direct writes to main's .rodata, initialized .data or compiled instruction variants run early, in file

@@ -53,7 +53,7 @@ Added for *Three Houses*:
 - **Cheats:** Atmosphere-format cheat codes from a `cheats.txt` of your own, switched on and off in the menu's Game
   tab, including the ones that patch the game's code (see [Cheats](#cheats) below).
 - **Mods:** data mods (translations, overhauls) in a `mods` folder, switched on and ordered on the start screen (see
-  [Mods](#mods) below). Code mods (exefs) can't apply.
+  [Mods](#mods) below). Patches to compiled code can't apply.
 - **Upscalers:** AMD FSR 3 / FSR 4, NVIDIA DLSS and Intel XeSS, with menus, text and the HUD optionally drawn at your
   display's resolution (Sharp menus and text), plus FSR 1 and Integer Scaling (see [Settings and logs](#settings-and-logs)).
 - **Text:** Cyrillic letters on the start screen and in the name entry (for translation mods), from a system font.
@@ -173,6 +173,8 @@ Data mods go in a `mods` folder next to the game files (`extracted/mods`), one f
 or Ryujinx:
 ```
 extracted/mods/<mod>/romfs/...
+extracted/mods/<mod>/exefs/<build id>.ips    (IPS or IPS32)
+extracted/mods/<mod>/exefs/<name>.pchtxt
 extracted/mods/<mod>/dlc/010055D009F79004/romfs/...   (a mod's files for a DLC pack, if it has any)
 ```
 On the start screen, **Settings > Mods** lists them: left / right turns a mod off or gives its place in the load
@@ -181,8 +183,16 @@ page names conflicts between the mods that are on. The choice is kept in `extrac
 folder name per line) and applies when the game starts. The game files themselves are never changed.
 
 Translation mods replace one English text: the US one (Settings > Game > Language: English (US)) or the European one
-(English (UK)); the Mods page offers to switch when a mod needs the other. Mods that change the game's code (an
-`exefs` folder, IPS patches) can't apply to the recompiled game; only their data is used.
+(English (UK)); the Mods page offers to switch when a mod needs the other.
+
+Select an enabled mod to see which files in `exefs` are ready and why others will be skipped. **Check existing
+mods after updating:** enabled mods now load supported `.pchtxt` files too. The loader checks each file again at
+startup. If any enabled write changes compiled code or falls outside data, the entire file is skipped. Other
+files in the mod still work. For frame rate and resolution, use Settings > Video.
+
+Text patches need an `@nsobid-` build id, then `@enabled` or `@disabled` blocks with eight-digit hex offsets and
+hex bytes (4 MiB per text file, up to 4095 bytes per line). Strings are unsupported.
+Use `@flag offset_shift 0x100` for module-relative offsets.
 
 ### Settings and logs
 
