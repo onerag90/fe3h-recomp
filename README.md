@@ -157,6 +157,10 @@ Cheats use the Atmosphere format: put them in `cheats.txt` in the project folder
 `{Name}` block is a master code, always on; `#` lines under the name describe it), and they show up in the menu's **Game** tab to switch on and off. The
 file stays out of git.
 
+Master codes made entirely of direct writes to main's initialized data or compiled instructions also run before
+the game's constructors, so they can change values the game reads only at startup. The whole block waits for
+normal per-frame execution if it uses buttons, pointers or the heap, lacks a compiled variant or conflicts with a game hook.
+
 Cheats that only change memory work straight away. Cheats that patch the game's code (most multipliers and "max"
 cheats) can't be applied to an already-recompiled game at run time, so their patched instructions get compiled in
 beside the originals: after adding or changing those, run `make gen-main` and then `make`. The menu marks any cheat

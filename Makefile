@@ -565,6 +565,10 @@ test-sysdata-romfs:
 test-gen-variants:
 	$(or $(PY),python3) tools/test_gen_variants.py
 
+.PHONY: test-cheatvm-boot
+test-cheatvm-boot:
+	CC="$(CC_HOST)" $(or $(PY),python3) tools/test_cheatvm_boot.py
+
 .PHONY: test-inflate-block
 test-inflate-block: $(DEFLATE_OBJ)
 	$(CC) $(RTFLAGS) tools/test_inflate_block.c $^ -o $(B)/test-inflate-block

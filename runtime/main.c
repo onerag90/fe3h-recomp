@@ -8,6 +8,7 @@
 #include "paths.h"
 #include "settings.h"
 #include "hle.h"
+#include "hle/cheatvm.h"
 #include "kernel.h"
 #include "rando.h"
 
@@ -35,7 +36,10 @@ static void rtld_init_sdk(Cpu *c) {
     module_init(c, &g_modules[1]);
     for (int i = 2; i < g_nmodules; i++) module_init(c, &g_modules[i]);  // subsdk0...
 }
-static void rtld_init_main(Cpu *c) { module_init(c, &g_modules[0]); }
+static void rtld_init_main(Cpu *c) {
+    cheatvm_boot();
+    module_init(c, &g_modules[0]);
+}
 
 // Claim the guest address range before anything else can map there. The host allocator places
 // regions at random addresses in the same window; on a collision, re-exec for a fresh layout.

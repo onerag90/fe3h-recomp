@@ -49,6 +49,7 @@ typedef struct Module {
     const char *name;
     uint64_t base, size;
     uint64_t text_off, text_size, ro_off, ro_size, data_off, data_size;
+    uint64_t data_file_size;  // initialized data only (data_size includes .bss)
     uint64_t dynamic, init, fini, init_array, init_array_sz, fini_array, fini_array_sz;
     uint64_t symtab, strtab, nsyms;
 } Module;

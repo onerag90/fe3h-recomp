@@ -78,6 +78,7 @@ static void load_nso(Module *m, const char *path, uint64_t base, uint8_t build_i
     m->text_off = seg[0][1]; m->text_size = seg[0][2];
     m->ro_off = seg[1][1];   m->ro_size = seg[1][2];
     m->data_off = seg[2][1]; m->data_size = seg[2][2] + bss;
+    m->data_file_size = seg[2][2];
 
     uint32_t mod0 = *(uint32_t *)(base + 4);
     uint64_t mod = base + mod0;

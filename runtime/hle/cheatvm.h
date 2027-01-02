@@ -18,6 +18,7 @@ typedef struct {
     const char *excludes;  // the cheats patching the same code, switched off when this one goes on ("" if none)
 } CheatInfo;
 
+void cheatvm_boot(void);   // before main's constructors on each boot
 void cheatvm_frame(void);  // once a frame: the enabled cheats
 int cheatvm_count(void);
 bool cheatvm_info(int i, CheatInfo *out);

@@ -91,9 +91,12 @@ no exefs / IPS / plugins), so mod support can live entirely in the runtime.
   id>.ips` (IPS or IPS32, Atmosphere's naming and offsets: file offset - 0x100 = module offset) is applied after the
   modules are loaded and before relocation, when every record lies in the module's .rodata / .data / .bss. A file
   touching .text or outside the module is skipped whole; another build id, `.pchtxt` and other files are logged and
-  skipped. A mod with only an exefs folder is a mod (Mods tab too). Cheats can't stand in: they run once per frame,
-  after the game has read such tables at startup. First user: a Polish translation (#47, 39 bytes in .rodata);
+  skipped. A mod with only an exefs folder is a mod (Mods tab too). IPS patches still run earlier than master
+  codes, which run after relocation and only target main at startup. First user: a Polish translation (#47, 39 bytes in .rodata);
   main's build id `89048449BA238C8C...` (1.2.0).
+- **Master codes:** On each boot, `rtld_init_main` calls `cheatvm_boot` before main's constructors. Only complete
+  blocks of direct writes to main's .rodata, initialized .data or compiled instruction variants run early, in file
+  order. Frame processing is unchanged. In-place reboot clears active instruction overrides and keeps menu choices.
 
 ## Start screen and menu look (2026-12-30 redesign, session 22)
 - **Where:** `runtime/ui/launcher_skin.h` (the start screen's main page: bars, status ribbon, update chip, stars) and

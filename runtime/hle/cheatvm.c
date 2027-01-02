@@ -37,6 +37,7 @@ typedef struct {
     bool master, on, bad;  // bad: an opcode the VM doesn't know (not run)
     bool needs_gen;        // writes an instruction that isn't compiled in
     bool hook_conflict;
+    bool incomplete;       // the permissive frame parser dropped tokens
     uint64_t code[32];     // the instructions it patches: cheats patching the same one exclude each other (Exp x2 / x4)
     int ncode;
     char excludes[256];    // their names, for the menu
@@ -52,6 +53,14 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 // code words written by cheats: address -> word, and the cheat that wrote it
 static struct { uint64_t addr; uint32_t word; int owner; } g_code[MAX_CODE];
 static int g_ncode;
+// Keep the player's choices across an in-place restart, but don't carry frame-only
+// instruction patches into the next game's constructors.
+RT_ON_RESET(cheatvm_reset_code) {
+    pthread_mutex_lock(&g_lock);
+    g_ncode = 0;
+    pthread_mutex_unlock(&g_lock);
+}
+
 // instructions compiled with variants (addr, word)
 static struct { uint64_t addr; uint32_t word; } g_var[MAX_CODE];
 static int g_nvar;
@@ -177,9 +186,11 @@ static void load(void) {
             snprintf(c->desc + l, sizeof c->desc - l, "%s%s", l ? " " : "", p);
             continue;
         }
-        for (char *t = strtok(p, " \t"); t; t = strtok(NULL, " \t"))
+        for (char *t = strtok(p, " \t"); t; t = strtok(NULL, " \t")) {
             if (strlen(t) == 8 && strspn(t, "0123456789abcdefABCDEF") == 8 && c->n < MAX_WORDS)
                 c->w[c->n++] = (uint32_t)strtoul(t, NULL, 16);
+            else c->incomplete = true;
+        }
     }
     fclose(f);
     // check each: known opcodes, and its code writes compiled in
@@ -362,6 +373,40 @@ static void run(Cheat *c, int idx, uint64_t keys) {
         }
         k += len;
     }
+}
+
+static bool inside(uint64_t off, int width, uint64_t start, uint64_t size) {
+    return off >= start && off - start < size && (uint64_t)width <= size - (off - start);
+}
+
+// Some initializers copy constants before the first frame. Only run whole blocks of direct
+// main writes here. A conditional, a pointer or even one deferred write keeps the entire
+// block on its usual frame schedule. load() already checked lengths, hooks and variants.
+static bool boot_patch(const Cheat *c, const Module *m) {
+    if (!c->master || !c->on || !c->n || c->bad || c->incomplete || c->hook_conflict || c->needs_gen) return false;
+    for (int k = 0; k < c->n; k += op_len(c->w[k])) {
+        uint32_t op = c->w[k];
+        if (op & 0xF0FFFF00u) return false;  // 0T0000AA, no register adjustment
+        int width = (op >> 24) & 15;
+        if (width != 1 && width != 2 && width != 4 && width != 8) return false;
+        uint64_t off = (uint64_t)(op & 255) << 32 | c->w[k + 1];
+        if (!inside(off, width, 0, m->size)) return false;
+        if (inside(off, width, m->ro_off, m->ro_size) || inside(off, width, m->data_off, m->data_file_size)) continue;
+        if (width != 4 || (off & 3) || !inside(off, width, m->text_off, m->text_size)) return false;
+    }
+    return true;
+}
+
+void cheatvm_boot(void) {
+    pthread_mutex_lock(&g_lock);
+    const Module *m = main_module();
+    if (m && m->name && !strcmp(m->name, "main") && m->base == MAIN_BASE) {
+        load();
+        // Preserve file order for overlapping masters, just as on every frame.
+        for (int i = 0; i < g_ncheats; i++)
+            if (boot_patch(&g_cheats[i], m)) run(&g_cheats[i], i, 0);
+    }
+    pthread_mutex_unlock(&g_lock);
 }
 
 void cheatvm_frame(void) {
